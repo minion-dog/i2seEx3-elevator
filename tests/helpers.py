@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from sim import contract_io
 from sim.model import ASSIGN, DROPOFF, PICKUP, ElevatorModel, Request, SimConfig, StateReport
 
@@ -73,7 +75,7 @@ class ScriptedAllocator:
         self.calls.append(("method", name))
 
     def set_service(self, elevator_id: str, time_s: float, in_service: bool) -> None:
-        """Takes the service message. elevator_id: which elevator. time_s: when, seconds. in_service: on or off."""
+        """Takes the service message. elevator_id: which. time_s: when, seconds. in_service: on or off."""
         self.calls.append(("service", (elevator_id, time_s, in_service)))
         if not in_service:
             self.out_of_service.append(elevator_id)
@@ -181,7 +183,7 @@ class Seeded(ScriptedAllocator):
         self.rng: random.Random = random.Random(seed)
 
     def choose(self, request: Request) -> str:
-        """Returns one fitting elevator's id. Raises RuntimeError when no elevator fits. request: the request."""
+        """Returns one fitting elevator's id. Raises RuntimeError when none fits. request: the request."""
         assert self.config is not None, "a request came before the config"
         fitting: list[str] = []
         for elevator in self.config.building.elevators:
@@ -283,8 +285,9 @@ def random_scenario(
     """Returns a random building and a random request list; the same arguments always give the same pair.
 
     seed: the seed of every choice, and the config's seed. skip_floors: True gives at least one elevator
-    that stops only at some floors; False gives none. n_requests: how many requests. mean_gap_s: the mean time between two
-    requests, seconds. boarding_std_s: the std of every boarding time, seconds.
+    that stops only at some floors; False gives none. n_requests: how many requests.
+    mean_gap_s: the mean time between two requests, seconds. boarding_std_s: the std of every boarding
+    time, seconds.
     The building has 2 to 6 elevators and 5 to 30 floors. The first elevator stops at every floor, so
     every request can be served. Request times have 2 decimals and no two are the same.
     """
@@ -341,3 +344,315 @@ def random_scenario(
 def has_skipping_elevator(config: SimConfig) -> bool:
     """Checks whether some elevator of a building does not stop at every floor. config: the building."""
     return any(len(elevator.floors) < len(config.building.floors) for elevator in config.building.elevators)
+
+
+# ---------------------------------------------------------------------------
+# PUBLIC: the rules, read back from the files of a run (PLAN M1, BUILD_SPEC section 11, check P4)
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class RunFacts:
+    """What check_run_files() counted, so that a test can show its checks met real cases.
+
+    requests: ids in output.csv. dropoffs: DROPOFF rows. stops: rows of stops.csv. reopenings: stops that
+    began the moment the stop before closed. left_behind: passengers who did not fit. retries: rows of
+    retries.csv. empty_stops: stops with nobody in, out or left. retargets: flights whose stop changed
+    on the way.
+    """
+
+    requests: int = 0
+    dropoffs: int = 0
+    stops: int = 0
+    reopenings: int = 0
+    left_behind: int = 0
+    retries: int = 0
+    empty_stops: int = 0
+    retargets: int = 0
+
+
+def read_csv(path: Path) -> list[dict[str, str]]:
+    """Returns the rows of a CSV file, each as {column: cell}. path: the file."""
+    with open(path, encoding="utf-8", newline="") as file:
+        return list(csv.DictReader(file))
+
+
+def travel_time_s(floors: float, v_max: float, accel: float) -> float:
+    """Returns the time from rest to rest over a distance, by the closed formula, written here on its own.
+
+    floors: the distance. v_max: top speed, floors per second. accel: floors per second squared.
+    Long flight: speed up, cruise, brake. Short flight: speed up, brake. Returns seconds.
+    """
+    ramp = v_max * v_max / (2.0 * accel)
+    if floors >= 2.0 * ramp:
+        return 2.0 * v_max / accel + (floors - 2.0 * ramp) / v_max
+    return 2.0 * math.sqrt(floors / accel)
+
+
+def check_run_files(
+    folder: Path, config: SimConfig, requests: list[Request], weight_kg: float = 80.0
+) -> RunFacts:
+    """Checks the files of one finished run against the rules, with no simulator code, and returns counts.
+
+    folder: where the run was saved. config: the building of the run. requests: its request list.
+    weight_kg: the weight of one passenger in the run.
+    The three parts: every request's rows in output.csv (PLAN M1); stops.csv against output.csv
+    (PLAN M1); the rules of check P4, from recording.json with full precision.
+    """
+    facts = RunFacts()
+    output = read_csv(folder / "output.csv")
+    stops = read_csv(folder / "stops.csv")
+    retries = read_csv(folder / "retries.csv")
+    _check_output_rows(output, retries, config, requests, facts)
+    _check_stops_against_output(output, stops, facts)
+    with open(folder / "recording.json", encoding="utf-8") as file:
+        recording = json.load(file)
+    _check_p4(recording, stops, config, requests, weight_kg, facts)
+    return facts
+
+
+# ---------------------------------------------------------------------------
+# HELPERS
+# ---------------------------------------------------------------------------
+
+
+def _check_output_rows(
+    output: list[dict[str, str]],
+    retries: list[dict[str, str]],
+    config: SimConfig,
+    requests: list[Request],
+    facts: RunFacts,
+) -> None:
+    """Checks each request's rows: ASSIGN at the request time, then PICKUP, then DROPOFF, one elevator.
+
+    output, retries: the rows of the two files. config, requests: the run's input. facts: gets the counts.
+    A request that was left behind has only its ASSIGN row, and retries.csv names the request after it.
+    Every passenger has exactly one DROPOFF over the whole chain of ids.
+    """
+    elevators = {elevator.id: elevator for elevator in config.building.elevators}
+    asked = {request.request_id: request for request in requests}
+    asked_at = {request.request_id: f"{request.time_s:.2f}" for request in requests}
+    first_of = {request.request_id: request.request_id for request in requests}
+    next_id: dict[str, str] = {}
+    for row in retries:
+        assert row["old_id"] in first_of and row["new_id"] not in first_of, row
+        assert first_of[row["old_id"]] == row["first_id"], row
+        first_of[row["new_id"]] = row["first_id"]
+        asked_at[row["new_id"]] = row["time_s"]
+        next_id[row["old_id"]] = row["new_id"]
+    rows_of: dict[str, list[dict[str, str]]] = {request_id: [] for request_id in first_of}
+    for row in output:
+        assert row["request_id"] in rows_of, f"output.csv has an unknown request id: {row}"
+        rows_of[row["request_id"]].append(row)
+    dropoffs_of: dict[str, int] = {request.request_id: 0 for request in requests}
+    for request_id, rows in rows_of.items():
+        first = asked[first_of[request_id]]
+        events = [row["event"] for row in rows]
+        assert events in ([ASSIGN], [ASSIGN, PICKUP, DROPOFF]), f"{request_id}: {events}"
+        assert (events == [ASSIGN]) == (request_id in next_id), f"{request_id}: left behind or not?"
+        assert rows[0]["time_s"] == asked_at[request_id], f"{request_id}: ASSIGN is not at the request time"
+        elevator = elevators[rows[0]["elevator_id"]]
+        assert elevator.serves(first.src) and elevator.serves(first.dst), f"{request_id}: {elevator.id}"
+        for row in rows:
+            assert (row["src"], row["dst"]) == (str(first.src), str(first.dst)), row
+            assert row["elevator_id"] == elevator.id, f"{request_id}: two elevators"
+        assert rows[0]["floor"] == str(first.src), rows[0]
+        if len(rows) == 3:
+            assert (rows[1]["floor"], rows[2]["floor"]) == (str(first.src), str(first.dst)), request_id
+            assert float(rows[0]["time_s"]) <= float(rows[1]["time_s"]) < float(rows[2]["time_s"]), request_id
+            dropoffs_of[first_of[request_id]] += 1
+    assert all(count == 1 for count in dropoffs_of.values()), "a passenger without exactly one DROPOFF"
+    facts.requests = len(rows_of)
+    facts.dropoffs = len(requests)
+    facts.retries = len(retries)
+
+
+def _check_stops_against_output(
+    output: list[dict[str, str]], stops: list[dict[str, str]], facts: RunFacts
+) -> None:
+    """Checks that stops.csv and output.csv tell the same story (PLAN M1). facts: gets the counts.
+
+    output, stops: the rows of the two files, times as printed. Every DROPOFF has the door-open time of
+    one stop of that elevator at that floor. Every PICKUP has the later of that stop's door-open time and
+    its own ASSIGN time, and is not after the stop's closing start. The counts of each stop match.
+    """
+    assigned_at = {row["request_id"]: float(row["time_s"]) for row in output if row["event"] == ASSIGN}
+    exits = [0] * len(stops)
+    boardings = [0] * len(stops)
+    for row in output:
+        if row["event"] == ASSIGN:
+            continue
+        time_s = float(row["time_s"])
+        found: list[int] = []
+        for index, stop in enumerate(stops):
+            if (stop["elevator_id"], stop["floor"]) != (row["elevator_id"], row["floor"]):
+                continue
+            opened = float(stop["doors_open_s"])
+            if row["event"] == DROPOFF and time_s == opened:
+                found.append(index)
+            if row["event"] == PICKUP and opened <= time_s <= float(stop["closing_start_s"]):
+                assert time_s == max(opened, assigned_at[row["request_id"]]), row
+                found.append(index)
+        assert len(found) == 1, f"{row}: {len(found)} stops fit"
+        if row["event"] == DROPOFF:
+            exits[found[0]] += 1
+        else:
+            boardings[found[0]] += 1
+    for index, stop in enumerate(stops):
+        assert (int(stop["exits"]), int(stop["boardings"])) == (exits[index], boardings[index]), stop
+        times = [
+            float(stop[key]) for key in ("arrive_s", "doors_open_s", "closing_start_s", "doors_closed_s")
+        ]
+        assert times == sorted(times), stop
+    facts.stops = len(stops)
+
+
+def _check_p4(
+    recording: dict[str, Any],
+    stop_rows: list[dict[str, str]],
+    config: SimConfig,
+    requests: list[Request],
+    weight_kg: float,
+    facts: RunFacts,
+) -> None:
+    """Checks the rules of P4 on recording.json (BUILD_SPEC section 11). facts: gets the counts.
+
+    recording: the parsed file. stop_rows: the rows of stops.csv, in the same order as its stops.
+    config, requests, weight_kg: the run's input; the boarding draws are made again here from the seed.
+    """
+    rng = random.Random(config.seed)
+    draw_of = {request.request_id: rng.gauss(0.0, 1.0) for request in requests}
+    models = {elevator.id: elevator for elevator in config.building.elevators}
+    passengers: list[dict[str, Any]] = recording["passengers"]
+    stops: list[dict[str, Any]] = recording["stops"]
+    assert len(stops) == len(stop_rows)
+    left_total = 0
+    for index, stop in enumerate(stops):
+        model = models[stop["elevator"]]
+        mine = [p for p in passengers if p["elevator"] == model.id]
+        through = [p for p in mine if p["dst"] == stop["floor"] and p["dropoff_s"] == stop["open_s"]]
+        got_in = [
+            p
+            for p in mine
+            if p["src"] == stop["floor"] and _between(stop["open_s"], p["pickup_s"], stop["closing_s"])
+        ]
+        assert (stop["off"], stop["on"]) == (len(through), len(got_in)), stop
+        # the stop's length: door open + each passenger's own time + door close
+        own_s = 0.0
+        for p in through + got_in:
+            own_s += max(
+                model.boarding_min_s, model.boarding_mean_s + model.boarding_std_s * draw_of[p["first_id"]]
+            )
+        assert stop["closing_s"] == _about(stop["open_s"] + own_s), stop
+        assert stop["closed_s"] == _about(stop["closing_s"] + model.door_close_s), stop
+        arrive_s = float(stop_rows[index]["arrive_s"])  # printed with 2 decimals, so within 0.01 s
+        assert abs(stop["open_s"] - model.door_open_s - arrive_s) <= 0.0101, stop
+        # persons and load inside the limits at the departure
+        riders = [p for p in mine if _inside_at(p, stop["closed_s"])]
+        assert len(riders) <= model.max_persons, stop
+        assert len(riders) * weight_kg <= model.max_weight_kg + 1e-9, stop
+        # nobody is left behind unless the next in line did not fit
+        if stop["left"] > 0:
+            room = min(model.max_persons, int((model.max_weight_kg + 1e-9) // weight_kg))
+            assert len([p for p in mine if _inside_at(p, stop["closing_s"])]) == room, stop
+        left_total += stop["left"]
+        # a stop serves somebody; the one exception is a request that came while its doors were opening
+        if stop["off"] + stop["on"] + stop["left"] == 0:
+            facts.empty_stops += 1
+            late = [p for p in mine if arrive_s - 0.0101 <= p["t_req"] <= stop["open_s"]]
+            assert len(late) > 0, f"a stop for nobody: {stop}"
+    left = [p for p in passengers if p["left_s"] is not None]
+    assert left_total == len(left)
+    facts.left_behind = len(left)
+    for p in left:  # released when that elevator really left the floor
+        assert any(
+            stop["elevator"] == p["elevator"]
+            and stop["floor"] == p["src"]
+            and stop["closed_s"] == p["left_s"]
+            for stop in stops
+        ), p
+        assert (p["pickup_s"], p["dropoff_s"]) == (None, None), p
+    for model in config.building.elevators:
+        own_stops = [stop for stop in stops if stop["elevator"] == model.id]
+        for index in range(1, len(own_stops)):
+            if own_stops[index]["open_s"] == _about(own_stops[index - 1]["closed_s"] + model.door_open_s):
+                facts.reopenings += 1
+        _check_sides(model, own_stops, [p for p in passengers if p["elevator"] == model.id])
+        _check_flights(model, recording["tracks"][model.id], passengers, recording["end_time_s"], facts)
+
+
+def _check_sides(model: ElevatorModel, stops: list[dict[str, Any]], mine: list[dict[str, Any]]) -> None:
+    """Checks that after each PICKUP the elevator's next stop at another floor is on the passenger's side.
+
+    model: the elevator. stops: its stops, in time order. mine: the passengers assigned to it.
+    """
+    for p in mine:
+        if p["pickup_s"] is None:
+            continue
+        later = [stop for stop in stops if stop["open_s"] > p["pickup_s"] and stop["floor"] != p["src"]]
+        assert len(later) > 0, f"{model.id}: no stop after the PICKUP of {p['id']}"
+        up = p["dst"] > p["src"]
+        assert (later[0]["floor"] > p["src"]) == up, f"{model.id} went the wrong way with {p['id']}"
+
+
+def _check_flights(
+    model: ElevatorModel,
+    track: list[dict[str, Any]],
+    passengers: list[dict[str, Any]],
+    end_time_s: float,
+    facts: RunFacts,
+) -> None:
+    """Checks one elevator's track: no gap from 0 to the end, and every flight takes its travel time.
+
+    model: the elevator. track: its pieces in recording.json. passengers: all of them. end_time_s: the
+    end of the run. facts: gets the count of flights that changed their stop on the way.
+    A flight from rest to rest takes at least the formula's time for its distance, and exactly that
+    time when nothing was assigned to this elevator on the way.
+    """
+    clock = 0.0
+    for piece in track:
+        assert piece["t0"] == clock and piece["t1"] > piece["t0"], (
+            f"{model.id}: gap or empty piece at {piece}"
+        )
+        clock = piece["t1"]
+    assert clock == end_time_s or (len(track) == 0 and end_time_s == 0.0), model.id
+    index = 0
+    while index < len(track):
+        if track[index]["kind"] != "move":
+            index += 1
+            continue
+        first = track[index]
+        while index + 1 < len(track) and track[index + 1]["kind"] == "move":
+            index += 1
+            facts.retargets += 1
+        last = track[index]
+        index += 1
+        assert first["v0"] == 0.0 and first["x0"] == int(first["x0"]), f"{model.id}: a flight not from rest"
+        needed = travel_time_s(abs(last["target"] - first["x0"]), model.v_max, model.accel)
+        took = last["t1"] - first["t0"]
+        assert took >= needed - 1e-9, f"{model.id}: a flight faster than the formula: {first}"
+        assigned_on_the_way = [
+            p for p in passengers if p["elevator"] == model.id and first["t0"] < p["t_req"] < last["t1"]
+        ]
+        if len(assigned_on_the_way) == 0:
+            assert first is last and took == _about(needed), f"{model.id}: {first}"
+        assert index < len(track) and track[index]["floor"] == last["target"], (
+            f"{model.id}: no stop after {last}"
+        )
+
+
+def _between(low: float, value: float | None, high: float) -> bool:
+    """Checks low <= value <= high; a missing value is never between. All three in seconds."""
+    return value is not None and low <= value <= high
+
+
+def _inside_at(p: dict[str, Any], time_s: float) -> bool:
+    """Checks whether a passenger of recording.json rides at a time: picked up by then, not dropped yet."""
+    if p["pickup_s"] is None or p["pickup_s"] > time_s:
+        return False
+    return p["dropoff_s"] is None or p["dropoff_s"] > time_s
+
+
+def _about(seconds: float) -> object:
+    """Returns a matcher for a time that was added up in another order. seconds: the expected time."""
+    return pytest.approx(seconds, abs=1e-6)

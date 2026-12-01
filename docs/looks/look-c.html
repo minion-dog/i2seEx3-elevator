@@ -38,7 +38,7 @@
   --soft: #596070;
   --rule: #d8d2c3;
   --c: var(--ink);
-  --fh: clamp(17px, calc((100vh - 344px) / 20), 27px);
+  --fh: clamp(17px, calc((100vh - 320px) / 20), 28px);
   --rh: clamp(27px, 4.1vh, 37px);
 }
 * {
@@ -90,42 +90,37 @@ small {
 }
 .fx {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
+  gap: 4px 10px;
 }
 
 /* ---- header ---- */
 .top {
-  gap: 18px;
   margin-bottom: 12px;
 }
 h1 {
   font-size: 30px;
-  line-height: 1;
 }
-.pick {
+.pick, .seg {
   padding: 6px 14px;
   border-radius: 99px;
   box-shadow: none;
   font-weight: 700;
 }
-.alloc {
+.alloc, .lead {
   margin-inline-start: auto;
-  color: var(--soft);
-  font-size: 13px;
 }
 .seg {
   gap: 0;
   padding: 2px;
-  border-radius: 99px;
-  box-shadow: none;
 }
 .seg button {
   padding: 4px 12px;
   border-radius: 99px;
   font-size: 15px;
 }
-.seg .on, .ours .p-head {
+.on, .ours .p-head {
   background: var(--ink);
   color: var(--sheet);
 }
@@ -137,24 +132,22 @@ h1 {
   gap: 10px 14px;
 }
 .p-head {
-  height: 44px;
-  padding: 0 12px;
+  min-height: 44px;
+  padding: 4px 10px;
   border-bottom: 1.5px solid var(--ink);
   border-radius: 6px 6px 0 0;
   white-space: nowrap;
 }
 h2, h3 {
-  font-size: 19px;
+  font-size: 18px;
 }
 .tag {
-  padding: 1px 9px;
+  padding: 1px 8px;
   border: 1.5px solid;
   border-radius: 99px;
   font-size: 12.5px;
 }
 .lead {
-  margin-inline-start: auto;
-  border-color: var(--sheet);
   background: var(--sheet);
   color: var(--ink);
   font-weight: 700;
@@ -162,26 +155,24 @@ h2, h3 {
 /* the building: floor lines, the ground line and the hatched parking floors are one background */
 .bld {
   display: grid;
-  grid-template-columns: 26px 126px 1fr;
+  grid-template-columns: 26px min(134px, var(--fh) * 6.4 - 7px) 1fr;
   grid-template-rows: 30px calc(var(--fh) * 20);
   padding: 0 10px;
 }
 .bld::before {
   content: "";
   grid-area: 2 / 1 / 3 / 4;
-  background: linear-gradient(var(--ink), var(--ink)) 0 calc(100% - var(--fh) * 2) / 100% 2px no-repeat, repeating-linear-gradient(135deg, #e4dfd2 0 2px, transparent 2px 7px) bottom / 100% calc(var(--fh) * 2) no-repeat, repeating-linear-gradient(to top, var(--rule) 0 1px, transparent 1px var(--fh));
+  background: linear-gradient(var(--ink) 0 0) 0 calc(100% - var(--fh) * 2) / 100% 2px no-repeat, repeating-linear-gradient(135deg, #e4dfd2 0 2px, transparent 2px 7px) bottom / 100% calc(var(--fh) * 2) no-repeat, repeating-linear-gradient(to top, var(--rule) 0 1px, transparent 1px var(--fh));
 }
 .bld small {
   align-self: center;
-  font-size: 11.5px;
 }
 .tags, .shafts {
   grid-area: 1 / 3;
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: 1fr;
-  justify-items: center;
-  align-items: center;
+  place-items: center;
 }
 .ln {
   padding: 0 6px;
@@ -195,25 +186,19 @@ h2, h3 {
   grid-area: 2 / 1;
   display: flex;
   flex-direction: column-reverse;
-  padding: 0;
-  list-style: none;
 }
-.floors li, .plat div {
+.floors div, .plat div {
   display: flex;
   align-items: center;
   height: var(--fh);
+  color: var(--soft);
 }
 .floors .n {
   width: 22px;
   border-radius: 99px;
-  color: var(--soft);
   font-size: 14px;
   line-height: 18px;
   text-align: center;
-}
-.floors .lob {
-  background: var(--ink);
-  color: var(--sheet);
 }
 .plat {
   grid-column: 2;
@@ -225,9 +210,8 @@ h2, h3 {
 /* a waiting passenger: a pin whose tip says up or down; colour and digit say which elevator */
 .tk {
   flex: none;
-  z-index: 1;
-  width: auto;
   height: min(21px, var(--fh) - 1px);
+  vertical-align: middle;
   margin-inline-start: -1px;
   overflow: visible;
   fill: var(--c);
@@ -250,9 +234,7 @@ h2, h3 {
 }
 .shafts {
   grid-row: 2;
-  align-items: stretch;
-  justify-items: stretch;
-  z-index: 1;
+  place-items: stretch;
 }
 .lane {
   position: relative;
@@ -262,7 +244,7 @@ h2, h3 {
   position: absolute;
   inset: 0 calc(50% - 3px);
   border-radius: 3px;
-  background: radial-gradient(circle, var(--sheet) 1.4px, transparent 1.9px) center / 6px var(--fh), color-mix(in srgb, var(--c) 30%, var(--sheet));
+  background: radial-gradient(circle, var(--sheet) 1.4px, transparent 1.9px) center / 6px var(--fh), color-mix(in srgb, var(--c) 36%, var(--sheet));
 }
 .route {
   top: auto;
@@ -287,62 +269,45 @@ h2, h3 {
   bottom: calc((var(--p) + 2) * var(--fh) + 2px);
   display: flex;
   gap: 1px;
-  width: min(64px, 100% - 6px);
+  width: min(66px, 100% - 6px);
   height: calc(var(--fh) - 4px);
-  border-block: 2px solid var(--c);
   border-radius: 4px;
-  background: var(--sheet);
+  background: linear-gradient(var(--c) 0 0) top / 100% 2px no-repeat, linear-gradient(var(--c) 0 0) bottom / 100% 2px no-repeat, var(--sheet);
   box-shadow: 0 0 0 2px var(--sheet), 0 4px 0 #d3cdbf;
   direction: ltr;
   transform: translateX(-50%);
 }
 .el b {
   flex: 1;
-  display: grid;
-  place-items: center;
-  border-radius: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border-radius: 3px;
   background: var(--c);
   color: var(--on, #fff);
   font-size: min(15px, var(--fh) - 6px);
   transform: translateX(var(--d, 0));
 }
-.half {
-  --d: 3px;
-}
-.open {
-  --d: 6px;
-}
 .el b:first-child {
   transform: translateX(calc(0px - var(--d, 0px)));
-}
-.up::before, .dn::before {
-  content: "";
-  position: absolute;
-  left: calc(50% - 6px);
-  bottom: calc(100% + 5px);
-  width: 12px;
-  height: 7px;
-  background: var(--c);
-  clip-path: polygon(50% 0, 100% 100%, 0 100%);
-}
-.dn::before {
-  bottom: -14px;
-  transform: scaleY(-1);
 }
 
 /* ---- live numbers ---- */
 .nums {
   display: grid;
-  grid-template-columns: 1.5fr repeat(4, 1fr);
+  grid-template-columns: 1.45fr 0.9fr 1.1fr 1.1fr 0.75fr;
   border-top: 1.5px solid var(--ink);
   color: var(--soft);
 }
 .nums div {
-  padding: 7px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 7px 7px 8px;
   border-inline-start: 1px solid var(--rule);
 }
 .nums dt {
-  min-height: 2.5em;
   font-size: 11.5px;
   line-height: 1.25;
 }
@@ -354,10 +319,8 @@ h2, h3 {
 .nums .hero .n {
   font-size: 42px;
 }
-.nums .n small {
-  font: inherit;
+.nums .n span {
   font-size: 0.6em;
-  color: inherit;
 }
 .ours .nums .n {
   border-bottom: 4px solid;
@@ -367,14 +330,14 @@ h2, h3 {
 /* ---- controls and legend ---- */
 .ctl, .key {
   grid-column: 1 / span 2;
-  gap: 14px;
+  gap: 4px 14px;
   padding: 6px 12px;
 }
 .play {
+  justify-content: center;
   width: 36px;
   height: 36px;
   border-radius: 50%;
-  background: var(--ink);
 }
 .scrub {
   flex: 1;
@@ -382,7 +345,7 @@ h2, h3 {
   border-radius: 3px;
   background: var(--rule);
 }
-.scrub i {
+.scrub > i {
   position: relative;
   display: block;
   width: 24.4%;
@@ -395,7 +358,6 @@ h2, h3 {
   inset-inline-end: -9px;
   width: 18px;
   height: 18px;
-  border-width: 4px;
 }
 .clock .n {
   font-size: 30px;
@@ -407,11 +369,7 @@ h2, h3 {
 .key {
   justify-content: space-between;
   padding: 0 4px;
-  color: var(--soft);
-  font-size: 12px;
-}
-.key .stop {
-  position: static;
+  white-space: nowrap;
 }
 
 /* ---- the side sheet: decisions, why, comparison ---- */
@@ -419,14 +377,13 @@ h2, h3 {
   grid-area: 1 / 3 / span 3;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
 }
 h3 {
   padding: 10px 14px 6px;
 }
 .row, .cand, .kind {
   display: grid;
-  grid-template-columns: 44px 50px 56px 36px 36px 1fr;
+  grid-template-columns: 50px 52px 56px 36px 36px 1fr;
   align-items: center;
   gap: 0 6px;
   min-height: var(--rh);
@@ -451,16 +408,13 @@ h3 {
   box-shadow: inset 4px 0 var(--ink), inset -4px 0 var(--ink);
 }
 .why {
-  padding: 2px 10px 8px;
+  padding: 2px 14px 8px;
 }
 .cand {
-  grid-template-columns: 30px 126px 1fr 44px;
+  grid-template-columns: 30px 126px 1fr 62px;
   min-height: calc(var(--rh) - 9px);
   padding: 0;
   border: 0;
-}
-.cand .n {
-  font-weight: 500;
 }
 .bar {
   flex: none;
@@ -470,7 +424,6 @@ h3 {
   background: var(--c);
 }
 .bar i {
-  flex: none;
   width: calc(var(--w) * 1%);
   margin-inline-start: auto;
   border: 1.5px solid var(--c);
@@ -481,34 +434,19 @@ h3 {
   background: var(--sheet);
 }
 .cmp {
+  margin-top: auto;
   border-top: 1.5px solid var(--ink);
 }
 .kind {
-  grid-template-columns: 84px 1fr 40px;
+  grid-template-columns: 84px 1fr auto;
   min-height: calc(var(--rh) + 12px);
 }
-.kind .fx {
-  gap: 6px;
-  height: 15px;
-}
-.kind > .n {
-  font-size: 18px;
-  text-align: end;
-}
 
-/* ---- phone: one column, the two panels stack ---- */
-@media (max-width: 760px) {
+/* ---- phone and tablet: one column, the two panels stack ---- */
+@media (max-width: 1279px) {
   :root {
-    --fh: 23px;
+    --fh: 21px;
     --rh: 34px;
-  }
-  .top, .ctl, .key, .p-head {
-    flex-wrap: wrap;
-    gap: 8px 12px;
-    height: auto;
-  }
-  .p-head {
-    padding: 7px 10px;
   }
   .race {
     grid-template-columns: minmax(0, 1fr);
@@ -516,11 +454,14 @@ h3 {
   .race > * {
     grid-area: auto;
   }
-  .nums {
-    grid-template-columns: repeat(4, 1fr);
+  .bld {
+    grid-template-columns: 22px 104px 1fr;
   }
-  .nums .hero {
-    grid-column: 1 / -1;
+  .tk {
+    margin-inline-start: -4px;
+  }
+  .el b {
+    font-size: 13px;
   }
   .scrub {
     flex-basis: 100%;
@@ -535,46 +476,45 @@ h3 {
 <header class="top fx">
 <h1 class="fx"><svg width="34" height="34" viewBox="0 0 34 34" aria-hidden="true"><rect width="34" height="34" rx="7" fill="#15181f"/><path d="M9 6v22M17 6v22M25 6v22" stroke="#fffdf8" stroke-width="2.5" stroke-linecap="round" opacity=".35"/><rect x="5" y="17" width="8" height="7" rx="1.5" fill="#d0321f"/><rect x="13" y="8" width="8" height="7" rx="1.5" fill="#f2ab00"/><rect x="21" y="20" width="8" height="7" rx="1.5" fill="#1c5fd1"/></svg><span data-he="מעלית חכמה" data-en="Smart elevator">מעלית חכמה</span></h1>
 <button class="pick sheet fx"><small data-he="תרחיש" data-en="Scenario">תרחיש</small><span data-he="מגדל משרדים, עומס בוקר" data-en="Office tower, morning rush">מגדל משרדים, עומס בוקר</span><svg width="12" height="8" viewBox="0 0 12 8" aria-hidden="true"><path d="M1 1.5l5 5 5-5" fill="none" stroke="#15181f" stroke-width="2"/></svg></button>
-<p class="alloc" data-he="המקצה: קוד ה-C, נבנה במחשב הזה" data-en="Allocator: the C code, built on this PC">המקצה: קוד ה-C, נבנה במחשב הזה</p>
+<small class="alloc" data-he="המקצה: קוד ה-C, נבנה במחשב הזה" data-en="Allocator: the C code, built on this PC">המקצה: קוד ה-C, נבנה במחשב הזה</small>
 <div class="seg sheet fx"><button class="on" data-lang="he">עברית</button><button data-lang="en">English</button></div>
 </header>
 <main class="race">
 <section class="panel sheet">
 <header class="p-head fx"><h2 data-he="המעלית הקרובה" data-en="Nearest elevator">המעלית הקרובה</h2><span class="tag" data-he="השיטה הפשוטה" data-en="the simple method">השיטה הפשוטה</span></header>
 <div class="bld">
-<small data-he="קומה" data-en="Floor">קומה</small><small data-he="ממתינים" data-en="Waiting">ממתינים</small>
+<small data-he="קומה" data-en="Floor">קומה</small><small style="justify-self:end;padding-inline-end:6px" data-he="ממתינים" data-en="Waiting">ממתינים</small>
 <div class="tags"><b class="ln n l1">E1</b><b class="ln n l2">E2</b><b class="ln n l3">E3</b><b class="ln n l4">E4</b></div>
-<ol class="floors"><li><span class="n">−2</span></li><li><span class="n">−1</span></li><li><span class="n lob">0</span></li><li><span class="n">1</span></li><li><span class="n">2</span></li><li><span class="n">3</span></li><li><span class="n">4</span></li><li><span class="n">5</span></li><li><span class="n">6</span></li><li><span class="n">7</span></li><li><span class="n">8</span></li><li><span class="n">9</span></li><li><span class="n">10</span></li><li><span class="n">11</span></li><li><span class="n">12</span></li><li><span class="n">13</span></li><li><span class="n">14</span></li><li><span class="n">15</span></li><li><span class="n">16</span></li><li><span class="n">17</span></li></ol>
+<div class="floors"><div><span class="n">−2</span></div><div><span class="n">−1</span></div><div><span class="n on">0</span></div><div><span class="n">1</span></div><div><span class="n">2</span></div><div><span class="n">3</span></div><div><span class="n">4</span></div><div><span class="n">5</span></div><div><span class="n">6</span></div><div><span class="n">7</span></div><div><span class="n">8</span></div><div><span class="n">9</span></div><div><span class="n">10</span></div><div><span class="n">11</span></div><div><span class="n">12</span></div><div><span class="n">13</span></div><div><span class="n">14</span></div><div><span class="n">15</span></div><div><span class="n">16</span></div><div><span class="n">17</span></div></div>
 <div class="plat"><div></div><div><svg class="tk l1" viewBox="0 0 16 20"><use href="#pin"/><text x="8" y="15.6">1</text></svg><svg class="tk l2" viewBox="0 0 16 20"><use href="#pin"/><text x="8" y="15.6">2</text></svg></div><div><svg class="tk l1 left" viewBox="0 0 16 20"><use href="#pin"/><text x="8" y="15.6">1</text></svg><svg class="tk l1" viewBox="0 0 16 20"><use href="#pin"/><text x="8" y="15.6">1</text></svg><svg class="tk l1" viewBox="0 0 16 20"><use href="#pin"/><text x="8" y="15.6">1</text></svg><svg class="tk l2" viewBox="0 0 16 20"><use href="#pin"/><text x="8" y="15.6">2</text></svg><svg class="tk l2" viewBox="0 0 16 20"><use href="#pin"/><text x="8" y="15.6">2</text></svg><svg class="tk l2" viewBox="0 0 16 20"><use href="#pin"/><text x="8" y="15.6">2</text></svg><svg class="tk l2" viewBox="0 0 16 20"><use href="#pin"/><text x="8" y="15.6">2</text></svg><svg class="tk l2" viewBox="0 0 16 20"><use href="#pin"/><text x="8" y="15.6">2</text></svg></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div><svg class="tk l3" viewBox="0 0 16 20"><use href="#pin" transform="rotate(180 8 10)"/><text x="8" y="12.6">3</text></svg></div><div></div><div></div><div></div><div></div><div><svg class="tk l3" viewBox="0 0 16 20"><use href="#pin" transform="rotate(180 8 10)"/><text x="8" y="12.6">3</text></svg></div><div></div><div></div><div></div></div>
-<div class="shafts"><div class="lane l1"><i class="route" style="--a:6.45;--b:15"></i><i class="stop" style="--f:7"></i><i class="stop" style="--f:11"></i><i class="stop" style="--f:15"></i><div class="el up" style="--p:6.45"><b class="n">E1</b><b class="n">9/13</b></div></div><div class="lane l2"><i class="route" style="--a:0;--b:12"></i><i class="stop" style="--f:7"></i><i class="stop" style="--f:12"></i><div class="el open" style="--p:0"><b class="n">E2</b><b class="n">4/13</b></div></div><div class="lane l3"><i class="route" style="--a:9;--b:12.3"></i><i class="stop" style="--f:9"></i><div class="el dn" style="--p:12.3"><b class="n">E3</b><b class="n">0/13</b></div></div><div class="lane l4"><div class="el " style="--p:17"><b class="n">E4</b><b class="n">0/13</b></div></div></div>
+<div class="shafts"><div class="lane l1"><i class="route" style="--a:6.45;--b:15"></i><i class="stop" style="--f:7"></i><i class="stop" style="--f:11"></i><i class="stop" style="--f:15"></i><div class="el" style="--p:6.45;--d:0px"><b class="n"><svg width="8" height="7" viewBox="0 0 8 7"><path d="M0 7 4 0l4 7z" fill="currentColor"/></svg>E1</b><b class="n">9/13</b></div></div><div class="lane l2"><i class="route" style="--a:0;--b:12"></i><i class="stop" style="--f:7"></i><i class="stop" style="--f:12"></i><div class="el" style="--p:0;--d:6px"><b class="n">E2</b><b class="n">4/13</b></div></div><div class="lane l3"><i class="route" style="--a:9;--b:12.3"></i><i class="stop" style="--f:9"></i><div class="el" style="--p:12.3;--d:0px"><b class="n"><svg width="8" height="7" viewBox="0 0 8 7"><path d="M0 0h8L4 7z" fill="currentColor"/></svg>E3</b><b class="n">0/13</b></div></div><div class="lane l4"><div class="el" style="--p:17;--d:0px"><b class="n">E4</b><b class="n">0/13</b></div></div></div>
 </div>
 <dl class="nums">
-<div class="hero"><dt data-he="זמן כולל ממוצע" data-en="Mean total time">זמן כולל ממוצע</dt><dd><span class="n">74<small>.2</small></span> <span data-he="שנ׳" data-en="s">שנ׳</span></dd></div>
-<div><dt data-he="הגיעו" data-en="Arrived">הגיעו</dt><dd><span class="n">61<small>/200</small></span></dd></div>
-<div><dt data-he="המתנה ממוצעת" data-en="Mean waiting time">המתנה ממוצעת</dt><dd><span class="n">31<small>.0</small></span> <span data-he="שנ׳" data-en="s">שנ׳</span></dd></div>
-<div><dt data-he="ההמתנה הארוכה ביותר" data-en="Longest waiting time">ההמתנה הארוכה ביותר</dt><dd><span class="n">96<small>.5</small></span> <span data-he="שנ׳" data-en="s">שנ׳</span></dd></div>
+<div class="hero"><dt data-he="זמן כולל ממוצע" data-en="Mean total time">זמן כולל ממוצע</dt><dd><span class="n">74<span>.2</span></span> <span data-he="שנ׳" data-en="s">שנ׳</span></dd></div>
+<div><dt data-he="הגיעו" data-en="Arrived">הגיעו</dt><dd><span class="n">61<span>/200</span></span></dd></div>
+<div><dt data-he="המתנה ממוצעת" data-en="Mean waiting time">המתנה ממוצעת</dt><dd><span class="n">31<span>.0</span></span> <span data-he="שנ׳" data-en="s">שנ׳</span></dd></div>
+<div><dt data-he="ההמתנה הארוכה ביותר" data-en="Longest waiting time">ההמתנה הארוכה ביותר</dt><dd><span class="n">96<span>.5</span></span> <span data-he="שנ׳" data-en="s">שנ׳</span></dd></div>
 <div><dt data-he="נשארו מאחור" data-en="Left behind">נשארו מאחור</dt><dd><span class="n">3</span></dd></div>
 </dl>
 </section>
 <section class="panel sheet ours">
 <header class="p-head fx"><h2 data-he="הכי פחות זמן נוסף" data-en="Least added time">הכי פחות זמן נוסף</h2><span class="tag" data-he="השיטה שלנו" data-en="our method">השיטה שלנו</span><span class="tag lead" data-he="מובילה ב-15.3 שנ׳" data-en="Ahead by 15.3 s">מובילה ב-15.3 שנ׳</span></header>
 <div class="bld">
-<small data-he="קומה" data-en="Floor">קומה</small><small data-he="ממתינים" data-en="Waiting">ממתינים</small>
+<small data-he="קומה" data-en="Floor">קומה</small><small style="justify-self:end;padding-inline-end:6px" data-he="ממתינים" data-en="Waiting">ממתינים</small>
 <div class="tags"><b class="ln n l1">E1</b><b class="ln n l2">E2</b><b class="ln n l3">E3</b><b class="ln n l4">E4</b></div>
-<ol class="floors"><li><span class="n">−2</span></li><li><span class="n">−1</span></li><li><span class="n lob">0</span></li><li><span class="n">1</span></li><li><span class="n">2</span></li><li><span class="n">3</span></li><li><span class="n">4</span></li><li><span class="n">5</span></li><li><span class="n">6</span></li><li><span class="n">7</span></li><li><span class="n">8</span></li><li><span class="n">9</span></li><li><span class="n">10</span></li><li><span class="n">11</span></li><li><span class="n">12</span></li><li><span class="n">13</span></li><li><span class="n">14</span></li><li><span class="n">15</span></li><li><span class="n">16</span></li><li><span class="n">17</span></li></ol>
+<div class="floors"><div><span class="n">−2</span></div><div><span class="n">−1</span></div><div><span class="n on">0</span></div><div><span class="n">1</span></div><div><span class="n">2</span></div><div><span class="n">3</span></div><div><span class="n">4</span></div><div><span class="n">5</span></div><div><span class="n">6</span></div><div><span class="n">7</span></div><div><span class="n">8</span></div><div><span class="n">9</span></div><div><span class="n">10</span></div><div><span class="n">11</span></div><div><span class="n">12</span></div><div><span class="n">13</span></div><div><span class="n">14</span></div><div><span class="n">15</span></div><div><span class="n">16</span></div><div><span class="n">17</span></div></div>
 <div class="plat"><div></div><div><svg class="tk l4" viewBox="0 0 16 20"><use href="#pin"/><text x="8" y="15.6">4</text></svg></div><div><svg class="tk l3" viewBox="0 0 16 20"><use href="#pin"/><text x="8" y="15.6">3</text></svg><svg class="tk l3" viewBox="0 0 16 20"><use href="#pin"/><text x="8" y="15.6">3</text></svg></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div></div><div><svg class="tk l1" viewBox="0 0 16 20"><use href="#pin" transform="rotate(180 8 10)"/><text x="8" y="12.6">1</text></svg></div><div></div><div></div><div></div></div>
-<div class="shafts"><div class="lane l1"><i class="route" style="--a:8.7;--b:15"></i><i class="stop" style="--f:10"></i><i class="stop" style="--f:13"></i><i class="stop" style="--f:15"></i><div class="el up" style="--p:8.7"><b class="n">E1</b><b class="n">7/13</b></div></div><div class="lane l2"><i class="route" style="--a:3;--b:8"></i><i class="stop" style="--f:5"></i><i class="stop" style="--f:8"></i><div class="el half up" style="--p:3"><b class="n">E2</b><b class="n">6/13</b></div></div><div class="lane l3"><i class="route" style="--a:0;--b:15"></i><i class="stop" style="--f:7"></i><i class="stop" style="--f:12"></i><i class="stop" style="--f:15"></i><div class="el open" style="--p:0"><b class="n">E3</b><b class="n">3/13</b></div></div><div class="lane l4"><i class="route" style="--a:-1;--b:5.3"></i><i class="stop" style="--f:0"></i><i class="stop" style="--f:-1"></i><div class="el dn" style="--p:5.3"><b class="n">E4</b><b class="n">1/13</b></div></div></div>
+<div class="shafts"><div class="lane l1"><i class="route" style="--a:8.7;--b:15"></i><i class="stop" style="--f:10"></i><i class="stop" style="--f:13"></i><i class="stop" style="--f:15"></i><div class="el" style="--p:8.7;--d:0px"><b class="n"><svg width="8" height="7" viewBox="0 0 8 7"><path d="M0 7 4 0l4 7z" fill="currentColor"/></svg>E1</b><b class="n">7/13</b></div></div><div class="lane l2"><i class="route" style="--a:3;--b:8"></i><i class="stop" style="--f:5"></i><i class="stop" style="--f:8"></i><div class="el" style="--p:3;--d:2.5px"><b class="n"><svg width="8" height="7" viewBox="0 0 8 7"><path d="M0 7 4 0l4 7z" fill="currentColor"/></svg>E2</b><b class="n">6/13</b></div></div><div class="lane l3"><i class="route" style="--a:0;--b:15"></i><i class="stop" style="--f:7"></i><i class="stop" style="--f:12"></i><i class="stop" style="--f:15"></i><div class="el" style="--p:0;--d:6px"><b class="n">E3</b><b class="n">3/13</b></div></div><div class="lane l4"><i class="route" style="--a:-1;--b:5.3"></i><i class="stop" style="--f:0"></i><i class="stop" style="--f:-1"></i><div class="el" style="--p:5.3;--d:0px"><b class="n"><svg width="8" height="7" viewBox="0 0 8 7"><path d="M0 0h8L4 7z" fill="currentColor"/></svg>E4</b><b class="n">1/13</b></div></div></div>
 </div>
 <dl class="nums">
-<div class="hero"><dt data-he="זמן כולל ממוצע" data-en="Mean total time">זמן כולל ממוצע</dt><dd><span class="n">58<small>.9</small></span> <span data-he="שנ׳" data-en="s">שנ׳</span></dd></div>
-<div><dt data-he="הגיעו" data-en="Arrived">הגיעו</dt><dd><span class="n">68<small>/200</small></span></dd></div>
-<div><dt data-he="המתנה ממוצעת" data-en="Mean waiting time">המתנה ממוצעת</dt><dd><span class="n">22<small>.4</small></span> <span data-he="שנ׳" data-en="s">שנ׳</span></dd></div>
-<div><dt data-he="ההמתנה הארוכה ביותר" data-en="Longest waiting time">ההמתנה הארוכה ביותר</dt><dd><span class="n">71<small>.3</small></span> <span data-he="שנ׳" data-en="s">שנ׳</span></dd></div>
+<div class="hero"><dt data-he="זמן כולל ממוצע" data-en="Mean total time">זמן כולל ממוצע</dt><dd><span class="n">58<span>.9</span></span> <span data-he="שנ׳" data-en="s">שנ׳</span></dd></div>
+<div><dt data-he="הגיעו" data-en="Arrived">הגיעו</dt><dd><span class="n">68<span>/200</span></span></dd></div>
+<div><dt data-he="המתנה ממוצעת" data-en="Mean waiting time">המתנה ממוצעת</dt><dd><span class="n">22<span>.4</span></span> <span data-he="שנ׳" data-en="s">שנ׳</span></dd></div>
+<div><dt data-he="ההמתנה הארוכה ביותר" data-en="Longest waiting time">ההמתנה הארוכה ביותר</dt><dd><span class="n">71<span>.3</span></span> <span data-he="שנ׳" data-en="s">שנ׳</span></dd></div>
 <div><dt data-he="נשארו מאחור" data-en="Left behind">נשארו מאחור</dt><dd><span class="n">1</span></dd></div>
 </dl>
 </section>
 <aside class="side sheet">
-<section>
 <h3 class="fx"><span data-he="ההחלטות האחרונות" data-en="Latest decisions">ההחלטות האחרונות</span><small data-he="החדשה למעלה" data-en="newest first">החדשה למעלה</small></h3>
 <div class="row hd"><span data-he="בקשה" data-en="Request">בקשה</span><span data-he="זמן" data-en="Time">זמן</span><span data-he="מ, אל" data-en="From, to">מ, אל</span><span data-he="פשוטה" data-en="Simple">פשוטה</span><span data-he="שלנו" data-en="Ours">שלנו</span><span data-he="מצב" data-en="Status">מצב</span></div>
 <div class="row"><span class="n">R93</span><span class="n">03:25.1</span><span><span class="n">0</span><svg class="arr" width="24" height="8" viewBox="-5 0 24 8"><path d="M0 4h12M9 1l4 3-4 3" fill="none" stroke="#15181f" stroke-width="1.8"/></svg><span class="n">12</span></span><span><b class="ln n l2">E2</b></span><span><b class="ln n l3">E3</b></span><span data-he="ממתין" data-en="waiting">ממתין</span></div>
@@ -582,16 +522,16 @@ h3 {
 <div class="why">
 <h4 data-he="למה המעלית הזאת?" data-en="Why this elevator?">למה המעלית הזאת?</h4>
 <p><small data-he="השיטה שלנו: המחיר = הזמן של הנוסע + הזמן שנוסף לאחרים" data-en="Our method: cost = the passenger&#39;s own time + the time added to others">השיטה שלנו: המחיר = הזמן של הנוסע + הזמן שנוסף לאחרים</small></p>
-<div class="cand l3"><b class="ln n">E3</b><span><span class="n">22.5 + 3.6 = <b>26.1</b></span> <span data-he="שנ׳" data-en="s">שנ׳</span></span><span><i class="bar" style="--v:37.3"><i style="--w:13.8"></i></i></span><b class="ln" data-he="נבחרה" data-en="chosen">נבחרה</b></div>
-<div class="cand l4"><b class="ln n">E4</b><span><span class="n">39.2 + 6.4 = <b>45.6</b></span> <span data-he="שנ׳" data-en="s">שנ׳</span></span><span><i class="bar" style="--v:65.1"><i style="--w:14.0"></i></i></span></div>
-<div class="cand l2"><b class="ln n">E2</b><span><span class="n">58.0 + 9.8 = <b>67.8</b></span> <span data-he="שנ׳" data-en="s">שנ׳</span></span><span><i class="bar" style="--v:96.9"><i style="--w:14.5"></i></i></span></div>
+<div class="cand l3"><b class="ln n">E3</b><span><span class="n"><small class="n">22.5 + 3.6 =</small> 26.1</span> <span data-he="שנ׳" data-en="s">שנ׳</span></span><span><i class="bar" style="--v:37.3"><i style="--w:13.8"></i></i></span><b class="tag on" data-he="נבחרה" data-en="chosen">נבחרה</b></div>
+<div class="cand l4"><b class="ln n">E4</b><span><span class="n"><small class="n">39.2 + 6.4 =</small> 45.6</span> <span data-he="שנ׳" data-en="s">שנ׳</span></span><span><i class="bar" style="--v:65.1"><i style="--w:14.0"></i></i></span></div>
+<div class="cand l2"><b class="ln n">E2</b><span><span class="n"><small class="n">58.0 + 9.8 =</small> 67.8</span> <span data-he="שנ׳" data-en="s">שנ׳</span></span><span><i class="bar" style="--v:96.9"><i style="--w:14.5"></i></i></span></div>
 <div class="cand l1"><b class="ln n">E1</b><span style="grid-column:2 / -1" data-he="אין מקום: נוסע אחד היה נשאר מאחור" data-en="no room: one passenger would be left behind">אין מקום: נוסע אחד היה נשאר מאחור</span></div>
 </div>
 <div class="row"><span class="n">R91</span><span class="n">03:18.0</span><span><span class="n">9</span><svg class="arr" width="24" height="8" viewBox="-5 0 24 8"><path d="M0 4h12M9 1l4 3-4 3" fill="none" stroke="#15181f" stroke-width="1.8"/></svg><span class="n">0</span></span><span><b class="ln n l3">E3</b></span><span><b class="ln n l4">E4</b></span><span data-he="בדרך" data-en="on the way">בדרך</span></div>
 <div class="row"><span class="n">R90</span><span class="n">03:14.6</span><span><span class="n">−1</span><svg class="arr" width="24" height="8" viewBox="-5 0 24 8"><path d="M0 4h12M9 1l4 3-4 3" fill="none" stroke="#15181f" stroke-width="1.8"/></svg><span class="n">5</span></span><span><b class="ln n l1">E1</b></span><span><b class="ln n l2">E2</b></span><span data-he="בדרך" data-en="on the way">בדרך</span></div>
 <div class="row"><span class="n">R89~2</span><span class="n">03:11.2</span><span><span class="n">0</span><svg class="arr" width="24" height="8" viewBox="-5 0 24 8"><path d="M0 4h12M9 1l4 3-4 3" fill="none" stroke="#15181f" stroke-width="1.8"/></svg><span class="n">15</span></span><span><b class="ln n l1">E1</b></span><span><b class="ln n l3">E3</b></span><span data-he="ביקש שוב אחרי מעלית מלאה" data-en="asked again after a full elevator">ביקש שוב אחרי מעלית מלאה</span></div>
 <div class="row"><span class="n">R88</span><span class="n">02:58.3</span><span><span class="n">14</span><svg class="arr" width="24" height="8" viewBox="-5 0 24 8"><path d="M0 4h12M9 1l4 3-4 3" fill="none" stroke="#15181f" stroke-width="1.8"/></svg><span class="n">0</span></span><span><b class="ln n l3">E3</b></span><span><b class="ln n l4">E4</b></span><span data-he="הגיע" data-en="arrived">הגיע</span></div>
-</section>
+<div class="row hd"><span style="grid-column:1 / -1" data-he="ועוד 87 בקשות קודמות" data-en="and 87 earlier requests">ועוד 87 בקשות קודמות</span></div>
 <section class="cmp">
 <h3 class="fx"><span data-he="ההשוואה" data-en="The comparison">ההשוואה</span><small data-he="זמן כולל ממוצע בשניות, נמוך יותר טוב יותר" data-en="mean total time in seconds, lower is better">זמן כולל ממוצע בשניות, נמוך יותר טוב יותר</small></h3>
 <div class="kind"><b data-he="בוקר" data-en="Morning">בוקר</b><div><div class="fx"><i class="bar a" style="--v:59.4"></i><span class="n">74.2</span><small data-he="פשוטה" data-en="simple">פשוטה</small></div><div class="fx"><i class="bar" style="--v:47.1"></i><span class="n">58.9</span><small data-he="שלנו" data-en="ours">שלנו</small></div></div><span class="n">−21%</span></div>
@@ -601,18 +541,18 @@ h3 {
 </section>
 </aside>
 <div class="ctl sheet fx">
-<button class="play" aria-label="Pause"><svg width="36" height="14" viewBox="-12 0 36 14" aria-hidden="true"><path d="M2 0v14M10 0v14" stroke="#fffdf8" stroke-width="4"/></svg></button>
+<button class="play fx on" aria-label="Pause"><svg width="12" height="14" viewBox="0 0 12 14" aria-hidden="true"><path d="M2 0v14M10 0v14" stroke="#fffdf8" stroke-width="4"/></svg></button>
 <div class="seg sheet fx"><button class="n">×1</button><button class="n on">×10</button><button class="n">×100</button></div>
 <div class="scrub"><i><i class="stop"></i></i></div>
 <p class="clock"><span class="n">03:27</span> <small><span data-he="מתוך" data-en="of">מתוך</span> <span class="n">14:10</span></small></p>
 </div>
 <div class="key fx">
-<span class="fx"><svg class="tk l2" viewBox="0 0 16 20"><use href="#pin"/><text x="8" y="15.6">2</text></svg><span data-he="ממתין ל-E2, עולה" data-en="waits for E2, going up">ממתין ל-E2, עולה</span></span>
-<span class="fx"><svg class="tk l3" viewBox="0 0 16 20"><use href="#pin" transform="rotate(180 8 10)"/><text x="8" y="12.6">3</text></svg><span data-he="ממתין ל-E3, יורד" data-en="waits for E3, going down">ממתין ל-E3, יורד</span></span>
-<span class="fx"><svg class="tk l1 left" viewBox="0 0 16 20"><use href="#pin"/><text x="8" y="15.6">1</text></svg><span data-he="נשאר מאחור ממעלית מלאה" data-en="left behind by a full elevator">נשאר מאחור ממעלית מלאה</span></span>
-<span class="fx l2"><i class="stop"></i><span data-he="עצירה מתוכננת" data-en="planned stop">עצירה מתוכננת</span></span>
-<span class="fx"><svg width="30" height="14" viewBox="0 0 30 14"><path d="M2 1h26M2 13h26" stroke="#1c5fd1" stroke-width="2"/><rect x="1" y="1" width="13" height="12" rx="1.5" fill="#1c5fd1"/><rect x="16" y="1" width="13" height="12" rx="1.5" fill="#1c5fd1"/></svg><svg width="30" height="14" viewBox="0 0 30 14"><path d="M2 1h26M2 13h26" stroke="#1c5fd1" stroke-width="2"/><rect x="-0.25" y="1" width="11.75" height="12" rx="1.5" fill="#1c5fd1"/><rect x="18.5" y="1" width="11.75" height="12" rx="1.5" fill="#1c5fd1"/></svg><svg width="30" height="14" viewBox="0 0 30 14"><path d="M2 1h26M2 13h26" stroke="#1c5fd1" stroke-width="2"/><rect x="-2" y="1" width="10" height="12" rx="1.5" fill="#1c5fd1"/><rect x="22" y="1" width="10" height="12" rx="1.5" fill="#1c5fd1"/></svg><span data-he="דלתות: סגורות, נפתחות, פתוחות" data-en="doors: closed, opening, open">דלתות: סגורות, נפתחות, פתוחות</span></span>
-<span class="fx"><b class="n" style="color:var(--ink);font-size:15px">9/13</b><span data-he="נוסעים מתוך 13" data-en="riders of 13">נוסעים מתוך 13</span></span>
+<small><svg class="tk l2" viewBox="0 0 16 20"><use href="#pin"/><text x="8" y="15.6">2</text></svg>&ensp;<span data-he="ממתין ל-E2, עולה" data-en="waits for E2, going up">ממתין ל-E2, עולה</span></small>
+<small><svg class="tk l3" viewBox="0 0 16 20"><use href="#pin" transform="rotate(180 8 10)"/><text x="8" y="12.6">3</text></svg>&ensp;<span data-he="יורד" data-en="going down">יורד</span></small>
+<small><svg class="tk l1 left" viewBox="0 0 16 20"><use href="#pin"/><text x="8" y="15.6">1</text></svg> <span data-he="נשאר מאחור" data-en="left behind">נשאר מאחור</span></small>
+<small><svg width="14" height="14" viewBox="0 0 14 14" style="vertical-align:middle"><circle cx="7" cy="7" r="5.25" fill="#fffdf8" stroke="#1c5fd1" stroke-width="3.5"/></svg>&ensp;<span data-he="עצירה מתוכננת" data-en="planned stop">עצירה מתוכננת</span></small>
+<small><svg width="22" height="12" viewBox="0 0 22 12" style="vertical-align:middle"><path d="M1 1h20M1 11h20" stroke="#1c5fd1" stroke-width="2"/><rect x="0" width="10.5" height="12" rx="2" fill="#1c5fd1"/><rect x="11.5" width="10.5" height="12" rx="2" fill="#1c5fd1"/></svg> <svg width="26" height="12" viewBox="-2 0 26 12" style="vertical-align:middle"><path d="M1 1h20M1 11h20" stroke="#1c5fd1" stroke-width="2"/><rect x="-2" width="10.5" height="12" rx="2" fill="#1c5fd1"/><rect x="13.5" width="10.5" height="12" rx="2" fill="#1c5fd1"/></svg> <svg width="32" height="12" viewBox="-5 0 32 12" style="vertical-align:middle"><path d="M1 1h20M1 11h20" stroke="#1c5fd1" stroke-width="2"/><rect x="-5" width="10.5" height="12" rx="2" fill="#1c5fd1"/><rect x="16.5" width="10.5" height="12" rx="2" fill="#1c5fd1"/></svg>&ensp;<span data-he="דלתות: סגורות, נפתחות, פתוחות" data-en="doors: closed, opening, open">דלתות: סגורות, נפתחות, פתוחות</span></small>
+<small><b class="n" style="color:var(--ink);font-size:15px">9/13</b>&ensp;<span data-he="נוסעים מתוך 13" data-en="riders of 13">נוסעים מתוך 13</span></small>
 </div>
 </main>
 <script>

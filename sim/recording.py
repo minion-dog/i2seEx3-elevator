@@ -29,18 +29,10 @@ OUTPUT_FILE = "output.csv"  # the class's output file
 STOPS_FILE = "stops.csv"  # one row per door opening
 RETRIES_FILE = "retries.csv"  # one row per new request of a passenger who was left behind
 RECORDING_FILE = "recording.json"  # everything the page needs
-STOPS_HEADER = (
-    "elevator_id",
-    "floor",
-    "arrive_s",
-    "doors_open_s",
-    "closing_start_s",
-    "doors_closed_s",
-    "exits",
-    "boardings",
-    "left_behind",
-)  # the columns of stops.csv (BUILD_SPEC section 10)
-RETRIES_HEADER = ("first_id", "old_id", "new_id", "time_s")  # the columns of retries.csv
+STOPS_HEADER = (  # the first line of stops.csv (BUILD_SPEC section 10)
+    "elevator_id,floor,arrive_s,doors_open_s,closing_start_s,doors_closed_s,exits,boardings,left_behind"
+)
+RETRIES_HEADER = "first_id,old_id,new_id,time_s"  # the first line of retries.csv
 CSV_TIME = contract_io.OUTPUT_TIME_FORMAT  # times in our CSV files print as in output.csv: 2 decimals
 
 # ---------------------------------------------------------------------------
@@ -106,21 +98,22 @@ class PassengerRecord:
 @dataclass(frozen=True)
 class StopRow:
     """One door opening: one row of stops.csv. A reopening at the same floor is a row of its own.
+    The fields are the keys of recording.json, plus arrive_s; stops.csv gives them longer names.
 
-    elevator_id, floor: who and where. arrive_s: the elevator stands and the doors start to open.
-    doors_open_s: fully open. closing_start_s: they start to close. doors_closed_s: closed. All in seconds.
-    exits, boardings, left_behind: how many passengers got out, got in, and did not fit.
+    elevator, floor: who and where. arrive_s: the elevator stands and the doors start to open.
+    open_s: the doors are fully open. closing_s: they start to close. closed_s: closed. All in seconds.
+    off, on, left: how many passengers got out, got in, and did not fit (left behind).
     """
 
-    elevator_id: str
+    elevator: str
     floor: int
     arrive_s: float
-    doors_open_s: float
-    closing_start_s: float
-    doors_closed_s: float
-    exits: int
-    boardings: int
-    left_behind: int
+    open_s: float
+    closing_s: float
+    closed_s: float
+    off: int
+    on: int
+    left: int
 
 
 @dataclass(frozen=True)
@@ -233,24 +226,23 @@ class Recording:
             tracks[elevator.id] = [_segment_to_json(piece) for piece in self.tracks[index]]
         stops: list[dict[str, Any]] = []
         for stop in self.stops:
-            stops.append(
-                {
-                    "elevator": stop.elevator_id,
-                    "floor": stop.floor,
-                    "open_s": stop.doors_open_s,
-                    "closing_s": stop.closing_start_s,
-                    "closed_s": stop.doors_closed_s,
-                    "off": stop.exits,
-                    "on": stop.boardings,
-                    "left": stop.left_behind,
-                }
-            )
+            item = asdict(stop)
+            del item["arrive_s"]  # not a key of the format; load() finds it again in the track
+            stops.append(item)
         return {
             "format": FORMAT,
             "scenario": {"name": self.scenario_name, "title": dict(self.scenario_title)},
             "method": self.method,
-            "allocator": {"kind": self.allocator_kind, "why": self.allocator_why, "info": self.allocator_info},
-            "building": {"name": self.building_name, "floors": list(self.floors), "lobby_floor": self.lobby_floor},
+            "allocator": {
+                "kind": self.allocator_kind,
+                "why": self.allocator_why,
+                "info": self.allocator_info,
+            },
+            "building": {
+                "name": self.building_name,
+                "floors": list(self.floors),
+                "lobby_floor": self.lobby_floor,
+            },
             "elevators": [asdict(elevator) for elevator in self.elevators],
             "end_time_s": self.end_time_s,
             "tracks": tracks,
@@ -269,9 +261,9 @@ class Recording:
         contract_io.write_output(target / OUTPUT_FILE, self.output_rows())
         stop_rows: list[list[object]] = []
         for stop in self.stops:
-            times = (stop.arrive_s, stop.doors_open_s, stop.closing_start_s, stop.doors_closed_s)
+            times = (stop.arrive_s, stop.open_s, stop.closing_s, stop.closed_s)
             printed = [CSV_TIME.format(time_s) for time_s in times]
-            stop_rows.append([stop.elevator_id, stop.floor, *printed, stop.exits, stop.boardings, stop.left_behind])
+            stop_rows.append([stop.elevator, stop.floor, *printed, stop.off, stop.on, stop.left])
         _write_csv(target / STOPS_FILE, STOPS_HEADER, stop_rows)
         retry_rows: list[list[object]] = []
         for retry in self.retry_rows():
@@ -332,6 +324,7 @@ def _where(elevator: ElevatorInfo, track: list[Segment], t: float) -> tuple[floa
 
     elevator: the elevator. track: its pieces, in time order. t: the moment, in seconds.
     The piece is the last one that has started by t. Inside a move the position is the flight's formula.
+    After the last piece the elevator is idle where that piece left it.
     """
     position = float(elevator.initial_floor)
     phase = IDLE
@@ -343,6 +336,8 @@ def _where(elevator: ElevatorInfo, track: list[Segment], t: float) -> tuple[floa
         return position, phase
     phase = current.kind
     position = float(current.floor)
+    if current.kind != MOVE and t >= current.t1:
+        phase = IDLE  # past the last piece: the run is over and the elevator stands with closed doors
     if current.kind == MOVE:
         leg = Leg(current.t0, current.x0, current.v0, current.target, elevator.v_max, elevator.accel)
         moment = t
@@ -357,16 +352,10 @@ def _segment_to_json(piece: Segment) -> dict[str, Any]:
 
     piece: the piece.
     """
+    base = {"t0": piece.t0, "t1": piece.t1, "kind": piece.kind}
     if piece.kind == MOVE:
-        return {
-            "t0": piece.t0,
-            "t1": piece.t1,
-            "kind": piece.kind,
-            "x0": piece.x0,
-            "v0": piece.v0,
-            "target": piece.target,
-        }
-    return {"t0": piece.t0, "t1": piece.t1, "kind": piece.kind, "floor": piece.floor}
+        return {**base, "x0": piece.x0, "v0": piece.v0, "target": piece.target}
+    return {**base, "floor": piece.floor}
 
 
 def _from_json(obj: dict[str, Any]) -> Recording:
@@ -399,25 +388,13 @@ def _from_json(obj: dict[str, Any]) -> Recording:
         for piece in recording.tracks[ids.index(item["elevator"])]:
             if piece.kind == OPENING and piece.t1 == item["open_s"]:
                 arrive_s = piece.t0  # the stop began when its doors began to open
-        recording.stops.append(
-            StopRow(
-                item["elevator"],
-                item["floor"],
-                arrive_s,
-                item["open_s"],
-                item["closing_s"],
-                item["closed_s"],
-                item["off"],
-                item["on"],
-                item["left"],
-            )
-        )
+        recording.stops.append(StopRow(arrive_s=arrive_s, **item))
     return recording
 
 
-def _write_csv(path: Path, header: tuple[str, ...], rows: list[list[object]]) -> None:
-    """Writes one of our own CSV files. path: the file. header: the column names. rows: the cells."""
+def _write_csv(path: Path, header: str, rows: list[list[object]]) -> None:
+    """Writes one of our own CSV files. path: the file. header: its first line. rows: the cells."""
     with open(path, "w", encoding="utf-8", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")
-        writer.writerow(header)
+        writer.writerow(header.split(","))
         writer.writerows(rows)

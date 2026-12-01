@@ -13,7 +13,7 @@ Not run on its own: sim/__main__.py calls run(). Its tests: python -m pytest tes
 import math
 import random
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import astuple, dataclass, field
 from typing import Any, Protocol, TypeVar
 
 from sim.elevator_machine import ElevatorMachine, MachineError, max_play_events, planned_stops
@@ -59,7 +59,7 @@ class Allocator(Protocol):
         """Chooses the method. name: its name, for example "nearest_elevator"."""
 
     def set_service(self, elevator_id: str, time_s: float, in_service: bool) -> None:
-        """Switches one elevator off or on. elevator_id: which. time_s: when, seconds. in_service: on or off."""
+        """Switches one elevator off or on. elevator_id: which. time_s: when, seconds. in_service: on?"""
 
     def report_state(self, state: StateReport) -> None:
         """Takes the state of one elevator. state: where it is right now."""
@@ -140,20 +140,10 @@ class World:
             self.machines.append(ElevatorMachine(model, settings.passenger_weight_kg, True))
             in_service = model.id not in settings.out_of_service
             self.recording.tracks.append([])
-            self.recording.elevators.append(
-                ElevatorInfo(
-                    model.id,
-                    model.floors,
-                    model.initial_floor,
-                    model.max_persons,
-                    model.max_weight_kg,
-                    model.v_max,
-                    model.accel,
-                    model.door_open_s,
-                    model.door_close_s,
-                    in_service,
-                )
-            )
+            limits = (model.max_persons, model.max_weight_kg, model.v_max, model.accel)
+            doors = (model.door_open_s, model.door_close_s)
+            item = ElevatorInfo(model.id, model.floors, model.initial_floor, *limits, *doors, in_service)
+            self.recording.elevators.append(item)
 
 
 def run(config: SimConfig, requests: list[Request], settings: RunSettings, allocator: Allocator) -> Recording:
@@ -202,10 +192,7 @@ def _play(world: World, requests: list[Request], draws: list[float]) -> None:
     """
     next_row = 0
     while True:
-        machine = _next_machine(world)
-        t_event = math.inf
-        if machine is not None:
-            t_event = machine.next_time
+        t_event = min(machine.next_time for machine in world.machines)
         t_file = math.inf
         if next_row < len(requests):
             t_file = requests[next_row].time_s
@@ -216,37 +203,37 @@ def _play(world: World, requests: list[Request], draws: list[float]) -> None:
         t_ask = t_retry
         if from_file:
             t_ask = t_file
-        if machine is not None and t_event <= t_ask + EPS:
-            world.time_s = max(world.time_s, t_event)
-            _elevator_event(world, machine)
-        elif t_ask == math.inf:
+        if t_event == math.inf and t_ask == math.inf:
             return
+        if t_event <= t_ask + EPS:
+            machine = _first_machine(world, t_event)
+            world.time_s = max(world.time_s, machine.next_time)
+            _elevator_event(world, machine)
+            continue
+        world.time_s = max(world.time_s, t_ask)
+        if from_file:
+            asked = requests[next_row]
+            before = abs(asked.time_s - world.last_event_s)
+            if before <= NEAR_TIE_S or abs(t_event - asked.time_s) <= NEAR_TIE_S:
+                world.recording.near_ties += 1
+            trip = Trip(0, asked.request_id, asked.request_id, asked.time_s, 0.0, asked.src, asked.dst)
+            trip.draw = draws[next_row]
+            next_row += 1
         else:
-            world.time_s = max(world.time_s, t_ask)
-            if from_file:
-                asked = requests[next_row]
-                if abs(asked.time_s - world.last_event_s) <= NEAR_TIE_S or abs(t_event - asked.time_s) <= NEAR_TIE_S:
-                    world.recording.near_ties += 1
-                trip = Trip(0, asked.request_id, asked.request_id, asked.time_s, 0.0, asked.src, asked.dst)
-                trip.draw = draws[next_row]
-                next_row += 1
-            else:
-                trip = world.retries.pop(0)
-            _request(world, trip)
+            trip = world.retries.pop(0)
+        _request(world, trip)
 
 
-def _next_machine(world: World) -> ElevatorMachine | None:
-    """Returns the elevator whose own event comes next, or None when no elevator has one.
+def _first_machine(world: World, t_event: float) -> ElevatorMachine:
+    """Returns the elevator whose own event is handled next.
 
-    world: the run. Events of one instant go in config order: the first elevator within EPS of the earliest.
+    world: the run. t_event: the earliest event time of all elevators, in seconds.
+    Events of one instant go in config order: the first elevator within EPS of the earliest.
     """
-    earliest = min(machine.next_time for machine in world.machines)
-    if earliest == math.inf:
-        return None
     for machine in world.machines:
-        if machine.next_time <= earliest + EPS:
+        if machine.next_time <= t_event + EPS:
             return machine
-    return None
+    raise RunError(f"no elevator has an event at {t_event} s")
 
 
 def _elevator_event(world: World, machine: ElevatorMachine) -> None:
@@ -274,7 +261,9 @@ def _elevator_event(world: World, machine: ElevatorMachine) -> None:
             while new_id in world.taken_ids:
                 new_id = new_id + "~"
             world.taken_ids.add(new_id)
-            again = Trip(0, new_id, old.first_id, old.t_first, world.time_s, old.src, old.dst, attempt, old.draw)
+            again = Trip(
+                0, new_id, old.first_id, old.t_first, world.time_s, old.src, old.dst, attempt, old.draw
+            )
             world.retries.append(again)
         machine.released.clear()
 
@@ -364,7 +353,9 @@ def _check_scenario(config: SimConfig, requests: list[Request], settings: RunSet
     elevators = config.building.elevators
     for name in settings.out_of_service:
         if all(elevator.id != name for elevator in elevators):
-            raise RunError(f'the scenario takes "{name}" out of service, but the building has no such elevator')
+            raise RunError(
+                f'the scenario takes "{name}" out of service, but the building has no such elevator'
+            )
     for elevator in elevators:
         if elevator.max_weight_kg + EPS < settings.passenger_weight_kg:
             raise RunError(
@@ -392,20 +383,8 @@ def _collect(world: World, machine: ElevatorMachine) -> None:
 
     world: the run. machine: the elevator. Its passenger events are dropped: the times are on the trips.
     """
-    for stop in machine.finished_stops:
-        world.recording.stops.append(
-            StopRow(
-                machine.model.id,
-                stop.floor,
-                stop.arrive_s,
-                stop.doors_open_s,
-                stop.closing_start_s,
-                stop.doors_closed_s,
-                stop.exits,
-                stop.boardings,
-                stop.left_behind,
-            )
-        )
+    for stop in machine.finished_stops:  # a StopRow is the machine's record with the elevator's id in front
+        world.recording.stops.append(StopRow(machine.model.id, *astuple(stop)))
     world.recording.tracks[world.machines.index(machine)].extend(machine.segments)
     machine.finished_stops.clear()
     machine.segments.clear()
@@ -420,22 +399,7 @@ def _finish(world: World) -> Recording:
         machine.close_segment(world.time_s)
         _collect(world, machine)
     for index, p in enumerate(world.trips):
-        recording.passengers.append(
-            PassengerRecord(
-                p.number,
-                p.request_id,
-                p.first_id,
-                p.t_first,
-                p.t_req,
-                p.src,
-                p.dst,
-                p.elevator_id or "",
-                p.pickup_s,
-                p.boarded_s,
-                p.dropoff_s,
-                p.exited_s,
-                p.left_s,
-                world.explains[index],
-            )
-        )
+        asked = (p.number, p.request_id, p.first_id, p.t_first, p.t_req, p.src, p.dst, p.elevator_id or "")
+        times = (p.pickup_s, p.boarded_s, p.dropoff_s, p.exited_s, p.left_s)
+        recording.passengers.append(PassengerRecord(*asked, *times, world.explains[index]))
     return recording
