@@ -1,0 +1,45 @@
+/*
+ * protocol.h: one message line in, exactly one reply line out (PLAN I1, BUILD_SPEC 8.1 and 8.3).
+ *
+ * This is the door between the wire and the allocator: the PC stand-in and the firmware both hand
+ * every line they receive to protocol_handle_line() and send back what it wrote.
+ *
+ * How to use:
+ *     static Allocator allocator;
+ *     static char reply[LIMIT_REPLY_BYTES];
+ *     alloc_init(&allocator);
+ *     for every line: length = protocol_handle_line(&allocator, line, line_length, reply, sizeof(reply));
+ *                     send `length` bytes of reply
+ * There is nothing to run; allocator/tests/test_protocol.c tests it.
+ */
+
+#ifndef PROTOCOL_H
+#define PROTOCOL_H
+
+#include <stddef.h>
+
+#include "alloc.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define PROTOCOL_SHORT_REPLY_BYTES 64   /* a reply buffer of at least this size always gets one whole line */
+
+/*
+ * Handles one message line and writes exactly one reply line.
+ * a: the allocator. line: the bytes of the line without its newline; no zero byte is needed.
+ * line_len: how many bytes; LIMIT_LINE_BYTES or more is answered with "line too long" (rule V8).
+ * out: receives the reply, ended by a newline, with no zero byte behind it.
+ * out_cap: the size of out in bytes; LIMIT_REPLY_BYTES holds every reply.
+ * Returns the reply's length in bytes, never more than out_cap. A reply that does not fit becomes
+ * a short error line; below PROTOCOL_SHORT_REPLY_BYTES even that line is cut off.
+ * A line that gets an `error` reply has changed nothing in the allocator (BUILD_SPEC 8.3).
+ */
+size_t protocol_handle_line(Allocator *a, const char *line, size_t line_len, char *out, size_t out_cap);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* PROTOCOL_H */
