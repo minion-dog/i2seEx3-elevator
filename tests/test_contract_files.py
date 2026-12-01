@@ -19,6 +19,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CONTRACT_DIR = REPO_ROOT / "contract"
+BUILDINGS_DIR = REPO_ROOT / "scenarios"  # our own buildings, in the class format
 CONTRACT_FILES = ("CONTRACT.md", "elevator-contract.schema.json", "example.config.json")  # pinned by D4
 HASH_ROW = re.compile(r"^\| `([^`]+)` \|.*\| `([0-9a-f]{64})` \|$")  # one table row of contract/SOURCE.md
 
@@ -78,3 +79,16 @@ def test_tc_con_3_schema_rejects_an_extra_key() -> None:
     broken["building"]["elevators"][0]["out_of_service"] = True
     errors = list(jsonschema.Draft202012Validator(schema).iter_errors(broken))
     assert errors != []
+
+
+def test_tc_con_3b_every_building_of_ours_passes_the_class_schema() -> None:
+    """TC-CON-3b: each scenarios/*.config.json is valid for the class; ariel_tower is the example itself."""
+    schema = load_json("elevator-contract.schema.json")
+    buildings = sorted(BUILDINGS_DIR.glob("*.config.json"))
+    assert len(buildings) >= 6
+    for path in buildings:
+        config = json.loads(path.read_text(encoding="utf-8"))
+        errors = list(jsonschema.Draft202012Validator(schema).iter_errors(config))
+        assert errors == [], f"{path.name} does not fit the class schema"
+    example_bytes = (CONTRACT_DIR / "example.config.json").read_bytes()
+    assert (BUILDINGS_DIR / "ariel_tower.config.json").read_bytes() == example_bytes

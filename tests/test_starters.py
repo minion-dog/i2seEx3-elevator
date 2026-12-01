@@ -5,6 +5,7 @@ read them; GitHub's Windows CI runs them for real.
 Run: python -m pytest tests/test_starters.py
 """
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -152,6 +153,7 @@ def test_tc_bat_8_setup_warns_about_folders_that_cause_trouble() -> None:
     assert setup_env.folder_warnings(Path("C:/ex3"), "C:/Users/someone/OneDrive") == []
 
 
+@pytest.mark.skipif(os.name == "nt", reason="setup.sh is the Linux twin; Windows has Setup.bat")
 def test_tc_bat_9_the_linux_setup_twin_refuses_an_old_python() -> None:
     """TC-BAT-9: setup.sh says plainly when the Python it is given is too old or missing."""
     done = subprocess.run(

@@ -1,0 +1,93 @@
+{
+  "seed": 42,
+  "building": {
+    "name": "Twenty floors, small elevators",
+    "floors": {
+      "min": -2,
+      "max": 17
+    },
+    "metadata": {
+      "building_type": "office",
+      "lobby_floor": 0,
+      "notes": "The same tower with elevators for 6 persons: made to overload."
+    },
+    "elevators": [
+      {
+        "id": "E1",
+        "floors": {
+          "min": -2,
+          "max": 17
+        },
+        "initial_floor": 0,
+        "max_weight_kg": 480,
+        "max_persons": 6,
+        "door_open_s": 2.0,
+        "door_close_s": 2.5,
+        "max_speed_floors_per_s": 0.8,
+        "acceleration_floors_per_s2": 0.3,
+        "boarding_time_s": {
+          "mean": 1.2,
+          "std": 0.3,
+          "min": 0.3
+        }
+      },
+      {
+        "id": "E2",
+        "floors": {
+          "min": -2,
+          "max": 17
+        },
+        "initial_floor": 5,
+        "max_weight_kg": 480,
+        "max_persons": 6,
+        "door_open_s": 2.0,
+        "door_close_s": 2.5,
+        "max_speed_floors_per_s": 0.8,
+        "acceleration_floors_per_s2": 0.3,
+        "boarding_time_s": {
+          "mean": 1.2,
+          "std": 0.3,
+          "min": 0.3
+        }
+      },
+      {
+        "id": "E3",
+        "floors": {
+          "min": -2,
+          "max": 17
+        },
+        "initial_floor": 11,
+        "max_weight_kg": 480,
+        "max_persons": 6,
+        "door_open_s": 2.0,
+        "door_close_s": 2.5,
+        "max_speed_floors_per_s": 0.8,
+        "acceleration_floors_per_s2": 0.3,
+        "boarding_time_s": {
+          "mean": 1.2,
+          "std": 0.3,
+          "min": 0.3
+        }
+      },
+      {
+        "id": "E4",
+        "floors": {
+          "min": -2,
+          "max": 17
+        },
+        "initial_floor": 17,
+        "max_weight_kg": 480,
+        "max_persons": 6,
+        "door_open_s": 2.0,
+        "door_close_s": 2.5,
+        "max_speed_floors_per_s": 0.8,
+        "acceleration_floors_per_s2": 0.3,
+        "boarding_time_s": {
+          "mean": 1.2,
+          "std": 0.3,
+          "min": 0.3
+        }
+      }
+    ]
+  }
+}

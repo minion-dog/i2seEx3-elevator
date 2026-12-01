@@ -1,0 +1,55 @@
+{
+  "seed": 42,
+  "building": {
+    "name": "Four floors, by hand",
+    "floors": {
+      "min": 0,
+      "max": 3
+    },
+    "metadata": {
+      "building_type": "residential",
+      "lobby_floor": 0,
+      "notes": "Boarding std 0 and round numbers: used for the by-hand sheet."
+    },
+    "elevators": [
+      {
+        "id": "E1",
+        "floors": {
+          "min": 0,
+          "max": 3
+        },
+        "initial_floor": 0,
+        "max_weight_kg": 640,
+        "max_persons": 8,
+        "door_open_s": 2.0,
+        "door_close_s": 2.0,
+        "max_speed_floors_per_s": 1.0,
+        "acceleration_floors_per_s2": 1.0,
+        "boarding_time_s": {
+          "mean": 1.0,
+          "std": 0.0,
+          "min": 1.0
+        }
+      },
+      {
+        "id": "E2",
+        "floors": {
+          "min": 0,
+          "max": 3
+        },
+        "initial_floor": 3,
+        "max_weight_kg": 640,
+        "max_persons": 8,
+        "door_open_s": 2.0,
+        "door_close_s": 2.0,
+        "max_speed_floors_per_s": 1.0,
+        "acceleration_floors_per_s2": 1.0,
+        "boarding_time_s": {
+          "mean": 1.0,
+          "std": 0.0,
+          "min": 1.0
+        }
+      }
+    ]
+  }
+}
