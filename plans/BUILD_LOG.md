@@ -30,6 +30,8 @@ Open for Maor at the end (never claimed before he did them): a real double-click
 - A scheduled check-in wakes this session a few minutes after each expected reset of the allowance (the first: 03:06 UTC on 2 Dec), so that the build goes on without Maor having to write "continue". Each check-in schedules the next one.
 - Workflows that can be resumed: M1 `wf_fcc8dcef-a27`, the looks `wf_56d3642c-d8a` (script files under the session's `workflows/scripts/` folder). Drafted and not started: M2a, the M2b traffic step, M3 page, M4 board (in the session's scratchpad folder `wf/`).
 
+**Unfinished work is backed up.** Asked on 1 Dec, Maor answered "yes": a snapshot of unfinished work is pushed to the side branch `claude/coursework-plan-review-tpypz2` on GitHub, marked "work in progress", with `[skip ci]`, scanned for keys first, never to `main` (decision D38). `main` gets only checked commits, built from the checked files.
+
 **Two changes to the spec, found by the first Python builder and by the C builder:**
 
 | What | Before | Now | Why |
