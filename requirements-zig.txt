@@ -1,0 +1,3 @@
+# Zig's C compiler, as a pip package. Setup.bat / setup.sh installs it only when this PC has no C compiler.
+# About 100 MB to download.
+ziglang==0.17.1

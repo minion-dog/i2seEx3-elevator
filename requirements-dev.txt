@@ -1,6 +1,8 @@
-# Packages for testing and checking the code. Installed by Setup.bat / setup.sh.
--r requirements.txt
-pytest>=8.0
-ruff>=0.5
-mypy>=1.10
-types-jsonschema
+# Packages for the tests and checks. Installed by Setup.bat / setup.sh into this folder only.
+# Running the demo needs none of them: it uses Python's standard library.
+# Exact versions, taken from a green run on Windows and Linux, so every PC gets the same tools.
+jsonschema==4.26.0
+pytest==9.2.0
+ruff==0.17.6
+mypy==2.4.1
+types-jsonschema==4.26.0.20261006

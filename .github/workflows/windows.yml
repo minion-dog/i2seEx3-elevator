@@ -1,6 +1,8 @@
 # Proves the double-click files on real Windows.
-# It makes the same ZIP a visitor gets from "Download ZIP", unzips it into a folder whose name has
-# a space and Hebrew letters (like a real Downloads folder), and runs the .bat files with no console.
+# Each job downloads the very ZIP a visitor gets from GitHub for this commit, unzips it into a folder
+# whose name has a space, parentheses, an ampersand and Hebrew letters (a real Downloads folder can
+# look like that), starts the .bat files from another folder and with no console, and then checks
+# that the path it was meant to prove is the path that really ran.
 name: windows
 
 on:
@@ -16,36 +18,53 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [normal, zig]
+        mode: [normal, zig, private-python]
+    env:
+      EX3_NO_PAUSE: "1"
+      EX3_NO_BROWSER: "1"
     steps:
-      - uses: actions/checkout@v4
-      - name: Make the ZIP a visitor downloads and unzip it into a folder with a space and Hebrew letters
+      - name: Download this commit's ZIP from GitHub and unzip it into an awkward folder
         shell: pwsh
         run: |
-          git archive --format=zip --prefix=i2seEx3-elevator-main/ -o "$env:RUNNER_TEMP\repo.zip" HEAD
-          $parent = "C:\ex3 test מעלית"
+          $zip = "$env:RUNNER_TEMP\repo.zip"
+          Invoke-WebRequest -Uri "https://codeload.github.com/${{ github.repository }}/zip/${{ github.sha }}" -OutFile $zip
+          $parent = "C:\Users\runneradmin\Downloads\ex3 (1) & מעלית"
           New-Item -ItemType Directory -Force -Path $parent | Out-Null
-          Expand-Archive -Path "$env:RUNNER_TEMP\repo.zip" -DestinationPath $parent
-          "EX3_DIR=$parent\i2seEx3-elevator-main" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-      - name: In zig mode, use only Zig's C compiler (what a PC with no compiler gets)
-        if: matrix.mode == 'zig'
+          Expand-Archive -Path $zip -DestinationPath $parent
+          $folder = (Get-ChildItem -Directory $parent | Select-Object -First 1).FullName
+          "EX3_DIR=$folder" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "unzipped into: $folder"
+      - name: Choose the path this job proves
         shell: pwsh
-        run: '"EX3_CC=zig" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8'
-      - name: Setup.bat
-        shell: cmd
-        env:
-          EX3_NO_PAUSE: "1"
         run: |
-          cd /d "%EX3_DIR%"
-          call Setup.bat < NUL
+          if ("${{ matrix.mode }}" -eq "zig") { "EX3_CC=zig" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 }
+          if ("${{ matrix.mode }}" -eq "private-python") { "EX3_FORCE_PRIVATE_PYTHON=1" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8 }
+      - name: Setup.bat, started from another folder
+        shell: cmd
+        run: |
+          cd /d C:\Windows\System32
+          call "%EX3_DIR%\Setup.bat" < NUL
       - name: Show setup-report.txt
         if: always()
         shell: cmd
         run: type "%EX3_DIR%\setup-report.txt"
-      - name: Run Tests.bat
-        shell: cmd
-        env:
-          EX3_NO_PAUSE: "1"
+      - name: Check that the intended path really ran
+        shell: pwsh
         run: |
-          cd /d "%EX3_DIR%"
-          call "Run Tests.bat" --no-save < NUL
+          $report = Get-Content -Raw "$env:EX3_DIR\setup-report.txt"
+          $mode = "${{ matrix.mode }}"
+          if ($report -notmatch "RESULT: ALL OK") { throw "the setup report is not ALL OK" }
+          if ($mode -eq "zig" -and $report -notmatch "compiled with zig cc") { throw "zig mode did not build with Zig" }
+          if ($mode -eq "private-python") {
+            if ($report -notmatch "Python 3\.12\.10") { throw "the private Python did not run the setup" }
+            if (-not (Test-Path "$env:EX3_DIR\.python\ex3-setup-ok.txt")) { throw "no stamp in .python" }
+            if (Test-Path "$env:EX3_DIR\.venv") { throw "a .venv was made from the private Python" }
+          } else {
+            if (-not (Test-Path "$env:EX3_DIR\.venv\ex3-setup-ok.txt")) { throw "no stamp in .venv" }
+          }
+          Write-Host "path proven: $mode"
+      - name: Run Tests.bat, started from another folder
+        shell: cmd
+        run: |
+          cd /d C:\Windows\System32
+          call "%EX3_DIR%\Run Tests.bat" --no-save < NUL

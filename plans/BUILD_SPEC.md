@@ -507,7 +507,7 @@ The demo ladder (decision D30). The aim: a first picture within about 30 seconds
 
 - ASCII only, CRLF line ends, about 25 lines at most. All logic lives in Python.
 - `pushd "%~dp0"` first. `set "PYTHONUTF8=1"`. No parenthesised blocks, no delayed expansion, no `timeout`, `choice` or `set /p`.
-- The first check: if `sim\__main__.py` is not next to the file, say "extract the ZIP first" in three plain lines.
+- The first check: if the project's own files are not next to the starter (it was double-clicked inside the ZIP), say "extract the ZIP first" in plain lines.
 - Every exit path pauses, unless `EX3_NO_PAUSE` is set. `EX3_NO_BROWSER` prints the page's path and opens nothing.
 - No name of a tool or a person in what the user reads. Say what failed, what to do, and where the details are (`out\run-log.txt`).
 - Every `.bat` has a `.sh` twin that does the same steps.

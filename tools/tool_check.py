@@ -4,8 +4,8 @@ It checks: the Python version, the installed packages, which C compilers exist, 
 C echo server (allocator/host/echo_server.c) compiles and answers one line over local TCP.
 
 Run: python tools/tool_check.py        (Setup.bat and setup.sh do this)
-Exit code: 0 = everything works; 1 = something failed; 2 = no C compiler was found at all
-(Setup then installs Zig's C compiler with pip and runs this check again).
+Exit code: 0 = everything works; 1 = something failed; 2 = no usable C compiler (none found, or the
+ones found could not build the test program): Setup then fetches Zig's C compiler and runs this check again.
 """
 
 from __future__ import annotations
@@ -173,8 +173,8 @@ def main() -> int:
     REPORT_FILE.write_text(report, encoding="utf-8")
     if all_ok:
         return EXIT_OK
-    if not compilers:
-        return EXIT_NO_COMPILER
+    if python_ok and packages_ok and "zig cc" not in compilers:
+        return EXIT_NO_COMPILER  # no compiler, or only broken ones: Zig is worth a try
     return EXIT_FAILED
 
 
