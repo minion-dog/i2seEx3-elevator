@@ -1,0 +1,6 @@
+# Packages for testing and checking the code. Installed by Setup.bat / setup.sh.
+-r requirements.txt
+pytest>=8.0
+ruff>=0.5
+mypy>=1.10
+types-jsonschema

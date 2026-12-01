@@ -1,4 +1,6 @@
-# Kickoff prompt for Claude Code
+# Kickoff prompt for Claude Code (milestone M0)
+
+> Status: M0 was built on 1 Dec 2026 (`plans/M0_PLAN.md`). This file is kept as the record of how it started; the plan has since moved to v1.2. For the next milestone use `KICKOFF_M1.md`.
 
 ## For Maor: how to use this file
 
@@ -40,7 +42,7 @@ Before you write the plan, ask Maor these as one short fill-in form. Use plain w
    a photo, are enough. "Not found yet" is a fine answer; M0 does not need the board.
 3. Decision D17 of the plan: the firmware is built with the Arduino core through PlatformIO, and
    the core stays plain C. OK, or does he want ESP-IDF?
-4. The repo: does minion-dog/I2SE_Ex3-smart-elevator exist yet? If not: may you create it
+4. The repo: does minion-dog/i2seEx3-elevator exist yet? If not: may you create it
    (public), or will he? Nothing is committed or pushed before this answer.
 5. The two wording questions of PLAN section 15 (tie rules "earliest pickup" vs "earliest
    arrival"; what "persons settles who boarded" means). Give your proposed answer for each;

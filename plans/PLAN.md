@@ -1,6 +1,6 @@
 # PLAN: I2SE Ex3, smart elevator
 
-- **Version:** 1.1. Approved by Maor on 1 Dec 2026 (v1.0 + the second review: browser GUI, M2a/M2b, lighter checks, `TCP_NODELAY`).
+- **Version:** 1.2, 1 Dec 2026. v1.1 (approved by Maor: v1.0 + the second review: browser GUI, M2a/M2b, lighter checks, `TCP_NODELAY`) + Maor's answers of 1 Dec, recorded as D19 to D22 in `docs/DECISIONS.md`: the two wording questions settled, the build runs in the cloud, D17 confirmed, the repo is `minion-dog/i2seEx3-elevator`. No rule of §6 changed.
 - **For:** Maor, and Claude Code plan mode (which turns each milestone into file-level tasks).
 - **Sources:** the research notes of the planning chat hold every fact below with its source. They are kept in Maor's Claude project, not in this repo. What the build needs from them is in `reference/`.
 - **Checked:** a fresh reviewer read the first draft against the sheet and the contract and raised 14 points. All 14 are settled here. The rules of §6 were then run in a small throwaway prototype (§6.7, `reference/rules_prototype.py`). A second review on 1 Dec gave v1.1; a fresh agent then read the package cold and its gaps were closed.
@@ -103,7 +103,7 @@ scenario.json ┘                                    │   ▲   └─ recordin
 | D14 | GUI: a browser page, `web/replay.html`. `Run Demo.bat` runs the simulator, then writes a copy of the page with the recording inlined and opens it; no server. Canvas + CSS, 2D with depth, a race of baseline against best on the same requests, Hebrew right-to-left with an English switch, ×1 ×10 ×100, pause. No real 3D. The page replays recorded runs; it never runs the simulator | Maor: modern, stands out, not flat, not AI-looking, not over-engineered. The browser draws Hebrew right-to-left natively, and the video can be recorded from the page. The teacher: a UI detached from the simulator. Replay idea also in Shlomi's project | Maor 1 Dec (picked the browser page in the draft 2 review); class 18 Nov 01:04, 01:09 |
 | D15 | ESP32: thin firmware wrapper. Must: it joins a Wi-Fi network (home or a phone hotspot). Extra: it opens its own network | No campus Wi-Fi needed in a demo | Sheet item 11 |
 | D16 | No dates, order only. The teacher's unofficial hint is around 18 Dec | Maor 1 Dec | Class 18 Nov 00:14:04 |
-| D17 | Firmware framework: Arduino core through PlatformIO. The core stays plain C, so a move to ESP-IDF stays open | Fastest route to a first answer from the board. Maor can veto this | To confirm in M0 |
+| D17 | Firmware framework: Arduino core through PlatformIO. The core stays plain C, so a move to ESP-IDF stays open | Fastest route to a first answer from the board. Maor can veto this | Maor confirmed on 1 Dec (D21) |
 | D18b | Numbers are `double` on both builds. The ESP32 (classic and S3) has no hardware for `double`, so it computes them in software: same IEEE results, slower. M4 prints the time per request. A different choice between PC and board can only come from a near-tie; the same-answer check then prints both costs | Same answers on both builds, and a mismatch that can be explained | Espressif chip docs; review 1 Dec |
 | D18 | Limits are named constants in one C header. Starting values: 16 elevators, 128 floors, 512 open trips, 16,384 bytes per line. Above a limit the allocator answers `error` and the simulator stops the run with a clear message. M4 confirms the values on the real board or lowers them | No dynamic memory on the chip. The teacher: up to about 100 floors, about 1,000 requests | Class 15 Nov 01:08; 18 Nov 01:08 |
 
@@ -197,14 +197,15 @@ One Python file (`reference/rules_prototype.py`), one process, no C and no wire.
 ## 8. File map
 
 ```
-I2SE_Ex3-smart-elevator/
+i2seEx3-elevator/
   README.md  CLAUDE.md  CONSTITUTION.md  .gitattributes
   contract/            CONTRACT.md, schema, example: unchanged, credited
   docs/                Hebrew: 01_SOW 02_PROBLEM 03_DESIGN 04_USE_CASES_SRS 05_TESTING
                        DECISIONS.md AI_USAGE.md test-reports/
   plans/PLAN.md        this file: working plan for Claude Code, not a graded document
   reference/           planning-stage checks and notes: read, never import
-  KICKOFF_PROMPT.md    the prompt that started the build
+  KICKOFF_PROMPT.md    the prompt that started the build (M0)
+  KICKOFF_M1.md        the prompt that starts milestone M1
   sim/                 Python package
     contract_io.py     the only Python code that knows the class format
     model.py           SimConfig, Building, ElevatorModel, ElevatorState, Request, Trip
@@ -461,9 +462,9 @@ Edge cases, each pinned to a rule:
 ## 15. Open items
 
 - The board model at Maor's home.
-- Two wording questions in §6.4 and §6.5, to settle in the M0 spec (with Maor's OK): (a) "earliest pickup" and "earliest arrival at the source" in the tie rules: whether they are the same moment (doors fully open at the source) or should differ; (b) "`persons` settles who boarded: the first in line" means the first `persons` minus riders already inside, in boarding order (§6.2), with weight already applied by the simulator.
-- Where Claude Code runs: on Maor's PC or in the cloud. It decides where the sanitizer runs happen and how the `.bat` files get tested. (The cloud session of 1 Dec was attached to the old repo `minion-dog/i2cs_ex3` of another course; nothing for Ex3 goes there.)
-- The repo: account `minion-dog` (the connected one), name `I2SE_Ex3-smart-elevator`, public. Created only when Maor says so. An old `minion-dog/I2CS_Ex3` from another course already exists, so the name differs.
+- Settled on 1 Dec as D19 and D20 (`docs/DECISIONS.md`, `docs/03_DESIGN.md`), with Maor's OK. They were two wording questions in §6.4 and §6.5: (a) "earliest pickup" and "earliest arrival at the source" in the tie rules: whether they are the same moment (doors fully open at the source) or should differ; (b) "`persons` settles who boarded: the first in line" means the first `persons` minus riders already inside, in boarding order (§6.2), with weight already applied by the simulator.
+- Settled on 1 Dec (D21): Claude Code runs in the cloud; sanitizer runs happen there and in CI; Maor double-clicks the `.bat` files on his PC. (The cloud session of 1 Dec was attached to the old repo `minion-dog/i2cs_ex3` of another course; nothing for Ex3 goes there.)
+- Settled on 1 Dec (D22): the repo is `minion-dog/i2seEx3-elevator`, public, created by Maor. The old `minion-dog/I2CS_Ex3` belongs to another course.
 - The recording of the later Ex3 lesson, and the teacher's notes on the contract.
 - The official deadline.
 - A Hebrew message to the class group about the contract's gaps, drafted in M0 from `reference/CONTRACT_GAPS.md` for Maor to decide.

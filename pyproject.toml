@@ -1,0 +1,22 @@
+# Settings for the Python tools of this repo: pytest, ruff and mypy.
+# Run everything with one command: `python tools/test_report.py` (or double-click `Run Tests.bat`).
+
+[project]
+name = "i2se-ex3-smart-elevator"
+version = "0.0.0"
+requires-python = ">=3.10"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.mypy]
+strict = true
+files = ["tools", "tests"]

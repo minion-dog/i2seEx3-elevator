@@ -1,0 +1,374 @@
+[
+  {
+    "when": "2026-12-01 12:25 UTC",
+    "commit": "none",
+    "mode": "all",
+    "ok": false,
+    "suites": [
+      {
+        "name": "python tests",
+        "ok": true,
+        "passed": 25,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 1.0906103909999274,
+        "note": ""
+      },
+      {
+        "name": "lint (ruff)",
+        "ok": false,
+        "passed": 0,
+        "failed": 1,
+        "skipped": 0,
+        "seconds": 0.039032201000054556,
+        "note": "Found 3 errors."
+      },
+      {
+        "name": "types (mypy)",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 4.528468548000092,
+        "note": ""
+      },
+      {
+        "name": "docs: word count",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.0017414039998584485,
+        "note": "2151 of 3300 prose words in 5 spec files"
+      },
+      {
+        "name": "docs: right-to-left",
+        "ok": true,
+        "passed": 9,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.0034581160000470845,
+        "note": "0 problems in 9 documents"
+      },
+      {
+        "name": "planted bugs",
+        "ok": true,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.6391765910000231,
+        "note": "2 of 2 planted bugs caught"
+      }
+    ]
+  },
+  {
+    "when": "2026-12-01 12:25 UTC",
+    "commit": "none",
+    "mode": "all",
+    "ok": true,
+    "suites": [
+      {
+        "name": "python tests",
+        "ok": true,
+        "passed": 25,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.8367714789999354,
+        "note": ""
+      },
+      {
+        "name": "lint (ruff)",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.025251091999962227,
+        "note": ""
+      },
+      {
+        "name": "types (mypy)",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.18581598199989457,
+        "note": ""
+      },
+      {
+        "name": "docs: word count",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.0016256540000085806,
+        "note": "2151 of 3300 prose words in 5 spec files"
+      },
+      {
+        "name": "docs: right-to-left",
+        "ok": true,
+        "passed": 9,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.002426072999924145,
+        "note": "0 problems in 9 documents"
+      },
+      {
+        "name": "planted bugs",
+        "ok": true,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.6991530679999869,
+        "note": "2 of 2 planted bugs caught"
+      }
+    ]
+  },
+  {
+    "when": "2026-12-01 12:26 UTC",
+    "commit": "none",
+    "mode": "all",
+    "ok": true,
+    "suites": [
+      {
+        "name": "python tests",
+        "ok": true,
+        "passed": 25,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.8209913870000491,
+        "note": ""
+      },
+      {
+        "name": "lint (ruff)",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.027495442999907027,
+        "note": ""
+      },
+      {
+        "name": "types (mypy)",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.1425266680000732,
+        "note": ""
+      },
+      {
+        "name": "docs: word count",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.0016428520000317803,
+        "note": "2151 of 3300 prose words in 5 spec files"
+      },
+      {
+        "name": "docs: right-to-left",
+        "ok": true,
+        "passed": 9,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.0027234480000970507,
+        "note": "0 problems in 9 documents"
+      },
+      {
+        "name": "planted bugs",
+        "ok": true,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.660864022999931,
+        "note": "2 of 2 planted bugs caught"
+      }
+    ]
+  },
+  {
+    "when": "2026-12-01 12:27 UTC",
+    "commit": "none",
+    "mode": "all",
+    "ok": true,
+    "suites": [
+      {
+        "name": "python tests",
+        "ok": true,
+        "passed": 25,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.9354198710000219,
+        "note": ""
+      },
+      {
+        "name": "lint (ruff)",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.03357070799984285,
+        "note": ""
+      },
+      {
+        "name": "types (mypy)",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.2195439179999994,
+        "note": ""
+      },
+      {
+        "name": "docs: word count",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.001956107000069096,
+        "note": "2151 of 3300 prose words in 5 spec files"
+      },
+      {
+        "name": "docs: right-to-left",
+        "ok": true,
+        "passed": 9,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.004328203000113717,
+        "note": "0 problems in 9 documents"
+      },
+      {
+        "name": "planted bugs",
+        "ok": true,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.7359865980001814,
+        "note": "2 of 2 planted bugs caught"
+      }
+    ]
+  },
+  {
+    "when": "2026-12-01 12:32 UTC",
+    "commit": "none",
+    "mode": "all",
+    "ok": true,
+    "suites": [
+      {
+        "name": "python tests",
+        "ok": true,
+        "passed": 25,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 1.4706595990001006,
+        "note": ""
+      },
+      {
+        "name": "lint (ruff)",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.2892801759999202,
+        "note": ""
+      },
+      {
+        "name": "types (mypy)",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 4.664703708999923,
+        "note": ""
+      },
+      {
+        "name": "docs: word count",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.0018074990000513935,
+        "note": "2222 of 3300 prose words in 5 spec files"
+      },
+      {
+        "name": "docs: right-to-left",
+        "ok": true,
+        "passed": 9,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.0026675279998471524,
+        "note": "0 problems in 9 documents"
+      },
+      {
+        "name": "planted bugs",
+        "ok": true,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.5939905889999864,
+        "note": "2 of 2 planted bugs caught"
+      }
+    ]
+  },
+  {
+    "when": "2026-12-01 13:45 UTC",
+    "commit": "9d07521",
+    "mode": "all",
+    "ok": true,
+    "suites": [
+      {
+        "name": "python tests",
+        "ok": true,
+        "passed": 25,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 1.387183326000013,
+        "note": ""
+      },
+      {
+        "name": "lint (ruff)",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 1.144698874999989,
+        "note": ""
+      },
+      {
+        "name": "types (mypy)",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 5.053688647999991,
+        "note": ""
+      },
+      {
+        "name": "docs: word count",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.002482844000013529,
+        "note": "2224 of 3300 prose words in 5 spec files"
+      },
+      {
+        "name": "docs: right-to-left",
+        "ok": true,
+        "passed": 9,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.004037184000026173,
+        "note": "0 problems in 9 documents"
+      },
+      {
+        "name": "planted bugs",
+        "ok": true,
+        "passed": 2,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.7303226070000051,
+        "note": "2 of 2 planted bugs caught"
+      }
+    ]
+  }
+]

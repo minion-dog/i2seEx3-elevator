@@ -12,7 +12,7 @@ By Maor and Noam.
 ## Status
 
 - Planning is done. The plan was approved on 1 Dec 2026: [`plans/PLAN.md`](plans/PLAN.md).
-- No code yet. The build starts with milestone M0 (repo layout, tools, the short Hebrew spec).
+- Milestone M0 (repo layout, tools, the short Hebrew spec) is built and waits for approval: [`plans/M0_PLAN.md`](plans/M0_PLAN.md). The simulator itself starts in M1.
 - This page is a placeholder. The real README (what it is, a picture, how to run it) is written in milestone M5.
 
 ## What is here now

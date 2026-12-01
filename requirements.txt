@@ -1,0 +1,2 @@
+# Packages the project needs to run. Exact versions are written to requirements.lock.txt by Setup.bat.
+jsonschema>=4.18
