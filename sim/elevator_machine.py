@@ -212,24 +212,19 @@ class ElevatorMachine:
         need = braking_distance(v, self.model.accel)
         best: int | None = None
         for p in self.riders:
-            if _ahead(p.dst, x, d, need, current) and (best is None or (p.dst - best) * d < 0):
-                best = p.dst
+            if _ahead(p.dst, x, d, need, current):
+                if best is None or (p.dst - best) * d < 0:
+                    best = p.dst
         for p in self.waiting:
-            if (
-                p.want == d
-                and _ahead(p.src, x, d, need, current)
-                and (best is None or (p.src - best) * d < 0)
-            ):
-                best = p.src
+            if p.want == d and _ahead(p.src, x, d, need, current):
+                if best is None or (p.src - best) * d < 0:
+                    best = p.src
         if best is not None:
             return best
         for p in self.waiting:
-            if (
-                p.want == -d
-                and _ahead(p.src, x, d, need, current)
-                and (best is None or (p.src - best) * d > 0)
-            ):
-                best = p.src
+            if p.want == -d and _ahead(p.src, x, d, need, current):
+                if best is None or (p.src - best) * d > 0:
+                    best = p.src
         return best
 
     def decide(self, t: float) -> None:
