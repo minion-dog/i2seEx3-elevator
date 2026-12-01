@@ -18,7 +18,10 @@ import pytest
 # ---------------------------------------------------------------------------
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-RULES_FILES = ("sim/motion.py",)  # every Python rules file, by its path under the repo root
+RULES_FILES = (
+    "sim/motion.py",
+    "sim/elevator_machine.py",
+)  # every Python rules file, by its path under the repo root
 BANNED_CALLS = (
     "sum",
     "fsum",

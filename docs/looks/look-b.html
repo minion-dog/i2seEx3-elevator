@@ -23,9 +23,9 @@
   --amber: #ffb13b;      /* everything that is lit */
   --low: #b98343;        /* a lit value of the method that is behind */
   --full: #ff6b4a;       /* left behind, no room */
-  --hair: rgba(201, 164, 92, .26);
+  --hair: rgba(201, 164, 92, .2);
   --glow: rgba(255, 150, 30, .55);
-  --side: 10.6rem;       /* floor numbers + landing, beside the shafts */
+  --side: 10.2rem;       /* floor numbers + landing, beside the shafts */
   font-size: clamp(12px, min(1.111vw, 1.95vh), 22px);
 }
 body {
@@ -47,6 +47,7 @@ h1, h2, h3, p, ol, li, dl, dd {
   font: inherit;
   list-style: none;
 }
+h1, h2, h3, .lang .on { font-weight: 600; }
 button {
   padding: 0;
   border: 0;
@@ -62,16 +63,26 @@ button {
   align-items: center;
   gap: .45rem;
 }
+.col {
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  gap: .2rem;
+}
+.base { align-items: baseline; }
 .push { margin-inline-start: auto; }
 .n {
   direction: ltr;
   unicode-bidi: isolate;
 }
-.soft {
+.soft, .lab {
   color: var(--sand);
   font-size: .74rem;
+  font-weight: 400;
+  line-height: 1.15;
 }
 small { font-size: .6em; }
+.red { color: var(--full); }
 
 /* ---- materials ---- */
 .plate {
@@ -94,16 +105,13 @@ small { font-size: .6em; }
   color: var(--low);
   text-shadow: none;
 }
-.lab {
-  color: var(--sand);
-  font-size: .72rem;
-  line-height: 1.15;
-}
-.tag {
-  padding: 0 .22rem;
+.tag, .lang .on {
   border-radius: 1px;
   background: linear-gradient(#dcbb74, #b8934d);
   color: var(--ink);
+}
+.tag {
+  padding: 0 .2rem;
   font-size: .72rem;
   font-weight: 600;
   line-height: 1.35;
@@ -139,8 +147,8 @@ small { font-size: .6em; }
   --c: var(--full);
   display: grid;
   place-items: center;
-  width: .95rem;
-  height: .95rem;
+  width: .9rem;
+  height: .9rem;
   box-sizing: border-box;
   border: 1.5px solid var(--full);
   border-radius: 50%;
@@ -165,35 +173,26 @@ small { font-size: .6em; }
   gap: 1.1rem;
   padding: .45rem .9rem;
 }
-.mark {
-  display: grid;
-  gap: .16rem;
-}
 h1 {
   color: var(--brass);
   font-size: 1.3rem;
-  font-weight: 600;
   letter-spacing: .02em;
 }
-.pick {
-  padding: .32rem .7rem;
-  border: 1px solid #6a553c;
-}
-.pick .tri { --c: var(--brass); }
+.pick, .lantern, .clock { padding: .26rem .65rem .2rem; }
+.pick { border: 1px solid #6a553c; }
+.rail .col { padding: .3rem .4rem; }
 .lang button { padding: .28rem .7rem; }
-.lang .on {
-  border-radius: 2px;
-  background: linear-gradient(#dcbb74, #b8934d);
-  color: var(--ink);
-  font-weight: 600;
-}
 
 /* ---- the two banks ---- */
 main {
   display: grid;
-  grid-template: minmax(0, 1fr) auto auto / 1fr 1fr 1.08fr;
+  grid-template: minmax(0, 1fr) auto auto / 1fr 1fr .9fr;
   gap: .55rem .8rem;
   min-height: 0;
+}
+.bank, .board {
+  outline: 1px solid rgba(0, 0, 0, .4);
+  outline-offset: -4px;
 }
 .bank {
   display: grid;
@@ -201,10 +200,9 @@ main {
   gap: .45rem;
   padding: .5rem .65rem .6rem;
 }
-h2 {
-  font-size: 1.05rem;
-  font-weight: 600;
-}
+.lead { box-shadow: inset 0 2px 0 var(--amber), 0 -.2rem 1.2rem -.3rem var(--glow), 0 3px 0 #0a0705; }
+h2 { font-size: 1.05rem; }
+h3 { font-size: .95rem; }
 .lead .lantern { color: var(--amber); }
 .band, .bld {
   display: grid;
@@ -216,26 +214,21 @@ h2 {
   grid-auto-columns: minmax(0, 1fr);
 }
 .hero {
-  display: grid;
+  justify-items: stretch;
   align-content: end;
-  gap: .2rem;
   padding-inline-end: .7rem;
 }
-.hero .pit {
+.hero .pit, .plinth .pit {
   justify-content: center;
-  align-items: baseline;
+  justify-self: stretch;
   padding: .3rem 0 .1rem;
 }
 .hero .led { font-size: 2.9rem; }
-.head {
-  display: grid;
-  justify-items: center;
-  gap: .2rem;
-}
 .head .pit {
   justify-content: center;
   gap: .28rem;
-  width: 3.5rem;
+  width: calc(100% - .4rem);
+  max-width: 3.6rem;
   height: 1.6rem;
   color: var(--brass);
   font-size: .72rem;
@@ -245,22 +238,25 @@ h2 {
   position: relative;
   width: 3rem;
   height: 1.5rem;
+  box-sizing: border-box;
+  border: 1px solid #8c7242;
+  border-bottom: 0;
   border-radius: 1.5rem 1.5rem 0 0;
-  background: repeating-conic-gradient(from -90.5deg at 50% 100%, var(--brass) 0 1deg, transparent 0 9.474deg);
+  background: repeating-conic-gradient(from -90.7deg at 50% 100%, var(--brass) 0 1.4deg, transparent 0 9.474deg);
 }
 .dial::before {
   content: "";
   position: absolute;
-  inset: .26rem .26rem 0;
+  inset: .22rem .22rem 0;
   border-radius: inherit;
-  background: radial-gradient(circle at 50% 100%, var(--brass) .17rem, #261d14 .2rem);
+  background: radial-gradient(circle at 50% 100%, var(--brass) .17rem, #1a130d .2rem);
 }
 .dial::after {
   content: "";
   position: absolute;
   inset: auto auto 0 calc(50% - 1px);
   width: 2px;
-  height: 1.3rem;
+  height: 1.25rem;
   background: var(--amber);
   box-shadow: 0 0 .3rem var(--glow);
   transform-origin: 50% 100%;
@@ -275,11 +271,12 @@ h2 {
 }
 .floors li {
   display: grid;
-  grid-template-columns: 1.8rem minmax(0, 1fr);
+  grid-template-columns: 1.6rem minmax(0, 1fr);
   align-items: center;
-  border-bottom: 1px solid rgba(201, 164, 92, .2);
+  border-bottom: 1px solid var(--hair);
   color: var(--brass);
   font-size: .72rem;
+  font-weight: 400;
   text-align: center;
 }
 .floors .lobby {
@@ -290,22 +287,15 @@ h2 {
 .park { background: repeating-linear-gradient(135deg, rgba(201, 164, 92, .12) 0 1px, transparent 0 .35rem); }
 .wait {
   justify-content: flex-end;
-  gap: .35rem;
+  gap: .3rem;
   padding-inline-end: .3rem;
 }
-.q {
-  display: flex;
-  align-items: center;
-  gap: .1rem;
-}
-.q .tag { margin-inline-start: .1rem; }
-.shafts {
-  background: linear-gradient(0deg, transparent calc(10% - 1px), var(--brass) 0 10%, transparent 0), var(--pit);
-}
+.q { gap: .1rem; }
+.shafts { background: linear-gradient(0deg, transparent calc(10% - 1px), var(--brass) 0 10%, transparent 0), var(--pit); }
 .shaft {
   position: relative;
   border-inline-start: 1px solid var(--hair);
-  background: linear-gradient(0deg, rgba(201, 164, 92, .2) 1px, transparent 0) 0 0 / 100% 5%;
+  background: linear-gradient(0deg, var(--hair) 1px, transparent 0) 0 0 / 100% 5%, linear-gradient(90deg, rgba(60, 44, 28, .5), transparent 22% 78%, rgba(60, 44, 28, .5));
 }
 .shaft .stop {
   position: absolute;
@@ -313,7 +303,7 @@ h2 {
 }
 .el {
   position: absolute;
-  inset: auto .22rem 0;
+  inset: auto .2rem 0;
   height: 5%;
   box-sizing: border-box;
   display: grid;
@@ -334,17 +324,13 @@ h2 {
   display: grid;
   place-items: center;
 }
-.el .tag { border-radius: 0; }
 .open { box-shadow: 0 0 1rem .1rem rgba(255, 196, 110, .5); }
-.load {
-  grid-auto-flow: column;
-  align-items: baseline;
-  padding: 0 .2rem;
-  font-size: 1.1rem;
-}
+.load { padding: 0 .15rem; }
+.load .led { font-size: 1.1rem; }
 .door {
   position: relative;
-  min-width: 1rem;
+  min-width: .9rem;
+  min-height: .8rem;
   background: #ffe3b3;
 }
 .door::before, .door::after {
@@ -365,21 +351,11 @@ h2 {
   gap: .5rem;
   text-align: center;
 }
-.plinth div {
-  display: grid;
-  align-content: start;
-  gap: .25rem;
-}
-.plinth .pit { padding: .3rem 0 .15rem; }
 .legend {
   grid-column: 1 / 3;
   flex-wrap: wrap;
-  gap: .2rem 1.3rem;
+  gap: .2rem 1.15rem;
   padding-inline: .2rem;
-}
-.legend .door {
-  width: 1rem;
-  height: .8rem;
 }
 
 /* ---- the console ---- */
@@ -404,11 +380,6 @@ h2 {
   color: var(--amber);
   box-shadow: 0 0 .7rem var(--glow), inset 0 0 .5rem rgba(255, 150, 30, .3);
 }
-.key svg {
-  width: .9rem;
-  height: .9rem;
-  fill: currentColor;
-}
 .scrub {
   position: relative;
   flex: 1;
@@ -428,59 +399,48 @@ h2 {
   background: linear-gradient(90deg, #8c7242, #ecd59c, #8c7242);
   box-shadow: 0 2px 3px #000;
 }
-.clock {
-  align-items: baseline;
-  padding: .3rem .7rem .15rem;
-}
+.clock .dim { font-size: 1.1rem; }
 
 /* ---- the board: decisions, why, comparison ---- */
 .board {
   grid-area: 1 / 3 / -1 / 4;
-  display: grid;
-  align-content: space-between;
-  gap: .5rem;
   padding: .55rem .7rem .7rem;
 }
-h3 {
-  font-size: .95rem;
-  font-weight: 600;
+.board, .grow, .grow ol {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
 }
+.board { gap: .9rem; }
 .h {
   padding-bottom: .3rem;
   border-bottom: 1px solid var(--brass);
 }
 .r, .c, .m {
+  flex: 1;
   display: grid;
   align-items: center;
+  align-content: center;
   gap: .1rem .5rem;
   padding: .34rem .5rem;
-  border-bottom: 1px solid rgba(201, 164, 92, .16);
+  border-bottom: 1px solid var(--hair);
   border-inline-start: 3px solid transparent;
 }
-.r { grid-template-columns: 3.4rem 3.9rem 4.4rem 3.6rem minmax(0, 1fr); }
-.c { grid-template-columns: 1.7rem minmax(0, 1fr) auto 3.6rem; }
-.m { grid-template-columns: 5.8rem minmax(0, 1fr) 2.6rem; }
+.r { grid-template-columns: 3.4rem 3.8rem 4.3rem 3.4rem minmax(0, 1fr); }
+.c { grid-template-columns: 1.7rem minmax(0, 1fr) auto 3.7rem; }
+.m { grid-template-columns: 5.6rem minmax(0, 1fr) 2.6rem; }
+.r.lab { flex: none; }
 .sel, .why {
-  border-inline-start-color: var(--amber);
+  border-inline-start: 3px solid var(--amber);
   background: rgba(255, 177, 59, .09);
 }
-.sel { border-bottom-color: transparent; }
-.why { padding: .1rem .2rem .45rem .5rem; }
-.why .c {
-  padding-inline: 0;
-  border: 0;
-  border-top: 1px solid rgba(201, 164, 92, .16);
-}
+.why { padding: .2rem .5rem .3rem; }
+.why .c { padding-inline: 0; }
 .wide { grid-column: 2 / -1; }
-.red { color: var(--full); }
-.eq {
-  display: flex;
-  align-items: baseline;
-  gap: .35rem;
-}
-.eq .led { font-size: 1.25rem; }
+.c .led { font-size: 1.25rem; }
 .bars { display: flex; }
 .bar {
+  flex: none;
   width: calc(var(--v) * 1%);
   height: .55rem;
   background: #8c7242;
@@ -491,7 +451,8 @@ h3 {
   background: var(--amber);
   filter: drop-shadow(0 0 .2rem var(--glow));
 }
-.bar.add { opacity: .5; }
+.add { opacity: .5; }
+.chip { width: .9rem; }
 .duo {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 2.5rem;
@@ -499,12 +460,6 @@ h3 {
   gap: .2rem .5rem;
 }
 .duo .led { font-size: 1.15rem; }
-.key2 {
-  width: .9rem;
-  height: .5rem;
-  background: #8c7242;
-}
-.key2.lit { background: var(--amber); }
 
 /* ---- phone: one column, the page scrolls ---- */
 @media (max-width: 760px) {
@@ -521,12 +476,13 @@ h3 {
   .bld { height: 31rem; }
   .rail, .console, .h { flex-wrap: wrap; }
   .scrub { flex-basis: 100%; }
+  .load small { display: none; }
 }
 </style>
 </head>
 <body>
 <header class="rail plate row">
-<span class="mark"><i class="tri lit"></i><i class="tri dn off"></i></span>
+<span class="col pit"><i class="tri lit"></i><i class="tri dn off"></i></span>
 <h1 data-he="מעלית חכמה" data-en="Smart elevator">מעלית חכמה</h1>
 <button class="pick pit row"><span class="lab" data-he="תרחיש" data-en="scenario">תרחיש</span><span data-he="מגדל משרדים, עומס בוקר" data-en="Office tower, morning rush">מגדל משרדים, עומס בוקר</span><i class="tri dn"></i></button>
 <span class="row soft push"><i class="lamp on"></i><span data-he="המקצה: קוד ה-C, נבנה במחשב הזה" data-en="Allocator: the C code, built on this PC">המקצה: קוד ה-C, נבנה במחשב הזה</span></span>
@@ -534,17 +490,17 @@ h3 {
 </header>
 <main>
 <section class="bank plate">
-<header class="row"><span class="tag" data-he="השיטה הפשוטה" data-en="the simple method">השיטה הפשוטה</span><h2 data-he="המעלית הקרובה" data-en="Nearest elevator">המעלית הקרובה</h2><span class="lantern row push"><i class="lamp"></i><span class="soft" data-he="15.3 שנ׳ מאחור" data-en="15.3 s behind">15.3 שנ׳ מאחור</span></span></header>
-<div class="band"><div class="hero"><span class="lab" data-he="זמן כולל ממוצע" data-en="mean total time">זמן כולל ממוצע</span><div class="pit row"><b class="led n dim">74<small>.2</small></b><span class="soft" data-he="שנ׳" data-en="s">שנ׳</span></div></div><div class="heads"><div class="head"><i class="dial" style="--f:6.55"></i><div class="pit row"><span class="n">E1</span><b class="led n">6</b><i class="tri lit"></i></div></div><div class="head"><i class="dial" style="--f:0"></i><div class="pit row"><span class="n">E2</span><b class="led n">0</b><i class="tri lit"></i></div></div><div class="head"><i class="dial" style="--f:12.3"></i><div class="pit row"><span class="n">E3</span><b class="led n">12</b><i class="tri lit dn"></i></div></div><div class="head"><i class="dial" style="--f:17"></i><div class="pit row"><span class="n">E4</span><b class="led n">17</b><i class="tri lit off"></i></div></div></div></div>
+<header class="row"><h2 data-he="המעלית הקרובה" data-en="Nearest elevator">המעלית הקרובה</h2><span class="tag" data-he="השיטה הפשוטה" data-en="the simple method">השיטה הפשוטה</span><span class="lantern pit row push soft"><i class="lamp"></i><span data-he="15.3 שנ׳ מאחור" data-en="15.3 s behind">15.3 שנ׳ מאחור</span></span></header>
+<div class="band"><div class="hero col"><span class="lab" data-he="זמן כולל ממוצע" data-en="mean total time">זמן כולל ממוצע</span><div class="pit row base"><b class="led n dim">74<small>.2</small></b><span class="soft" data-he="שנ׳" data-en="s">שנ׳</span></div></div><div class="heads"><div class="head col"><i class="dial" style="--f:6.3"></i><div class="pit row"><span class="n">E1</span><b class="led n">6</b><i class="tri lit"></i></div></div><div class="head col"><i class="dial" style="--f:0"></i><div class="pit row"><span class="n">E2</span><b class="led n">0</b><i class="tri lit"></i></div></div><div class="head col"><i class="dial" style="--f:12.3"></i><div class="pit row"><span class="n">E3</span><b class="led n">12</b><i class="tri lit dn"></i></div></div><div class="head col"><i class="dial" style="--f:17"></i><div class="pit row"><span class="n">E4</span><b class="led n">17</b><i class="tri lit off"></i></div></div></div></div>
 <div class="bld"><ol class="floors"><li><span class="n">17</span><div class="wait row"></div></li>
 <li><span class="n">16</span><div class="wait row"></div></li>
 <li><span class="n">15</span><div class="wait row"></div></li>
-<li><span class="n">14</span><div class="wait row"><span class="q"><i class="tri dn"></i><b class="tag n">E3</b></span></div></li>
+<li><span class="n">14</span><div class="wait row"><span class="q row"><i class="tri dn"></i><b class="tag n">E3</b></span></div></li>
 <li><span class="n">13</span><div class="wait row"></div></li>
 <li><span class="n">12</span><div class="wait row"></div></li>
 <li><span class="n">11</span><div class="wait row"></div></li>
 <li><span class="n">10</span><div class="wait row"></div></li>
-<li><span class="n">9</span><div class="wait row"><span class="q"><i class="tri dn"></i><b class="tag n">E3</b></span></div></li>
+<li><span class="n">9</span><div class="wait row"><span class="q row"><i class="tri dn"></i><b class="tag n">E3</b></span></div></li>
 <li><span class="n">8</span><div class="wait row"></div></li>
 <li><span class="n">7</span><div class="wait row"></div></li>
 <li><span class="n">6</span><div class="wait row"></div></li>
@@ -553,18 +509,18 @@ h3 {
 <li><span class="n">3</span><div class="wait row"></div></li>
 <li><span class="n">2</span><div class="wait row"></div></li>
 <li><span class="n">1</span><div class="wait row"></div></li>
-<li class="lobby"><span class="n">0</span><div class="wait row"><span class="q"><i class="tri"></i><i class="tri"></i><i class="ring"><i class="tri"></i></i><b class="tag n">E1</b></span><span class="q"><i class="tri"></i><i class="tri"></i><i class="tri"></i><i class="tri"></i><i class="tri"></i><b class="tag n">E2</b></span></div></li>
-<li class="park"><span class="n">−1</span><div class="wait row"><span class="q"><i class="tri"></i><i class="tri"></i><b class="tag n">E1</b></span></div></li>
-<li class="park"><span class="n">−2</span><div class="wait row"></div></li></ol><div class="shafts"><div class="shaft"><i class="stop" style="--f:7"></i><i class="stop" style="--f:11"></i><i class="stop" style="--f:15"></i><div class="el" style="--f:6.55;--leaf:1"><b class="tag n">E1</b><i class="door"></i><span class="load n"><b class="led">9</b><small class="soft">/13</small></span></div></div><div class="shaft"><i class="stop" style="--f:7"></i><i class="stop" style="--f:12"></i><div class="el open" style="--f:0;--leaf:0.14"><b class="tag n">E2</b><i class="door"></i><span class="load n"><b class="led">4</b><small class="soft">/13</small></span></div></div><div class="shaft"><i class="stop" style="--f:9"></i><div class="el" style="--f:12.3;--leaf:1"><b class="tag n">E3</b><i class="door"></i><span class="load n"><b class="led">0</b><small class="soft">/13</small></span></div></div><div class="shaft"><div class="el" style="--f:17;--leaf:1"><b class="tag n">E4</b><i class="door"></i><span class="load n"><b class="led">0</b><small class="soft">/13</small></span></div></div></div></div>
-<dl class="plinth"><div><dd class="pit led n dim">61<small>/200</small></dd><dt class="lab" data-he="הגיעו" data-en="arrived">הגיעו</dt></div><div><dd class="pit led n dim">31.0</dd><dt class="lab" data-he="זמן המתנה ממוצע, שנ׳" data-en="mean waiting time, s">זמן המתנה ממוצע, שנ׳</dt></div><div><dd class="pit led n dim">96.5</dd><dt class="lab" data-he="זמן ההמתנה הארוך ביותר, שנ׳" data-en="longest waiting time, s">זמן ההמתנה הארוך ביותר, שנ׳</dt></div><div><dd class="pit led n dim">3</dd><dt class="lab" data-he="נשארו מאחור" data-en="left behind">נשארו מאחור</dt></div></dl>
+<li class="lobby"><span class="n">0</span><div class="wait row"><span class="q row"><i class="tri"></i><i class="tri"></i><i class="ring"><i class="tri"></i></i><b class="tag n">E1</b></span><span class="q row"><i class="tri"></i><i class="tri"></i><i class="tri"></i><i class="tri"></i><i class="tri"></i><b class="tag n">E2</b></span></div></li>
+<li class="park"><span class="n">−1</span><div class="wait row"><span class="q row"><i class="tri"></i><i class="tri"></i><b class="tag n">E1</b></span></div></li>
+<li class="park"><span class="n">−2</span><div class="wait row"></div></li></ol><div class="shafts"><div class="shaft"><i class="stop" style="--f:7"></i><i class="stop" style="--f:11"></i><i class="stop" style="--f:15"></i><div class="el" style="--f:6.3;--leaf:1"><b class="tag n">E1</b><i class="door"></i><span class="load n"><b class="led">9<small class="dim">/13</small></b></span></div></div><div class="shaft"><i class="stop" style="--f:7"></i><i class="stop" style="--f:12"></i><div class="el open" style="--f:0;--leaf:0.14"><b class="tag n">E2</b><i class="door"></i><span class="load n"><b class="led">4<small class="dim">/13</small></b></span></div></div><div class="shaft"><i class="stop" style="--f:9"></i><div class="el" style="--f:12.3;--leaf:1"><b class="tag n">E3</b><i class="door"></i><span class="load n"><b class="led">0<small class="dim">/13</small></b></span></div></div><div class="shaft"><div class="el" style="--f:17;--leaf:1"><b class="tag n">E4</b><i class="door"></i><span class="load n"><b class="led">0<small class="dim">/13</small></b></span></div></div></div></div>
+<dl class="plinth"><div class="col"><dd class="pit row base"><b class="led n dim">61<small>/200</small></b></dd><dt class="lab" data-he="הגיעו" data-en="arrived">הגיעו</dt></div><div class="col"><dd class="pit row base"><b class="led n dim">31.0</b><span class="soft" data-he="שנ׳" data-en="s">שנ׳</span></dd><dt class="lab" data-he="זמן המתנה ממוצע" data-en="mean waiting time">זמן המתנה ממוצע</dt></div><div class="col"><dd class="pit row base"><b class="led n dim">96.5</b><span class="soft" data-he="שנ׳" data-en="s">שנ׳</span></dd><dt class="lab" data-he="זמן ההמתנה הארוך ביותר" data-en="longest waiting time">זמן ההמתנה הארוך ביותר</dt></div><div class="col"><dd class="pit row base"><b class="led n dim">3</b></dd><dt class="lab" data-he="נשארו מאחור" data-en="left behind">נשארו מאחור</dt></div></dl>
 </section>
 <section class="bank plate lead">
-<header class="row"><span class="tag" data-he="השיטה שלנו" data-en="our method">השיטה שלנו</span><h2 data-he="הכי פחות זמן נוסף" data-en="Least added time">הכי פחות זמן נוסף</h2><span class="lantern row push"><i class="lamp on"></i><span data-he="מובילה ב-15.3 שנ׳" data-en="ahead by 15.3 s">מובילה ב-15.3 שנ׳</span></span></header>
-<div class="band"><div class="hero"><span class="lab" data-he="זמן כולל ממוצע" data-en="mean total time">זמן כולל ממוצע</span><div class="pit row"><b class="led n">58<small>.9</small></b><span class="soft" data-he="שנ׳" data-en="s">שנ׳</span></div></div><div class="heads"><div class="head"><i class="dial" style="--f:9.15"></i><div class="pit row"><span class="n">E1</span><b class="led n">9</b><i class="tri lit"></i></div></div><div class="head"><i class="dial" style="--f:3"></i><div class="pit row"><span class="n">E2</span><b class="led n">3</b><i class="tri lit dn"></i></div></div><div class="head"><i class="dial" style="--f:0"></i><div class="pit row"><span class="n">E3</span><b class="led n">0</b><i class="tri lit"></i></div></div><div class="head"><i class="dial" style="--f:5.25"></i><div class="pit row"><span class="n">E4</span><b class="led n">5</b><i class="tri lit dn"></i></div></div></div></div>
+<header class="row"><h2 data-he="הכי פחות זמן נוסף" data-en="Least added time">הכי פחות זמן נוסף</h2><span class="tag" data-he="השיטה שלנו" data-en="our method">השיטה שלנו</span><span class="lantern pit row push"><i class="lamp on"></i><span data-he="מובילה ב-15.3 שנ׳" data-en="ahead by 15.3 s">מובילה ב-15.3 שנ׳</span></span></header>
+<div class="band"><div class="hero col"><span class="lab" data-he="זמן כולל ממוצע" data-en="mean total time">זמן כולל ממוצע</span><div class="pit row base"><b class="led n">58<small>.9</small></b><span class="soft" data-he="שנ׳" data-en="s">שנ׳</span></div></div><div class="heads"><div class="head col"><i class="dial" style="--f:9.15"></i><div class="pit row"><span class="n">E1</span><b class="led n">9</b><i class="tri lit"></i></div></div><div class="head col"><i class="dial" style="--f:3"></i><div class="pit row"><span class="n">E2</span><b class="led n">3</b><i class="tri lit dn"></i></div></div><div class="head col"><i class="dial" style="--f:0"></i><div class="pit row"><span class="n">E3</span><b class="led n">0</b><i class="tri lit"></i></div></div><div class="head col"><i class="dial" style="--f:5.25"></i><div class="pit row"><span class="n">E4</span><b class="led n">5</b><i class="tri lit dn"></i></div></div></div></div>
 <div class="bld"><ol class="floors"><li><span class="n">17</span><div class="wait row"></div></li>
 <li><span class="n">16</span><div class="wait row"></div></li>
 <li><span class="n">15</span><div class="wait row"></div></li>
-<li><span class="n">14</span><div class="wait row"><span class="q"><i class="tri dn"></i><b class="tag n">E1</b></span></div></li>
+<li><span class="n">14</span><div class="wait row"><span class="q row"><i class="tri dn"></i><b class="tag n">E1</b></span></div></li>
 <li><span class="n">13</span><div class="wait row"></div></li>
 <li><span class="n">12</span><div class="wait row"></div></li>
 <li><span class="n">11</span><div class="wait row"></div></li>
@@ -578,38 +534,39 @@ h3 {
 <li><span class="n">3</span><div class="wait row"></div></li>
 <li><span class="n">2</span><div class="wait row"></div></li>
 <li><span class="n">1</span><div class="wait row"></div></li>
-<li class="lobby"><span class="n">0</span><div class="wait row"><span class="q"><i class="tri"></i><i class="tri"></i><b class="tag n">E3</b></span></div></li>
-<li class="park"><span class="n">−1</span><div class="wait row"><span class="q"><i class="tri"></i><b class="tag n">E2</b></span></div></li>
-<li class="park"><span class="n">−2</span><div class="wait row"></div></li></ol><div class="shafts"><div class="shaft"><i class="stop" style="--f:11"></i><i class="stop" style="--f:14"></i><i class="stop" style="--f:16"></i><div class="el" style="--f:9.15;--leaf:1"><b class="tag n">E1</b><i class="door"></i><span class="load n"><b class="led">7</b><small class="soft">/13</small></span></div></div><div class="shaft"><i class="stop" style="--f:0"></i><i class="stop" style="--f:-1"></i><div class="el" style="--f:3;--leaf:0.62"><b class="tag n">E2</b><i class="door"></i><span class="load n"><b class="led">6</b><small class="soft">/13</small></span></div></div><div class="shaft"><i class="stop" style="--f:7"></i><i class="stop" style="--f:12"></i><i class="stop" style="--f:15"></i><div class="el open" style="--f:0;--leaf:0.14"><b class="tag n">E3</b><i class="door"></i><span class="load n"><b class="led">3</b><small class="soft">/13</small></span></div></div><div class="shaft"><i class="stop" style="--f:0"></i><div class="el" style="--f:5.25;--leaf:1"><b class="tag n">E4</b><i class="door"></i><span class="load n"><b class="led">1</b><small class="soft">/13</small></span></div></div></div></div>
-<dl class="plinth"><div><dd class="pit led n">68<small>/200</small></dd><dt class="lab" data-he="הגיעו" data-en="arrived">הגיעו</dt></div><div><dd class="pit led n">22.4</dd><dt class="lab" data-he="זמן המתנה ממוצע, שנ׳" data-en="mean waiting time, s">זמן המתנה ממוצע, שנ׳</dt></div><div><dd class="pit led n">71.3</dd><dt class="lab" data-he="זמן ההמתנה הארוך ביותר, שנ׳" data-en="longest waiting time, s">זמן ההמתנה הארוך ביותר, שנ׳</dt></div><div><dd class="pit led n">1</dd><dt class="lab" data-he="נשארו מאחור" data-en="left behind">נשארו מאחור</dt></div></dl>
+<li class="lobby"><span class="n">0</span><div class="wait row"><span class="q row"><i class="tri"></i><i class="tri"></i><b class="tag n">E3</b></span></div></li>
+<li class="park"><span class="n">−1</span><div class="wait row"><span class="q row"><i class="tri"></i><b class="tag n">E2</b></span></div></li>
+<li class="park"><span class="n">−2</span><div class="wait row"></div></li></ol><div class="shafts"><div class="shaft"><i class="stop" style="--f:11"></i><i class="stop" style="--f:14"></i><i class="stop" style="--f:16"></i><div class="el" style="--f:9.15;--leaf:1"><b class="tag n">E1</b><i class="door"></i><span class="load n"><b class="led">7<small class="dim">/13</small></b></span></div></div><div class="shaft"><i class="stop" style="--f:0"></i><i class="stop" style="--f:-1"></i><div class="el" style="--f:3;--leaf:0.62"><b class="tag n">E2</b><i class="door"></i><span class="load n"><b class="led">6<small class="dim">/13</small></b></span></div></div><div class="shaft"><i class="stop" style="--f:7"></i><i class="stop" style="--f:12"></i><i class="stop" style="--f:15"></i><div class="el open" style="--f:0;--leaf:0.14"><b class="tag n">E3</b><i class="door"></i><span class="load n"><b class="led">3<small class="dim">/13</small></b></span></div></div><div class="shaft"><i class="stop" style="--f:0"></i><div class="el" style="--f:5.25;--leaf:1"><b class="tag n">E4</b><i class="door"></i><span class="load n"><b class="led">1<small class="dim">/13</small></b></span></div></div></div></div>
+<dl class="plinth"><div class="col"><dd class="pit row base"><b class="led n">68<small>/200</small></b></dd><dt class="lab" data-he="הגיעו" data-en="arrived">הגיעו</dt></div><div class="col"><dd class="pit row base"><b class="led n">22.4</b><span class="soft" data-he="שנ׳" data-en="s">שנ׳</span></dd><dt class="lab" data-he="זמן המתנה ממוצע" data-en="mean waiting time">זמן המתנה ממוצע</dt></div><div class="col"><dd class="pit row base"><b class="led n">71.3</b><span class="soft" data-he="שנ׳" data-en="s">שנ׳</span></dd><dt class="lab" data-he="זמן ההמתנה הארוך ביותר" data-en="longest waiting time">זמן ההמתנה הארוך ביותר</dt></div><div class="col"><dd class="pit row base"><b class="led n">1</b></dd><dt class="lab" data-he="נשארו מאחור" data-en="left behind">נשארו מאחור</dt></div></dl>
 </section>
 <p class="legend row soft">
-<span class="row"><i class="tri"></i><i class="tri dn"></i><span data-he="נוסע ממתין, והכיוון שלו" data-en="a waiting passenger and the direction">נוסע ממתין, והכיוון שלו</span></span>
-<span class="row"><b class="tag n">E2</b><span data-he="המעלית שהוקצתה לו" data-en="the elevator assigned to the passenger">המעלית שהוקצתה לו</span></span>
-<span class="row"><i class="ring"><i class="tri"></i></i><span data-he="נשאר מאחור, המעלית הייתה מלאה" data-en="left behind by a full elevator">נשאר מאחור, המעלית הייתה מלאה</span></span>
+<span class="row"><i class="tri"></i><i class="tri dn"></i><span data-he="נוסע ממתין וכיוונו" data-en="waiting, with direction">נוסע ממתין וכיוונו</span></span>
+<span class="row"><b class="tag n">E2</b><span data-he="המעלית שהוקצתה לו" data-en="assigned elevator">המעלית שהוקצתה לו</span></span>
+<span class="row"><i class="ring"><i class="tri"></i></i><span data-he="נשאר מאחור" data-en="left behind">נשאר מאחור</span></span>
+<span class="row"><b class="led n" style="font-size:1.1rem">9<small class="dim">/13</small></b><span data-he="נוסעים, מתוך 13" data-en="riders, of 13">נוסעים, מתוך 13</span></span>
 <span class="row"><i class="stop"></i><span data-he="עצירה מתוכננת" data-en="planned stop">עצירה מתוכננת</span></span>
 <span class="row"><i class="door"></i><i class="door" style="--leaf:.14"></i><span data-he="דלתות סגורות, פתוחות" data-en="doors closed, open">דלתות סגורות, פתוחות</span></span>
-<span class="row"><b class="led n" style="font-size:1rem">58.9</b><span data-he="מספר דולק: השיטה שמובילה" data-en="a lit number: the method ahead">מספר דולק: השיטה שמובילה</span></span>
+<span class="row"><b class="n">0</b><span data-he="לובי" data-en="lobby">לובי</span><b class="n">−1 −2</b><span data-he="חניון" data-en="parking">חניון</span></span>
 </p>
 <div class="console plate row" dir="ltr">
-<button class="key on" aria-label="pause"><svg viewBox="0 0 10 10"><path d="M1.5 1h2.6v8H1.5zM5.9 1h2.6v8H5.9z"/></svg></button>
+<button class="key on" aria-label="pause"><svg viewBox="0 0 10 10" width="1.1em" height="1.1em" fill="currentColor"><path d="M1.5 1h2.6v8H1.5zM5.9 1h2.6v8H5.9z"/></svg></button>
 <button class="key">×1</button><button class="key on">×10</button><button class="key">×100</button>
 <div class="scrub" style="--p:24.4%"><i></i><b></b></div>
-<div class="clock pit row"><b class="led">03:27</b><span class="led dim" style="font-size:1.1rem">/ 14:10</span></div>
+<div class="clock pit row base"><b class="led">03:27</b><span class="led dim">/ 14:10</span></div>
 </div>
 <aside class="board plate">
-<section><div class="h row"><h3 data-he="ההחלטות האחרונות" data-en="Latest decisions">ההחלטות האחרונות</h3><span class="soft push" data-he="החדשה למעלה" data-en="newest first">החדשה למעלה</span></div>
+<section class="grow"><div class="h row"><h3 data-he="ההחלטות האחרונות" data-en="Latest decisions">ההחלטות האחרונות</h3><span class="soft push" data-he="החדשה למעלה" data-en="newest first">החדשה למעלה</span></div>
 <div class="r lab"><span data-he="בקשה" data-en="request">בקשה</span><span data-he="זמן" data-en="time">זמן</span><span class="row"><span data-he="מוצא" data-en="from">מוצא</span><i class="to"></i><span data-he="יעד" data-en="to">יעד</span></span><span data-he="הפשוטה" data-en="simple">הפשוטה</span><span data-he="שלנו" data-en="ours">שלנו</span></div>
 <ol><li class="r"><b class="n">R93</b><span class="n soft">03:25.1</span><span class="row"><b class="n">0</b><i class="to"></i><b class="n">12</b></span><span><b class="tag alt n">E2</b></span><span class="row"><b class="tag n">E3</b><span class="soft" data-he="ממתין" data-en="waiting">ממתין</span></span></li>
 <li class="r sel"><b class="n">R92</b><span class="n soft">03:21.4</span><span class="row"><b class="n">0</b><i class="to"></i><b class="n">7</b></span><span><b class="tag alt n">E2</b></span><span class="row"><b class="tag n">E3</b><span class="soft" data-he="עולה למעלית" data-en="boarding">עולה למעלית</span></span></li>
-<li class="why"><div class="row"><h3 data-he="למה המעלית הזאת?" data-en="Why this elevator?">למה המעלית הזאת?</h3><span class="soft push" data-he="עלות = הזמן של הנוסע + הזמן שנוסף לאחרים" data-en="cost = the passenger’s own time + the time added to others">עלות = הזמן של הנוסע + הזמן שנוסף לאחרים</span></div>
-<div class="c"><b class="tag n">E3</b><div class="bars"><i class="bar lit" style="--v:32.1"></i><i class="bar add lit" style="--v:5.1"></i></div><span class="row"><span class="eq n"><span class="soft">22.5 + 3.6 =</span><b class="led">26.1</b></span><span class="soft" data-he="שנ׳" data-en="s">שנ׳</span></span><span class="row"><i class="lamp on"></i><span data-he="נבחרה" data-en="chosen">נבחרה</span></span></div><div class="c"><b class="tag n">E4</b><div class="bars"><i class="bar" style="--v:56.0"></i><i class="bar add" style="--v:9.1"></i></div><span class="row"><span class="eq n"><span class="soft">39.2 + 6.4 =</span><b class="led dim">45.6</b></span><span class="soft" data-he="שנ׳" data-en="s">שנ׳</span></span><span></span></div><div class="c"><b class="tag n">E2</b><div class="bars"><i class="bar" style="--v:82.9"></i><i class="bar add" style="--v:14.0"></i></div><span class="row"><span class="eq n"><span class="soft">58.0 + 9.8 =</span><b class="led dim">67.8</b></span><span class="soft" data-he="שנ׳" data-en="s">שנ׳</span></span><span></span></div>
+<li class="why"><h3 data-he="למה המעלית הזאת?" data-en="Why this elevator?">למה המעלית הזאת?</h3><p class="soft" data-he="עלות בשניות = הזמן של הנוסע + הזמן שנוסף לאחרים" data-en="cost in seconds = the passenger’s own time + the time added to others">עלות בשניות = הזמן של הנוסע + הזמן שנוסף לאחרים</p>
+<div class="c"><b class="tag n">E3</b><div class="bars"><i class="bar lit" style="--v:32.1"></i><i class="bar add lit" style="--v:5.1"></i></div><span class="row base n"><span class="soft">22.5 + 3.6 =</span><b class="led">26.1</b></span><span class="row"><i class="lamp on"></i><span data-he="נבחרה" data-en="chosen">נבחרה</span></span></div><div class="c"><b class="tag n">E4</b><div class="bars"><i class="bar" style="--v:56.0"></i><i class="bar add" style="--v:9.1"></i></div><span class="row base n"><span class="soft">39.2 + 6.4 =</span><b class="led dim">45.6</b></span><span></span></div><div class="c"><b class="tag n">E2</b><div class="bars"><i class="bar" style="--v:82.9"></i><i class="bar add" style="--v:14.0"></i></div><span class="row base n"><span class="soft">58.0 + 9.8 =</span><b class="led dim">67.8</b></span><span></span></div>
 <div class="c"><b class="tag n">E1</b><span class="wide red" data-he="אין מקום (נוסע אחד היה נשאר מאחור)" data-en="no room (one passenger would be left behind)">אין מקום (נוסע אחד היה נשאר מאחור)</span></div></li>
 <li class="r"><b class="n">R91</b><span class="n soft">03:18.0</span><span class="row"><b class="n">9</b><i class="to"></i><b class="n">0</b></span><span><b class="tag alt n">E3</b></span><span class="row"><b class="tag n">E4</b><span class="soft" data-he="בנסיעה" data-en="riding">בנסיעה</span></span></li>
 <li class="r"><b class="n">R90</b><span class="n soft">03:14.6</span><span class="row"><b class="n">−1</b><i class="to"></i><b class="n">5</b></span><span><b class="tag alt n">E1</b></span><span class="row"><b class="tag n">E2</b><span class="soft" data-he="ממתין" data-en="waiting">ממתין</span></span></li>
 <li class="r"><b class="n">R89~2</b><span class="n soft">03:11.2</span><span class="row"><b class="n">0</b><i class="to"></i><b class="n">15</b></span><span><b class="tag alt n">E1</b></span><span class="row"><b class="tag n">E3</b><span class="soft" data-he="בנסיעה" data-en="riding">בנסיעה</span></span><span class="wide row red"><i class="ring"><i class="tri"></i></i><span data-he="ביקש שוב אחרי מעלית מלאה" data-en="asked again after a full elevator">ביקש שוב אחרי מעלית מלאה</span></span></li>
 <li class="r"><b class="n">R88</b><span class="n soft">02:58.3</span><span class="row"><b class="n">14</b><i class="to"></i><b class="n">0</b></span><span><b class="tag alt n">E3</b></span><span class="row"><b class="tag n">E4</b><span class="soft" data-he="הגיע" data-en="arrived">הגיע</span></span></li></ol></section>
-<section><div class="h row"><h3 data-he="השוואה: זמן כולל ממוצע" data-en="Comparison: mean total time">השוואה: זמן כולל ממוצע</h3><span class="row soft push"><i class="key2"></i><span data-he="הפשוטה" data-en="simple">הפשוטה</span><i class="key2 lit"></i><span data-he="שלנו" data-en="ours">שלנו</span></span></div>
+<section><div class="h row"><h3 data-he="השוואה: זמן כולל ממוצע" data-en="Comparison: mean total time">השוואה: זמן כולל ממוצע</h3><span class="row soft push"><i class="bar chip"></i><span data-he="הפשוטה" data-en="simple">הפשוטה</span><i class="bar chip lit"></i><span data-he="שלנו" data-en="ours">שלנו</span></span></div>
 <div class="m"><span data-he="בוקר" data-en="morning">בוקר</span><div class="duo"><i class="bar" style="--v:74.2"></i><b class="led dim n">74.2</b><i class="bar lit" style="--v:58.9"></i><b class="led n">58.9</b></div><span class="n soft">−21%</span></div><div class="m"><span data-he="צהריים" data-en="lunch">צהריים</span><div class="duo"><i class="bar" style="--v:66.0"></i><b class="led dim n">66.0</b><i class="bar lit" style="--v:57.1"></i><b class="led n">57.1</b></div><span class="n soft">−13%</span></div><div class="m"><span data-he="אחר הצהריים" data-en="afternoon">אחר הצהריים</span><div class="duo"><i class="bar" style="--v:81.3"></i><b class="led dim n">81.3</b><i class="bar lit" style="--v:62.7"></i><b class="led n">62.7</b></div><span class="n soft">−23%</span></div><div class="m"><span data-he="מעורב" data-en="mixed">מעורב</span><div class="duo"><i class="bar" style="--v:59.8"></i><b class="led dim n">59.8</b><i class="bar lit" style="--v:55.2"></i><b class="led n">55.2</b></div><span class="n soft">−8%</span></div>
 <p class="soft" data-he="ארבעה סוגי עומס, בשניות. נמוך יותר טוב יותר." data-en="Four kinds of traffic, in seconds. Lower is better.">ארבעה סוגי עומס, בשניות. נמוך יותר טוב יותר.</p></section>
 </aside>
