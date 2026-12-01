@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [normal]
+        mode: [normal, zig]
     steps:
       - uses: actions/checkout@v4
       - name: Make the ZIP a visitor downloads and unzip it into a folder with a space and Hebrew letters
@@ -44,6 +44,10 @@ jobs:
           where curl
           where tar
           echo done
+      - name: In zig mode, use only Zig's C compiler (what a PC with no compiler gets)
+        if: matrix.mode == 'zig'
+        shell: pwsh
+        run: '"EX3_CC=zig" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8'
       - name: Setup.bat
         shell: cmd
         env:
@@ -62,3 +66,28 @@ jobs:
         run: |
           cd /d "%EX3_DIR%"
           call "Run Tests.bat" --no-save < NUL
+
+  # An experiment: is python.org's NuGet package a usable portable Python (venv, pip, no install)?
+  portable-python-probe:
+    runs-on: windows-latest
+    steps:
+      - name: Download the NuGet python package, unpack it with Windows' own tools, and try it
+        shell: cmd
+        run: |
+          mkdir "C:\probe dir" || exit /b 1
+          cd /d "C:\probe dir" || exit /b 1
+          curl.exe -L --fail -sS -o python.zip https://www.nuget.org/api/v2/package/python/3.12.10 || exit /b 1
+          certutil -hashfile python.zip SHA256
+          dir python.zip
+          mkdir py || exit /b 1
+          tar -xf python.zip -C py || exit /b 1
+          dir py
+          dir py\tools
+          py\tools\python.exe -V || exit /b 1
+          py\tools\python.exe -c "import venv, ensurepip, ssl, sqlite3, ctypes, socket; print('standard library ok')" || exit /b 1
+          py\tools\python.exe -m venv venv || exit /b 1
+          venv\Scripts\python.exe -m pip --version || exit /b 1
+          venv\Scripts\python.exe -m pip install --quiet jsonschema ziglang || exit /b 1
+          venv\Scripts\python.exe -c "import jsonschema; print('jsonschema ok')" || exit /b 1
+          venv\Scripts\python.exe -m ziglang version || exit /b 1
+          echo PROBE OK

@@ -24,6 +24,7 @@ NUMBER_FLAGS = ["-ffp-contract=off"]  # same floating-point results on the PC an
 SANITIZER_FLAGS = ["-fsanitize=address,undefined", "-fno-omit-frame-pointer", "-g"]  # Linux and CI only
 WINDOWS_SOCKET_LIB = "ws2_32"  # the Windows sockets library
 SANITIZE_ENV = "EX3_SANITIZE"  # set to 1 to build with the sanitizers
+COMPILER_ENV = "EX3_CC"  # set to gcc, clang, msvc or zig to use only that compiler (used by the CI checks)
 COMPILE_TIMEOUT_S = 120.0  # one compile never needs longer than this
 IS_WINDOWS = os.name == "nt"
 
@@ -66,6 +67,7 @@ def find_compilers() -> list[Compiler]:
     """Returns the C compilers found on this computer, in the order they are tried.
 
     Order: gcc, clang, Microsoft cl, then Zig's C compiler from the pip package "ziglang".
+    When EX3_CC names one compiler, only that one is returned (or nothing, if it is not installed).
     """
     found: list[Compiler] = []
     for name in ("gcc", "clang"):
@@ -75,6 +77,9 @@ def find_compilers() -> list[Compiler]:
         found.append(Compiler(name="msvc", command=("cl",), msvc=True))
     if importlib.util.find_spec("ziglang") is not None:
         found.append(Compiler(name="zig cc", command=(sys.executable, "-m", "ziglang", "cc")))
+    wanted = os.environ.get(COMPILER_ENV, "")
+    if wanted:
+        found = [compiler for compiler in found if compiler.name.startswith(wanted)]
     return found
 
 
