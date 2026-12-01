@@ -10,6 +10,8 @@ rem Then it runs tools\tool_check.py, which writes setup-report.txt,
 rem and it writes the exact package versions to requirements.lock.txt.
 setlocal
 cd /d "%~dp0"
+rem Python reads and prints text as UTF-8, so Hebrew file content never breaks a tool.
+set "PYTHONUTF8=1"
 echo === I2SE Ex3: setup ===
 echo.
 
@@ -28,7 +30,7 @@ echo   1. Open the Microsoft Store.
 echo   2. Search for "Python 3.12" and press Get.
 echo   3. When it finishes, double-click Setup.bat again.
 echo.
-pause
+if not defined EX3_NO_PAUSE pause
 exit /b 1
 
 :have_python
@@ -66,7 +68,7 @@ echo.
 echo Setup finished: everything works.
 echo Please send the file setup-report.txt to Claude.
 echo.
-pause
+if not defined EX3_NO_PAUSE pause
 exit /b 0
 
 :check_failed
@@ -74,7 +76,7 @@ echo.
 echo Setup finished, but the tool check found a problem.
 echo Please send the file setup-report.txt to Claude.
 echo.
-pause
+if not defined EX3_NO_PAUSE pause
 exit /b 1
 
 :failed
@@ -82,5 +84,5 @@ echo.
 echo Setup stopped: a step failed.
 echo Please copy the text of this window and send it to Claude.
 echo.
-pause
+if not defined EX3_NO_PAUSE pause
 exit /b 1
