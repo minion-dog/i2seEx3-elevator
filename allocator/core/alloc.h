@@ -113,7 +113,7 @@ typedef struct
 typedef struct
 {
     int elevator;                       /* index of the elevator in the config */
-    int floor;                          /* standing: its floor; moving: the last floor it passed */
+    int floor;                          /* standing: its floor; moving: a floor behind it, never its target */
     int queue_length;                   /* how many stops the report lists; 0 means idle */
     int queue_head;                     /* the first of them: the stop it stands at or heads for */
     int persons;                        /* passengers inside; only when has_persons is true */

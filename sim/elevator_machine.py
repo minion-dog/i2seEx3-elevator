@@ -32,9 +32,7 @@ CLOSING = "closing"  # phase: at a stop, the doors are closing; doors that start
 MOVE = "move"  # kind of a track segment while moving; a standing segment has its phase as its kind
 BOARDED = "BOARDED"  # event: the passenger has finished getting in
 EXITED = "EXITED"  # event: the passenger has finished getting out
-PLAY_EVENTS_PER_TRIP = (
-    8  # events one passenger can cause: arrive, open, through the door, closed, at two stops
-)
+PLAY_EVENTS_PER_TRIP = 8  # events one passenger can cause: arrive, open, pass, closed, at two stops
 PLAY_EVENTS_BASE = 64  # spare events of a play, so that a short plan never trips the guard (BUILD_SPEC 4.3)
 
 # ---------------------------------------------------------------------------

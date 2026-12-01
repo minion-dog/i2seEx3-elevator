@@ -372,17 +372,17 @@ static void read_boarding(JsonReader *r, ElevatorModel *e)
     json_open(r, '{');
     while ((field = next_field(r, BOARDING_KEYS, COUNT_OF(BOARDING_KEYS), &seen)) != NO_FIELD)
     {
-        if (field == BOARDING_MEAN)
+        switch (field)
         {
+        case BOARDING_MEAN:
             e->boarding_mean_s = json_read_number(r, BOARDING_MEAN_MIN_S, BOARDING_MAX_S);
-        }
-        else if (field == BOARDING_STD)
-        {
+            break;
+        case BOARDING_STD:
             e->boarding_std_s = json_read_number(r, BOARDING_MIN_S, BOARDING_MAX_S);
-        }
-        else
-        {
+            break;
+        default:
             e->boarding_min_s = json_read_number(r, BOARDING_MIN_S, BOARDING_MAX_S);
+            break;
         }
     }
     need_keys(r, seen, COUNT_OF(BOARDING_KEYS));
@@ -595,17 +595,17 @@ static const char *on_service(Allocator *a, JsonReader *r, Reply *reply)
     json_open(r, '{');
     while ((field = next_field(r, SERVICE_KEYS, COUNT_OF(SERVICE_KEYS), &seen)) != NO_FIELD)
     {
-        if (field == SERVICE_ELEVATOR)
+        switch (field)
         {
+        case SERVICE_ELEVATOR:
             read_id(r, id);
-        }
-        else if (field == SERVICE_TIME)
-        {
+            break;
+        case SERVICE_TIME:
             time_s = json_read_number(r, TIME_MIN_S, TIME_MAX_S);
-        }
-        else
-        {
+            break;
+        default:
             in_service = json_read_bool(r);
+            break;
         }
     }
     need_keys(r, seen, COUNT_OF(SERVICE_KEYS));
@@ -752,27 +752,23 @@ static const char *on_info(Allocator *a, JsonReader *r, Reply *reply)
     return NULL;
 }
 
-/* Handles `predict`: built in M2a; until then the allocator's own "not supported yet". */
-static const char *on_predict(Allocator *a, JsonReader *r, Reply *reply)
+/*
+ * Handles `predict` and `explain`: built in M2a and M2b. Until then the body is not read, and the
+ * reply is the allocator's own "not supported yet".
+ */
+static const char *on_not_built(Allocator *a, JsonReader *r, Reply *reply)
 {
     (void)r;
     (void)reply;
     return error_words(alloc_predict(a, NULL, 0, LIMIT_PREDICT_PAGE));
 }
 
-/* Handles `explain`: built in M2b; until then the allocator's own "not supported yet". */
-static const char *on_explain(Allocator *a, JsonReader *r, Reply *reply)
-{
-    (void)r;
-    (void)reply;
-    return error_words(alloc_explain(a, NULL));
-}
-
 /* The message types, and the handler of each in the same order. */
 typedef const char *(*Handler)(Allocator *a, JsonReader *r, Reply *reply);
 static const char *const MESSAGE_TYPES[] = {"config", "method",  "service", "state",
                                             "request", "info",   "predict", "explain"};
-static const Handler HANDLERS[] = {on_config, on_method, on_service, on_state, on_request, on_info, on_predict, on_explain};
+static const Handler HANDLERS[] = {on_config,  on_method, on_service,   on_state,
+                                   on_request, on_info,   on_not_built, on_not_built};
 
 /* ------------------------------------------------------------------------- */
 /* PUBLIC                                                                    */

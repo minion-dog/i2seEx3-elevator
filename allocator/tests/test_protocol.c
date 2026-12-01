@@ -25,7 +25,7 @@
 
 #define GUARD_BYTES 16                  /* bytes behind a reply buffer that must never be written */
 #define GUARD_BYTE 0x5A                 /* what those bytes hold */
-#define CAPS_TRIED 700                  /* reply buffers of 0 to this many bytes are tried (TC-ALC-416) */
+#define CAPS_TRIED 700                  /* reply buffers of 0 to this many bytes are tried (TC-ALC-421) */
 #define MANY_BYTES 20000                /* room for a line that is longer than the limit */
 #define SMALL_TEXT 200                  /* room for one short message that a test puts together */
 
@@ -553,7 +553,7 @@ static void test_tc_alc_410_v3_keys_of_every_body(void)
     {
         CHECK(refused(swap(CONFIG, REQUIRED_IN_CONFIG[i], "")));
     }
-    CHECK(refused(swap(CONFIG, "\"elevators\":[", "\"lifts\":[")));     /* `elevators` is missing, an unknown key came */
+    CHECK(refused(swap(CONFIG, "\"elevators\":[", "\"machines\":[")));     /* `elevators` is missing, an unknown key came */
     for (i = 0; OPTIONAL_IN_CONFIG[i] != NULL; i++)                     /* an optional key may be missing */
     {
         CHECK_TEXT(send(swap(CONFIG, OPTIONAL_IN_CONFIG[i], "")), ACK);
@@ -674,7 +674,7 @@ static void test_tc_alc_412_v5_numbers_in_their_ranges(void)
                                                  "\"min\":0.3", NULL};
     static const char *const BAD_ABOVE_ZERO[] = {"0", "0.0", "-1", "1e-7", "1e10", "1e999", "NaN", "null", NULL};
     static const char *const BAD_FROM_ZERO[] = {"-0.5", "-1e-9", "1e7", "1e999", "Infinity", "null", NULL};
-    char part[SMALL_TEXT];
+    static char part[2 * SMALL_TEXT];   /* static: a key and a value together; too big for the stack */
     char key[SMALL_TEXT];
     int i;
     int k;

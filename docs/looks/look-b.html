@@ -54,7 +54,6 @@ button {
   background: none;
   color: inherit;
   font: inherit;
-  cursor: pointer;
 }
 
 /* ---- utilities ---- */
@@ -78,10 +77,9 @@ button {
 .soft, .lab {
   color: var(--sand);
   font-size: .74rem;
-  font-weight: 400;
   line-height: 1.15;
 }
-small { font-size: .6em; }
+small { font-size: .66em; }
 .red { color: var(--full); }
 
 /* ---- materials ---- */
@@ -122,7 +120,6 @@ small { font-size: .6em; }
   color: var(--brass);
 }
 .lamp {
-  flex: none;
   width: .55rem;
   height: .55rem;
   border-radius: 50%;
@@ -147,9 +144,8 @@ small { font-size: .6em; }
   --c: var(--full);
   display: grid;
   place-items: center;
-  width: .9rem;
-  height: .9rem;
-  box-sizing: border-box;
+  width: .72rem;
+  height: .72rem;
   border: 1.5px solid var(--full);
   border-radius: 50%;
 }
@@ -176,7 +172,6 @@ small { font-size: .6em; }
 h1 {
   color: var(--brass);
   font-size: 1.3rem;
-  letter-spacing: .02em;
 }
 .pick, .lantern, .clock { padding: .26rem .65rem .2rem; }
 .pick { border: 1px solid #6a553c; }
@@ -276,7 +271,6 @@ h3 { font-size: .95rem; }
   border-bottom: 1px solid var(--hair);
   color: var(--brass);
   font-size: .72rem;
-  font-weight: 400;
   text-align: center;
 }
 .floors .lobby {
@@ -355,7 +349,6 @@ h3 { font-size: .95rem; }
   grid-column: 1 / 3;
   flex-wrap: wrap;
   gap: .2rem 1.15rem;
-  padding-inline: .2rem;
 }
 
 /* ---- the console ---- */
@@ -365,8 +358,6 @@ h3 { font-size: .95rem; }
   padding: .4rem .8rem;
 }
 .key {
-  display: grid;
-  place-items: center;
   width: 2.5rem;
   height: 2.5rem;
   border: 2px solid #6a553c;
@@ -384,7 +375,6 @@ h3 { font-size: .95rem; }
   position: relative;
   flex: 1;
   height: 1.8rem;
-  margin-inline: .5rem;
 }
 .scrub i {
   position: absolute;
@@ -395,7 +385,6 @@ h3 { font-size: .95rem; }
   position: absolute;
   inset: .1rem auto .1rem calc(var(--p) - .3rem);
   width: .6rem;
-  border-radius: 2px;
   background: linear-gradient(90deg, #8c7242, #ecd59c, #8c7242);
   box-shadow: 0 2px 3px #000;
 }

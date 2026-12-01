@@ -247,6 +247,17 @@ def assert_stop(
     assert (stop.exits, stop.boardings, stop.left_behind) == (exits, boardings, left_behind)
 
 
+def assert_track(seen: Seen) -> None:
+    """Checks that the track pieces follow each other from time 0: no gap, no overlap, no empty piece.
+
+    seen: what one machine reported.
+    """
+    previous_end = 0.0
+    for segment in seen.segments:
+        assert segment.t0 == previous_end and segment.t1 > segment.t0, segment
+        previous_end = segment.t1
+
+
 def near(seconds: float) -> object:
     """Returns a value that equals any time within CLOSE of the given one. seconds: the expected time."""
     return pytest.approx(seconds, abs=CLOSE)
@@ -548,7 +559,12 @@ def test_tc_pol_14_a_farther_turn_floor_asked_on_the_way_moves_the_turn() -> Non
     machine = fresh()
     a = ask(1, 1.0, 6, 2)
     b = ask(2, 1.5, 9, 1)
-    seen = drive(machine, [a, b])
+    todo = [a, b]
+    seen = drive(machine, todo, until=16.0)
+    assert (machine.phase, machine.floor, machine.dir) == (OPENING, 9, 1)  # it came up to the turn floor
+    drive(machine, todo, seen, until=17.0)
+    assert (machine.phase, machine.riders, machine.dir) == (OPEN, [b], -1)  # boarding turns the sweep
+    drive(machine, todo, seen)
     assert seen.floors() == [9, 6, 2, 1]
     assert [name for name, _ in seen.of_kind(PICKUP)] == ["R2", "R1"]
     # At 1.5 the elevator has sped up for 0.5 s: it is at 0.5 * 0.3 * 0.25 = 0.0375 floors with speed 0.15.
@@ -664,6 +680,23 @@ def test_tc_pol_18_a_moving_elevator_never_goes_back_to_the_floor_it_just_left()
     assert f"{seen.of_kind(PICKUP)[3][1]:.2f}" == "37.03"
 
 
+def test_tc_pol_48_a_request_from_the_floor_just_left_waits_for_the_way_back() -> None:
+    """TC-POL-48: R1 at 3.10 from 0 to 7, R2 at 9.85 from 0 to 12 on E1: pickup 39.33, drop-off 62.70."""
+    machine = fresh()
+    r1 = ask(1, 3.10, 0, 7)
+    r2 = ask(2, 9.85, 0, 12)
+    seen = drive(machine, [r1, r2])
+    assert seen.floors() == [0, 7, 0, 12]
+    # E1 left floor 0 at 8.80. It reaches 7 at 20.2167, opens 22.2167, R1 is out at 23.4167, closed 25.9167,
+    # 7 floors down (11.4167 s): 37.3333, doors open at 39.3333.
+    pickup = 8.80 + 2.0 * ride_s(7) + 2.0 * OPEN_S + BOARD_S + CLOSE_S
+    # R2 is in at 40.5333, closed 43.0333, 12 floors up (5.3333 + 9.8667 / 0.8 = 17.6667 s): 60.70,
+    # doors open at 62.70. These are the numbers of BUILD_SPEC 4.5.
+    dropoff = pickup + BOARD_S + CLOSE_S + ride_s(12) + OPEN_S
+    assert r2.pickup_s == near(pickup) and f"{r2.pickup_s:.2f}" == "39.33"
+    assert r2.dropoff_s == near(dropoff) and f"{r2.dropoff_s:.2f}" == "62.70"
+
+
 # ---------------------------------------------------------------------------
 # TESTS: one stop, in order (PLAN 6.2)
 # ---------------------------------------------------------------------------
@@ -771,6 +804,8 @@ def test_tc_pol_24_a_stop_with_nobody_boarding_still_costs_the_door_times() -> N
     assert seen.departures[0] == near(arrive + OPEN_S + CLOSE_S)  # 19.4167
     assert p.pickup_s == near(seen.stops[2].doors_open_s)  # P boards on the way down
     assert seen.released == []
+    assert_track(seen)  # the doors were open for no time at all: no "open" piece of no length
+    assert [segment.kind for segment in seen.segments[:4]] == [IDLE, MOVE, OPENING, CLOSING]
 
 
 # ---------------------------------------------------------------------------
@@ -970,7 +1005,14 @@ def test_tc_pol_36_planned_stops_does_not_touch_the_machine_or_its_passengers() 
     machine = fresh()
     asks = sweep_asks()
     todo = list(asks)
-    seen = drive(machine, todo, until=12.0)
+    seen = drive(machine, todo, until=3.5)
+    assert machine.phase == OPEN  # R1 is walking in: the stop record is being written
+    stop_now = dataclasses.replace(machine.stop)
+    trips_now = [dataclasses.replace(p) for p in asks]
+    assert planned_stops(machine, QUEUE_LIMIT)[0] == 0
+    assert machine.stop == stop_now and machine.finished_stops == []
+    assert asks == trips_now  # R1 is a rider already: the copy must not write its drop-off into the real trip
+    drive(machine, todo, seen, until=12.0)
     before = (machine.phase, machine.floor, machine.dir, machine.next_time, machine.leg, machine.t_doors)
     riders = list(machine.riders)
     waiting = list(machine.waiting)
@@ -1124,10 +1166,7 @@ def test_tc_pol_42_a_new_target_on_the_way_splits_the_move_segment() -> None:
     assert (second.t0, second.t1, second.target) == (11.50, near(15.0 + 13.0 / 60.0), 3)
     assert second.x0 == near(RAMP_FLOORS + V * (11.50 - 8.80 - RAMP_S))
     assert second.v0 == near(V)
-    previous_end = 0.0
-    for segment in seen.segments:
-        assert segment.t0 == previous_end and segment.t1 > segment.t0  # no gap, no overlap, no empty piece
-        previous_end = segment.t1
+    assert_track(seen)
 
 
 # ---------------------------------------------------------------------------
@@ -1180,6 +1219,15 @@ def test_tc_pol_43_busy_runs_with_a_small_elevator_lose_nobody_and_keep_every_ru
     assert len(seen.of_kind(PICKUP)) == RANDOM_REQUESTS
     assert seen.calls <= max_play_events(RANDOM_REQUESTS + seen.retries)
     assert len(seen.released) == seen.retries
+    assert_track(seen)
+    exits = 0
+    boardings = 0
+    left_behind = 0
+    for stop in seen.stops:
+        exits += stop.exits
+        boardings += stop.boardings
+        left_behind += stop.left_behind
+    assert (exits, boardings, left_behind) == (RANDOM_REQUESTS, RANDOM_REQUESTS, seen.retries)
     for stop in seen.stops:
         assert stop.doors_open_s == pytest.approx(stop.arrive_s + OPEN_S, abs=1e-6)
         assert stop.doors_closed_s == pytest.approx(stop.closing_start_s + CLOSE_S, abs=1e-6)

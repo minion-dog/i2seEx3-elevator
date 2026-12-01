@@ -50,7 +50,7 @@ button {
   font-variant-numeric: tabular-nums;
 }
 .q {
-  font-size: .74rem;
+  font-size: .78rem;
   font-weight: 400;
   color: var(--dim);
 }
@@ -81,14 +81,13 @@ button {
   height: 1.55em;
   border: 1.5px solid;
   border-radius: 50%;
-  font-weight: 600;
 }
 
 /* the sheet and its title strip */
 .sheet {
   display: grid;
   grid-template: auto 1fr / 1fr 26.5rem;
-  min-height: calc(100vh - 1.1rem);
+  min-height: calc(100vh - 1.1rem - 3px);
   margin: .55rem;
   border: 1.5px solid var(--ink);
   box-shadow: inset 0 0 9rem rgba(4, 18, 40, .55);
@@ -111,12 +110,11 @@ button {
   font-weight: 600;
 }
 .pick {
-  padding: .1rem .15rem;
   border-bottom: 1.5px solid var(--ink);
   font-weight: 600;
 }
 .alloc {
-  flex: 1;
+  flex: 1 1 14rem;
 }
 .lang button {
   color: var(--dim);
@@ -133,28 +131,22 @@ button {
   grid-template: 1fr auto auto / 1fr 1fr;
   gap: .45rem 1.6rem;
   padding: .55rem .9rem .65rem;
+  background: linear-gradient(var(--hair), var(--hair)) 50% 0 / 1px calc(100% - 5.6rem) no-repeat;
 }
 .pan {
-  position: relative;
   display: flex;
   flex-direction: column;
   min-width: 0;
-}
-.pan + .pan::before {
-  content: "";
-  position: absolute;
-  inset-block: 0;
-  inset-inline-start: -.8rem;
-  border-inline-start: 1px dashed var(--hair);
 }
 .ph {
   display: flex;
   align-items: center;
   gap: .6rem;
-  min-height: 2.9rem;
-}
-.ph .bub {
   font-size: 1.15rem;
+}
+.ph h2 {
+  padding-inline-end: 1.2rem;
+  border-bottom: 1px solid var(--dim);
 }
 .ph h2, .nums b {
   font-size: 1.12rem;
@@ -165,12 +157,12 @@ button {
   margin-inline-start: auto;
   padding: .2rem .5rem;
   border: 1.5px solid;
+  font-size: .9rem;
   transform: rotate(-3deg);
 }
 .hero {
   margin-inline-start: auto;
   text-align: end;
-  line-height: 1.1;
 }
 .hero b, .clock b {
   font-size: 2rem;
@@ -200,13 +192,8 @@ button {
   justify-content: flex-end;
   padding-inline-end: .35rem;
   border-bottom: 1px solid var(--hair);
-  font-size: .72rem;
+  font-size: .74rem;
   color: var(--dim);
-}
-.lvl .g {
-  color: var(--ink);
-  font-weight: 600;
-  background: var(--ground);
 }
 .core {
   display: flex;
@@ -233,7 +220,6 @@ button {
   border: 1px solid var(--dim);
   font-size: .72rem;
   font-weight: 600;
-  line-height: 1.2;
 }
 .p {
   width: .5rem;
@@ -267,7 +253,7 @@ button {
 .sh > .hand {
   position: absolute;
   top: calc(100% + .45rem);
-  inset-inline: -.2rem;
+  inset-inline: -.3rem;
   text-align: center;
 }
 .st {
@@ -282,24 +268,23 @@ button {
   height: calc(5% - 3px);
   display: flex;
   align-items: center;
-  justify-content: space-around;
-  padding-bottom: 2px;
+  justify-content: center;
+  gap: .55rem;
+  padding-bottom: 3px;
   --a: calc(50% - var(--o, 0) * 36%);
   --b: calc(50% + var(--o, 0) * 36%);
   background: linear-gradient(90deg, var(--signal) calc(var(--a) - 1px), var(--deep) 0 var(--a), var(--lamp) 0 var(--b), var(--deep) 0 calc(var(--b) + 1px), var(--signal) 0);
-  box-shadow: 2px 2px 0 rgba(3, 12, 28, .7);
   color: var(--deep);
   font-size: .8rem;
   font-weight: 600;
-  line-height: 1;
 }
 .el::before {
   content: "";
   position: absolute;
-  bottom: 0;
-  inset-inline-start: 0;
-  width: calc(var(--l) / 13 * 100%);
-  border-bottom: 3px solid var(--deep);
+  bottom: 2px;
+  inset-inline-start: 3px;
+  width: calc((100% - 6px) * var(--l) / 13);
+  border-bottom: 2px solid var(--deep);
 }
 .el.idle {
   background: none;
@@ -329,7 +314,6 @@ button {
   flex: 1;
   padding: .3rem .5rem 0;
   border-inline-start: 1px solid var(--hair);
-  line-height: 1.25;
 }
 .key, .ctl {
   grid-column: 1 / -1;
@@ -344,8 +328,9 @@ button {
 }
 .btn {
   display: inline-block;
-  min-width: 2.5rem;
+  min-width: 2.2rem;
   margin-inline-end: -1.5px;
+  padding-inline: .4rem;
   border: 1.5px solid var(--ink);
   font-weight: 600;
   line-height: 2.1rem;
@@ -386,6 +371,7 @@ button {
 .side {
   display: flex;
   flex-direction: column;
+  justify-content: space-between;
   gap: .5rem;
   min-width: 0;
   padding: .55rem .9rem .65rem;
@@ -401,13 +387,12 @@ button {
   font-weight: 600;
 }
 table {
-  flex: 1;
   width: 100%;
   border-collapse: collapse;
   font-size: .82rem;
 }
 th, td {
-  padding: .42rem .35rem;
+  padding: clamp(.42rem, .42rem + (100vh - 56.25vw) * .06, .8rem) .35rem;
   border-bottom: 1px solid var(--hair);
   text-align: start;
 }
@@ -442,16 +427,14 @@ i.h {
   background: var(--hatch);
   box-shadow: inset 0 0 0 1px;
 }
-.cmp {
-  margin-top: auto;
-}
+
 .cmp li {
   grid-template-columns: 5.4rem 1fr 2.8rem;
-  padding-block: .4rem;
+  padding-block: clamp(.4rem, .4rem + (100vh - 56.25vw) * .05, .75rem);
   border-bottom: 1px solid var(--hair);
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 1200px) {
   .sheet {
     grid-template-columns: 1fr;
   }
@@ -460,13 +443,24 @@ i.h {
     border-top: 1.5px solid var(--ink);
   }
 }
-@media (max-width: 700px) {
+@media (max-width: 860px) {
   html {
     font-size: 15px;
   }
   .race {
     grid-template-columns: 1fr;
     row-gap: 1rem;
+    padding-inline: .5rem;
+    background: none;
+  }
+  .bld {
+    grid-template-columns: 3rem 1fr auto;
+  }
+  .sh {
+    width: 2.8rem;
+  }
+  .dim {
+    display: none;
   }
   .scrub {
     order: 1;
@@ -491,7 +485,7 @@ i.h {
 <main class="sheet">
 <header class="head">
 <div><h1 data-he="מעלית חכמה" data-en="Smart elevator">מעלית חכמה</h1></div>
-<div><span class="q" data-he="תרחיש" data-en="Scenario">תרחיש</span><button class="pick"><span data-he="מגדל משרדים, עומס בוקר" data-en="Office tower, morning rush">מגדל משרדים, עומס בוקר</span><svg class="i" aria-hidden="true"><use href="#caret"/></svg></button></div>
+<div><span class="q" data-he="תרחיש" data-en="Scenario">תרחיש</span><button class="pick"><span data-he="מגדל משרדים, עומס בוקר" data-en="Office tower, morning rush">מגדל משרדים, עומס בוקר</span>&nbsp;&nbsp;<svg class="i" aria-hidden="true"><use href="#caret"/></svg></button></div>
 <div class="alloc q"><svg class="i" aria-hidden="true"><use href="#chip"/></svg><span data-he="המקצה: קוד ה-C, נבנה במחשב הזה" data-en="Allocator: the C code, built on this PC">המקצה: קוד ה-C, נבנה במחשב הזה</span></div>
 <div class="lang"><button value="he" aria-pressed="true">עברית</button><span class="q">|</span><button value="en" aria-pressed="false">English</button></div>
 </header>
@@ -500,28 +494,28 @@ i.h {
 <header class="ph"><span class="bub n">1</span><div><h2 data-he="המעלית הקרובה" data-en="Nearest elevator">המעלית הקרובה</h2><span class="q" data-he="השיטה הפשוטה" data-en="the simple method">השיטה הפשוטה</span></div>
 <div class="hero"><span class="q" data-he="זמן כולל ממוצע" data-en="mean total time">זמן כולל ממוצע</span><br><b class="n">74.2</b> <span class="q" data-he="שנ׳" data-en="s">שנ׳</span></div></header>
 <div class="bld">
-<div class="lvl"><span class="n">17</span><span class="n">16</span><span class="n">15</span><span class="n">14</span><span class="n">13</span><span class="n">12</span><span class="n">11</span><span class="n">10</span><span class="n">9</span><span class="n">8</span><span class="n">7</span><span class="n">6</span><span class="n">5</span><span class="n">4</span><span class="n">3</span><span class="n">2</span><span class="n">1</span><span class="g"><span data-he="לובי" data-en="lobby">לובי</span><span class="n">0</span></span><span class="g"><span data-he="חניון" data-en="parking">חניון</span><span class="n">-1</span></span><span class="g"><span data-he="חניון" data-en="parking">חניון</span><span class="n">-2</span></span></div>
-<div class="core"><div class="land"><span class="w" style="--f:14"><b class="tag n">E3</b><svg class="p" aria-hidden="true"><use href="#dn"/></svg></span><span class="w" style="--f:9"><b class="tag n">E3</b><svg class="p" aria-hidden="true"><use href="#dn"/></svg></span><span class="w hand" style="--f:1"><span data-he="נשאר בחוץ" data-en="left behind">נשאר בחוץ</span></span><span class="w" style="--f:0"><b class="tag n">E2</b><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#up"/></svg><b class="tag n">E1</b><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p lb on" aria-hidden="true"><use href="#lb"/></svg></span><span class="w" style="--f:-1"><b class="tag n">E1</b><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#up"/></svg></span></div><div class="sh" style="--f:6.5"><span class="bub n">E1</span><svg class="p st" style="--f:7" aria-hidden="true"><use href="#stop"/></svg><svg class="p st" style="--f:11" aria-hidden="true"><use href="#stop"/></svg><svg class="p st" style="--f:15" aria-hidden="true"><use href="#stop"/></svg><div class="el" style="--l:9"><span class="n">E1</span><span class="n">9</span><svg class="p" style="--at:calc(100% + 2px)" aria-hidden="true"><use href="#up"/></svg></div><span class="hand"><span data-he="עולה" data-en="going up">עולה</span></span></div><div class="sh" style="--f:0"><span class="bub n">E2</span><svg class="p st" style="--f:7" aria-hidden="true"><use href="#stop"/></svg><svg class="p st" style="--f:12" aria-hidden="true"><use href="#stop"/></svg><div class="el" style="--l:4;--o:1"><span class="n">E2</span><span class="n">4</span></div><span class="hand"><span data-he="נכנסים" data-en="boarding">נכנסים</span></span></div><div class="sh" style="--f:12.25"><span class="bub n">E3</span><svg class="p st" style="--f:9" aria-hidden="true"><use href="#stop"/></svg><div class="el" style="--l:0"><span class="n">E3</span><span class="n">0</span><svg class="p" style="--at:-.78rem" aria-hidden="true"><use href="#dn"/></svg></div><span class="hand"><span data-he="יורדת" data-en="going down">יורדת</span></span></div><div class="sh" style="--f:17"><span class="bub n">E4</span><div class="el idle" style="--l:0"><span class="n">E4</span><span class="n">0</span></div><span class="hand"><span data-he="פנויה" data-en="idle">פנויה</span></span></div></div>
+<div class="lvl"><span class="n">17</span><span class="n">16</span><span class="n">15</span><span class="n">14</span><span class="n">13</span><span class="n">12</span><span class="n">11</span><span class="n">10</span><span class="n">9</span><span class="n">8</span><span class="n">7</span><span class="n">6</span><span class="n">5</span><span class="n">4</span><span class="n">3</span><span class="n">2</span><span class="n">1</span><span><span data-he="לובי" data-en="lobby">לובי</span>&nbsp;<span class="n">0</span></span><span><span data-he="חניון" data-en="parking">חניון</span>&nbsp;<span class="n">-1</span></span><span><span data-he="חניון" data-en="parking">חניון</span>&nbsp;<span class="n">-2</span></span></div>
+<div class="core"><div class="land"><span class="w" style="--f:14"><b class="tag n">E3</b><svg class="p" aria-hidden="true"><use href="#dn"/></svg></span><span class="w" style="--f:9"><b class="tag n">E3</b><svg class="p" aria-hidden="true"><use href="#dn"/></svg></span><span class="w hand" style="--f:1"><span data-he="נשאר בחוץ" data-en="left behind">נשאר בחוץ</span></span><span class="w" style="--f:0"><b class="tag n">E2</b><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#up"/></svg><b class="tag n">E1</b><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p lb on" aria-hidden="true"><use href="#lb"/></svg></span><span class="w" style="--f:-1"><b class="tag n">E1</b><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#up"/></svg></span></div><div class="sh" style="--f:6.5"><span class="bub n">E1</span><svg class="p st" style="--f:7" aria-hidden="true"><use href="#stop"/></svg><svg class="p st" style="--f:11" aria-hidden="true"><use href="#stop"/></svg><svg class="p st" style="--f:15" aria-hidden="true"><use href="#stop"/></svg><div class="el" style="--l:9"><span class="n">E1</span><span class="n">9</span><svg class="p" style="--at:calc(100% + 2px)" aria-hidden="true"><use href="#up"/></svg></div><span class="hand"><span data-he="עולה" data-en="up">עולה</span></span></div><div class="sh" style="--f:0"><span class="bub n">E2</span><svg class="p st" style="--f:7" aria-hidden="true"><use href="#stop"/></svg><svg class="p st" style="--f:12" aria-hidden="true"><use href="#stop"/></svg><div class="el" style="--l:4;--o:1"><span class="n">E2</span><span class="n">4</span></div><span class="hand"><span data-he="נכנסים" data-en="boarding">נכנסים</span></span></div><div class="sh" style="--f:12.25"><span class="bub n">E3</span><svg class="p st" style="--f:9" aria-hidden="true"><use href="#stop"/></svg><div class="el" style="--l:0"><span class="n">E3</span><span class="n">0</span><svg class="p" style="--at:-.78rem" aria-hidden="true"><use href="#dn"/></svg></div><span class="hand"><span data-he="יורדת" data-en="down">יורדת</span></span></div><div class="sh" style="--f:17"><span class="bub n">E4</span><div class="el idle" style="--l:0"><span class="n">E4</span><span class="n">0</span></div><span class="hand"><span data-he="פנויה" data-en="idle">פנויה</span></span></div></div>
 <div class="dim"><span class="q" data-he="20 קומות" data-en="20 floors">20 קומות</span></div>
 </div>
-<ul class="nums"><li><b><span class="n">61</span> <span class="n q">/ 200</span></b><br><span class="q" data-he="הגיעו ליעד" data-en="arrived">הגיעו ליעד</span></li><li><b><span class="n">31.0</span> <span class="q" data-he="שנ׳" data-en="s">שנ׳</span></b><br><span class="q" data-he="זמן המתנה ממוצע" data-en="mean waiting time">זמן המתנה ממוצע</span></li><li><b><span class="n">96.5</span> <span class="q" data-he="שנ׳" data-en="s">שנ׳</span></b><br><span class="q" data-he="זמן ההמתנה הארוך ביותר" data-en="longest waiting time">זמן ההמתנה הארוך ביותר</span></li><li><b><span class="n">3</span> </b><br><span class="q" data-he="נשארו בחוץ" data-en="left behind">נשארו בחוץ</span></li></ul>
+<ul class="nums"><li><b><span class="n">61</span> <span class="n q">/ 200</span></b><br><span class="q" data-he="הגיעו ליעד" data-en="arrived">הגיעו ליעד</span></li><li><b><span class="n">31.0</span> <span class="q" data-he="שנ׳" data-en="s">שנ׳</span></b><br><span class="q" data-he="המתנה ממוצעת" data-en="mean waiting">המתנה ממוצעת</span></li><li><b><span class="n">96.5</span> <span class="q" data-he="שנ׳" data-en="s">שנ׳</span></b><br><span class="q" data-he="המתנה הכי ארוכה" data-en="longest waiting">המתנה הכי ארוכה</span></li><li><b><span class="n">3</span> </b><br><span class="q" data-he="נשארו בחוץ" data-en="left behind">נשארו בחוץ</span></li></ul>
 </section>
 <section class="pan">
 <header class="ph"><span class="bub n">2</span><div><h2 data-he="הכי פחות זמן נוסף" data-en="Least added time">הכי פחות זמן נוסף</h2><span class="q" data-he="השיטה שלנו" data-en="our method">השיטה שלנו</span></div>
 <span class="stamp hand" data-he="מובילה ב-15.3 שנ׳" data-en="ahead by 15.3 s">מובילה ב-15.3 שנ׳</span><div class="hero"><span class="q" data-he="זמן כולל ממוצע" data-en="mean total time">זמן כולל ממוצע</span><br><b class="n on">58.9</b> <span class="q" data-he="שנ׳" data-en="s">שנ׳</span></div></header>
 <div class="bld">
-<div class="lvl"><span class="n">17</span><span class="n">16</span><span class="n">15</span><span class="n">14</span><span class="n">13</span><span class="n">12</span><span class="n">11</span><span class="n">10</span><span class="n">9</span><span class="n">8</span><span class="n">7</span><span class="n">6</span><span class="n">5</span><span class="n">4</span><span class="n">3</span><span class="n">2</span><span class="n">1</span><span class="g"><span data-he="לובי" data-en="lobby">לובי</span><span class="n">0</span></span><span class="g"><span data-he="חניון" data-en="parking">חניון</span><span class="n">-1</span></span><span class="g"><span data-he="חניון" data-en="parking">חניון</span><span class="n">-2</span></span></div>
-<div class="core"><div class="land"><span class="w" style="--f:14"><b class="tag n">E1</b><svg class="p" aria-hidden="true"><use href="#dn"/></svg></span><span class="w" style="--f:0"><b class="tag n">E3</b><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#up"/></svg></span><span class="w" style="--f:-1"><b class="tag n">E2</b><svg class="p" aria-hidden="true"><use href="#up"/></svg></span></div><div class="sh" style="--f:8.8"><span class="bub n">E1</span><svg class="p st" style="--f:11" aria-hidden="true"><use href="#stop"/></svg><svg class="p st" style="--f:15" aria-hidden="true"><use href="#stop"/></svg><div class="el" style="--l:7"><span class="n">E1</span><span class="n">7</span><svg class="p" style="--at:calc(100% + 2px)" aria-hidden="true"><use href="#up"/></svg></div><span class="hand"><span data-he="עולה" data-en="going up">עולה</span></span></div><div class="sh" style="--f:3"><span class="bub n">E2</span><svg class="p st" style="--f:-1" aria-hidden="true"><use href="#stop"/></svg><div class="el" style="--l:6;--o:0.45"><span class="n">E2</span><span class="n">6</span></div><span class="hand"><span data-he="דלתות נסגרות" data-en="doors closing">דלתות נסגרות</span></span></div><div class="sh" style="--f:0"><span class="bub n">E3</span><svg class="p st" style="--f:7" aria-hidden="true"><use href="#stop"/></svg><svg class="p st" style="--f:12" aria-hidden="true"><use href="#stop"/></svg><svg class="p st" style="--f:15" aria-hidden="true"><use href="#stop"/></svg><div class="el" style="--l:3;--o:1"><span class="n">E3</span><span class="n">3</span></div><span class="hand"><span data-he="נכנסים" data-en="boarding">נכנסים</span></span></div><div class="sh" style="--f:5.3"><span class="bub n">E4</span><svg class="p st" style="--f:0" aria-hidden="true"><use href="#stop"/></svg><div class="el" style="--l:1"><span class="n">E4</span><span class="n">1</span><svg class="p" style="--at:-.78rem" aria-hidden="true"><use href="#dn"/></svg></div><span class="hand"><span data-he="יורדת" data-en="going down">יורדת</span></span></div></div>
+<div class="lvl"><span class="n">17</span><span class="n">16</span><span class="n">15</span><span class="n">14</span><span class="n">13</span><span class="n">12</span><span class="n">11</span><span class="n">10</span><span class="n">9</span><span class="n">8</span><span class="n">7</span><span class="n">6</span><span class="n">5</span><span class="n">4</span><span class="n">3</span><span class="n">2</span><span class="n">1</span><span><span data-he="לובי" data-en="lobby">לובי</span>&nbsp;<span class="n">0</span></span><span><span data-he="חניון" data-en="parking">חניון</span>&nbsp;<span class="n">-1</span></span><span><span data-he="חניון" data-en="parking">חניון</span>&nbsp;<span class="n">-2</span></span></div>
+<div class="core"><div class="land"><span class="w" style="--f:14"><b class="tag n">E1</b><svg class="p" aria-hidden="true"><use href="#dn"/></svg></span><span class="w" style="--f:0"><b class="tag n">E3</b><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#up"/></svg></span><span class="w" style="--f:-1"><b class="tag n">E2</b><svg class="p" aria-hidden="true"><use href="#up"/></svg></span></div><div class="sh" style="--f:8.8"><span class="bub n">E1</span><svg class="p st" style="--f:11" aria-hidden="true"><use href="#stop"/></svg><svg class="p st" style="--f:15" aria-hidden="true"><use href="#stop"/></svg><div class="el" style="--l:7"><span class="n">E1</span><span class="n">7</span><svg class="p" style="--at:calc(100% + 2px)" aria-hidden="true"><use href="#up"/></svg></div><span class="hand"><span data-he="עולה" data-en="up">עולה</span></span></div><div class="sh" style="--f:3"><span class="bub n">E2</span><svg class="p st" style="--f:-1" aria-hidden="true"><use href="#stop"/></svg><div class="el" style="--l:6;--o:0.45"><span class="n">E2</span><span class="n">6</span></div><span class="hand"><span data-he="דלתות נסגרות" data-en="doors closing">דלתות נסגרות</span></span></div><div class="sh" style="--f:0"><span class="bub n">E3</span><svg class="p st" style="--f:7" aria-hidden="true"><use href="#stop"/></svg><svg class="p st" style="--f:12" aria-hidden="true"><use href="#stop"/></svg><svg class="p st" style="--f:15" aria-hidden="true"><use href="#stop"/></svg><div class="el" style="--l:3;--o:1"><span class="n">E3</span><span class="n">3</span></div><span class="hand"><span data-he="נכנסים" data-en="boarding">נכנסים</span></span></div><div class="sh" style="--f:5.3"><span class="bub n">E4</span><svg class="p st" style="--f:0" aria-hidden="true"><use href="#stop"/></svg><div class="el" style="--l:1"><span class="n">E4</span><span class="n">1</span><svg class="p" style="--at:-.78rem" aria-hidden="true"><use href="#dn"/></svg></div><span class="hand"><span data-he="יורדת" data-en="down">יורדת</span></span></div></div>
 <div class="dim"><span class="q" data-he="20 קומות" data-en="20 floors">20 קומות</span></div>
 </div>
-<ul class="nums"><li><b class="on"><svg class="i" aria-hidden="true"><use href="#ok"/></svg> <span class="n">68</span> <span class="n q">/ 200</span></b><br><span class="q" data-he="הגיעו ליעד" data-en="arrived">הגיעו ליעד</span></li><li><b class="on"><svg class="i" aria-hidden="true"><use href="#ok"/></svg> <span class="n">22.4</span> <span class="q" data-he="שנ׳" data-en="s">שנ׳</span></b><br><span class="q" data-he="זמן המתנה ממוצע" data-en="mean waiting time">זמן המתנה ממוצע</span></li><li><b class="on"><svg class="i" aria-hidden="true"><use href="#ok"/></svg> <span class="n">71.3</span> <span class="q" data-he="שנ׳" data-en="s">שנ׳</span></b><br><span class="q" data-he="זמן ההמתנה הארוך ביותר" data-en="longest waiting time">זמן ההמתנה הארוך ביותר</span></li><li><b class="on"><svg class="i" aria-hidden="true"><use href="#ok"/></svg> <span class="n">1</span> </b><br><span class="q" data-he="נשארו בחוץ" data-en="left behind">נשארו בחוץ</span></li></ul>
+<ul class="nums"><li><b class="on"><svg class="i" aria-hidden="true"><use href="#ok"/></svg> <span class="n">68</span> <span class="n q">/ 200</span></b><br><span class="q" data-he="הגיעו ליעד" data-en="arrived">הגיעו ליעד</span></li><li><b class="on"><svg class="i" aria-hidden="true"><use href="#ok"/></svg> <span class="n">22.4</span> <span class="q" data-he="שנ׳" data-en="s">שנ׳</span></b><br><span class="q" data-he="המתנה ממוצעת" data-en="mean waiting">המתנה ממוצעת</span></li><li><b class="on"><svg class="i" aria-hidden="true"><use href="#ok"/></svg> <span class="n">71.3</span> <span class="q" data-he="שנ׳" data-en="s">שנ׳</span></b><br><span class="q" data-he="המתנה הכי ארוכה" data-en="longest waiting">המתנה הכי ארוכה</span></li><li><b class="on"><svg class="i" aria-hidden="true"><use href="#ok"/></svg> <span class="n">1</span> </b><br><span class="q" data-he="נשארו בחוץ" data-en="left behind">נשארו בחוץ</span></li></ul>
 </section>
 <div class="key q">
-<span><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#dn"/></svg> <span data-he="ממתין, לעלות או לרדת" data-en="waiting, to go up or down">ממתין, לעלות או לרדת</span></span>
-<span><b class="tag n" style="margin:0">E2</b> <span data-he="המעלית שהוקצתה לו" data-en="the elevator assigned">המעלית שהוקצתה לו</span></span>
+<span><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#dn"/></svg> <span data-he="ממתין, לעלות או לרדת" data-en="waiting, up or down">ממתין, לעלות או לרדת</span></span>
+<span><b class="tag n" style="margin:0">E2</b> <span data-he="המעלית שהוקצתה לו" data-en="assigned elevator">המעלית שהוקצתה לו</span></span>
 <span class="on"><svg class="p lb" aria-hidden="true"><use href="#lb"/></svg> <span data-he="נשאר בחוץ ממעלית מלאה" data-en="left behind by a full elevator">נשאר בחוץ ממעלית מלאה</span></span>
 <span><svg class="p" aria-hidden="true"><use href="#stop"/></svg> <span data-he="עצירה הבאה" data-en="next stop">עצירה הבאה</span></span>
-<span><b class="tag n" style="margin:0;border-color:var(--signal);background:var(--signal);color:var(--deep)">E1&nbsp;&nbsp;9</b> <span data-he="מעלית E1, 9 נוסעים מתוך 13 (הפס: כמה מלאה)" data-en="elevator E1, 9 of 13 riding (the bar: how full)">מעלית E1, 9 נוסעים מתוך 13 (הפס: כמה מלאה)</span></span>
+<span><b class="tag" style="margin:0;border-color:var(--signal);background:var(--signal);color:var(--deep)"><span class="n">E1</span>&nbsp;&nbsp;<span class="n">9</span></b> <span data-he="מעלית E1 ובה 9 נוסעים מתוך 13 (הפס: כמה מלאה)" data-en="E1 with 9 of 13 riding (bar: how full)">מעלית E1 ובה 9 נוסעים מתוך 13 (הפס: כמה מלאה)</span></span>
 </div>
 <div class="ctl">
 <button class="btn" aria-label="pause"><svg class="i" aria-hidden="true"><use href="#pause"/></svg></button>
@@ -532,26 +526,28 @@ i.h {
 </div>
 </div>
 <aside class="side">
+<div>
 <div class="cap"><span data-he="החלטות אחרונות" data-en="Latest decisions">החלטות אחרונות</span><span class="q" data-he="החדשה למעלה" data-en="newest first">החדשה למעלה</span></div>
 <table>
-<thead><tr class="q"><th><span data-he="בקשה" data-en="request">בקשה</span></th><th><span data-he="זמן" data-en="time">זמן</span></th><th><span data-he="מקומה לקומה" data-en="from, to">מקומה לקומה</span></th><th><span class="bub n">1</span> <span data-he="פשוטה" data-en="simple">פשוטה</span></th><th><span class="bub n">2</span> <span data-he="שלנו" data-en="ours">שלנו</span></th><th><span data-he="מצב" data-en="status">מצב</span></th></tr></thead>
+<thead><tr class="q"><th><span data-he="בקשה" data-en="request">בקשה</span></th><th><span data-he="זמן" data-en="time">זמן</span></th><th><span data-he="קומות" data-en="floors">קומות</span></th><th><span class="bub n">1</span><br><span data-he="פשוטה" data-en="simple">פשוטה</span></th><th><span class="bub n">2</span><br><span data-he="שלנו" data-en="ours">שלנו</span></th><th style="width:40%"><span data-he="מצב" data-en="status">מצב</span></th></tr></thead>
 <tbody>
-<tr><td><span class="n">R93</span></td><td><span class="n">03:25.1</span></td><td><span class="n">0</span>&nbsp;<svg class="i arr" aria-hidden="true"><use href="#arr"/></svg>&nbsp;<span class="n">12</span></td><td class="q"><span class="n">E2</span></td><td><b><span class="n">E3</span></b></td><td class="q"><span data-he="ממתין" data-en="waiting">ממתין</span></td></tr>
-<tr class="sel"><td><span class="n">R92</span></td><td><span class="n">03:21.4</span></td><td><span class="n">0</span>&nbsp;<svg class="i arr" aria-hidden="true"><use href="#arr"/></svg>&nbsp;<span class="n">7</span></td><td class="q"><span class="n">E2</span></td><td><b><span class="n">E3</span></b></td><td class="q"><span data-he="נכנס למעלית" data-en="boarding">נכנס למעלית</span></td></tr>
+<tr><td><span class="n">R93</span></td><td><span class="n">03:25.1</span></td><td><span style="white-space:nowrap"><span class="n">0</span> <svg class="i arr" aria-hidden="true"><use href="#arr"/></svg> <span class="n">12</span></span></td><td class="q"><span class="n">E2</span></td><td><b><span class="n">E3</span></b></td><td class="q"><span data-he="ממתין" data-en="waiting">ממתין</span></td></tr>
+<tr class="sel"><td><span class="n">R92</span></td><td><span class="n">03:21.4</span></td><td><span style="white-space:nowrap"><span class="n">0</span> <svg class="i arr" aria-hidden="true"><use href="#arr"/></svg> <span class="n">7</span></span></td><td class="q"><span class="n">E2</span></td><td><b><span class="n">E3</span></b></td><td class="q"><span data-he="נכנס למעלית" data-en="boarding">נכנס למעלית</span></td></tr>
 <tr class="why"><td colspan="6">
 <b data-he="למה המעלית הזאת?" data-en="Why this elevator?">למה המעלית הזאת?</b>
 <div class="q"><span data-he="מחיר =" data-en="cost =">מחיר =</span> <span class="bar" style="display:inline-flex;width:1rem"><i style="--w:100%"></i></span> <span data-he="הזמן של הנוסע +" data-en="the passenger’s own time +">הזמן של הנוסע +</span> <span class="bar" style="display:inline-flex;width:1rem"><i class="h" style="--w:100%"></i></span> <span data-he="הזמן שנוסף לאחרים" data-en="the time added to others">הזמן שנוסף לאחרים</span></div>
 <ul><li class="on"><b class="n">E3</b><span class="bar"><i style="--w:33.2%"></i><i class="h" style="--w:5.3%"></i></span><span><span class="n">22.5 + 3.6 = <b>26.1</b></span> <span data-he="שנ׳" data-en="s">שנ׳</span></span><span><svg class="i" aria-hidden="true"><use href="#ok"/></svg> <span data-he="נבחרה" data-en="chosen">נבחרה</span></span></li><li><b class="n">E4</b><span class="bar"><i style="--w:57.8%"></i><i class="h" style="--w:9.4%"></i></span><span><span class="n">39.2 + 6.4 = <b>45.6</b></span> <span data-he="שנ׳" data-en="s">שנ׳</span></span><span></span></li><li><b class="n">E2</b><span class="bar"><i style="--w:85.5%"></i><i class="h" style="--w:14.5%"></i></span><span><span class="n">58.0 + 9.8 = <b>67.8</b></span> <span data-he="שנ׳" data-en="s">שנ׳</span></span><span></span></li>
 <li class="q"><b class="n">E1</b><span style="grid-column:2/-1"><span data-he="אין מקום: נוסע אחד היה נשאר בחוץ" data-en="no room: one passenger would be left behind">אין מקום: נוסע אחד היה נשאר בחוץ</span></span></li></ul>
 </td></tr>
-<tr><td><span class="n">R91</span></td><td><span class="n">03:18.0</span></td><td><span class="n">9</span>&nbsp;<svg class="i arr" aria-hidden="true"><use href="#arr"/></svg>&nbsp;<span class="n">0</span></td><td class="q"><span class="n">E3</span></td><td><b><span class="n">E4</span></b></td><td class="q"><span data-he="בנסיעה" data-en="riding">בנסיעה</span></td></tr>
-<tr><td><span class="n">R90</span></td><td><span class="n">03:14.6</span></td><td><span class="n">-1</span>&nbsp;<svg class="i arr" aria-hidden="true"><use href="#arr"/></svg>&nbsp;<span class="n">5</span></td><td class="q"><span class="n">E1</span></td><td><b><span class="n">E2</span></b></td><td class="q"><span data-he="ממתין" data-en="waiting">ממתין</span></td></tr>
-<tr><td><span class="n">R89~2</span></td><td><span class="n">03:11.2</span></td><td><span class="n">0</span>&nbsp;<svg class="i arr" aria-hidden="true"><use href="#arr"/></svg>&nbsp;<span class="n">15</span></td><td class="q"><span class="n">E1</span></td><td><b><span class="n">E3</span></b></td><td class="q"><span data-he="ביקש שוב אחרי מעלית מלאה" data-en="asked again after a full elevator">ביקש שוב אחרי מעלית מלאה</span></td></tr>
-<tr><td><span class="n">R88</span></td><td><span class="n">02:58.3</span></td><td><span class="n">14</span>&nbsp;<svg class="i arr" aria-hidden="true"><use href="#arr"/></svg>&nbsp;<span class="n">0</span></td><td class="q"><span class="n">E3</span></td><td><b><span class="n">E4</span></b></td><td class="q"><span data-he="הגיע" data-en="arrived">הגיע</span></td></tr>
+<tr><td><span class="n">R91</span></td><td><span class="n">03:18.0</span></td><td><span style="white-space:nowrap"><span class="n">9</span> <svg class="i arr" aria-hidden="true"><use href="#arr"/></svg> <span class="n">0</span></span></td><td class="q"><span class="n">E3</span></td><td><b><span class="n">E4</span></b></td><td class="q"><span data-he="בנסיעה" data-en="riding">בנסיעה</span></td></tr>
+<tr><td><span class="n">R90</span></td><td><span class="n">03:14.6</span></td><td><span style="white-space:nowrap"><span class="n">-1</span> <svg class="i arr" aria-hidden="true"><use href="#arr"/></svg> <span class="n">5</span></span></td><td class="q"><span class="n">E1</span></td><td><b><span class="n">E2</span></b></td><td class="q"><span data-he="ממתין" data-en="waiting">ממתין</span></td></tr>
+<tr><td><span class="n">R89~2</span></td><td><span class="n">03:11.2</span></td><td><span style="white-space:nowrap"><span class="n">0</span> <svg class="i arr" aria-hidden="true"><use href="#arr"/></svg> <span class="n">15</span></span></td><td class="q"><span class="n">E1</span></td><td><b><span class="n">E3</span></b></td><td class="q"><span data-he="ביקש שוב אחרי מעלית מלאה" data-en="asked again after a full elevator">ביקש שוב אחרי מעלית מלאה</span></td></tr>
+<tr><td><span class="n">R88</span></td><td><span class="n">02:58.3</span></td><td><span style="white-space:nowrap"><span class="n">14</span> <svg class="i arr" aria-hidden="true"><use href="#arr"/></svg> <span class="n">0</span></span></td><td class="q"><span class="n">E3</span></td><td><b><span class="n">E4</span></b></td><td class="q"><span data-he="הגיע" data-en="arrived">הגיע</span></td></tr>
 </tbody></table>
+</div>
 <div class="cmp">
-<div class="cap"><span data-he="השוואה בארבעה סוגי עומס" data-en="Comparison on four kinds of traffic">השוואה בארבעה סוגי עומס</span><span class="q" data-he="זמן כולל ממוצע, שניות · נמוך יותר טוב יותר" data-en="mean total time, seconds · lower is better">זמן כולל ממוצע, שניות · נמוך יותר טוב יותר</span></div>
-<ul><li><span><b><span data-he="בוקר" data-en="morning">בוקר</span></b></span><div class="q"><span class="bar"><i class="h" style="--w:71.2%"></i><span class="n">74.2</span></span><b class="bar"><i style="--w:56.5%"></i><span class="n">58.9</span></b></div><span class="n hand">−21%</span></li><li><span class="q"><span data-he="צהריים" data-en="lunch">צהריים</span></span><div class="q"><span class="bar"><i class="h" style="--w:63.3%"></i><span class="n">66.0</span></span><b class="bar"><i style="--w:54.8%"></i><span class="n">57.1</span></b></div><span class="n hand">−13%</span></li><li><span class="q"><span data-he="אחר הצהריים" data-en="afternoon">אחר הצהריים</span></span><div class="q"><span class="bar"><i class="h" style="--w:78.0%"></i><span class="n">81.3</span></span><b class="bar"><i style="--w:60.2%"></i><span class="n">62.7</span></b></div><span class="n hand">−23%</span></li><li><span class="q"><span data-he="מעורב" data-en="mixed">מעורב</span></span><div class="q"><span class="bar"><i class="h" style="--w:57.4%"></i><span class="n">59.8</span></span><b class="bar"><i style="--w:53.0%"></i><span class="n">55.2</span></b></div><span class="n hand">−8%</span></li></ul>
+<div class="cap"><span data-he="ארבעה סוגי עומס" data-en="Four kinds of traffic">ארבעה סוגי עומס</span><span class="q" data-he="זמן כולל ממוצע, שנ׳ · נמוך יותר טוב יותר" data-en="mean total time, s · lower is better">זמן כולל ממוצע, שנ׳ · נמוך יותר טוב יותר</span></div>
+<ul><li><span class="q"><b><span data-he="בוקר" data-en="morning">בוקר</span></b></span><div class="q"><span class="bar"><i class="h" style="--w:71.2%"></i><span class="n">74.2</span></span><b class="bar"><i style="--w:56.5%"></i><span class="n">58.9</span></b></div><span class="n hand">−21%</span></li><li><span class="q"><span data-he="צהריים" data-en="lunch">צהריים</span></span><div class="q"><span class="bar"><i class="h" style="--w:63.3%"></i><span class="n">66.0</span></span><b class="bar"><i style="--w:54.8%"></i><span class="n">57.1</span></b></div><span class="n hand">−13%</span></li><li><span class="q"><span data-he="אחר הצהריים" data-en="afternoon">אחר הצהריים</span></span><div class="q"><span class="bar"><i class="h" style="--w:78.0%"></i><span class="n">81.3</span></span><b class="bar"><i style="--w:60.2%"></i><span class="n">62.7</span></b></div><span class="n hand">−23%</span></li><li><span class="q"><span data-he="מעורב" data-en="mixed">מעורב</span></span><div class="q"><span class="bar"><i class="h" style="--w:57.4%"></i><span class="n">59.8</span></span><b class="bar"><i style="--w:53.0%"></i><span class="n">55.2</span></b></div><span class="n hand">−8%</span></li></ul>
 <div class="key" style="margin-top:.4rem"><span class="q"><span class="bar" style="display:inline-flex;width:1.1rem"><i class="h" style="--w:100%"></i></span> <span class="bub n" style="font-size:.6rem">1</span> <span data-he="השיטה הפשוטה" data-en="the simple method">השיטה הפשוטה</span></span><span class="q"><b class="bar" style="display:inline-flex;width:1.1rem"><i style="--w:100%"></i></b> <span class="bub n" style="font-size:.6rem">2</span> <span data-he="השיטה שלנו" data-en="our method">השיטה שלנו</span></span></div>
 </div>
 </aside>
