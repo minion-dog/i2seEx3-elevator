@@ -14,6 +14,9 @@ __pycache__/
 .mypy_cache/
 .ruff_cache/
 
+# Tools that a builder may install for the page tests: never part of the project.
+node_modules/
+
 # C builds
 build/
 *.o

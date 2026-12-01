@@ -47,7 +47,7 @@ flowchart LR
 | `sim/metrics.py` | Python | מדדים וטבלת ההשוואה |
 | `sim/page.py` | Python | `make_page`: בונה את דף הצפייה מ-`web/` ומההקלטות |
 | `sim/__main__.py` | Python | שורת הפקודה היחידה, מאחורי כל קובצי ההפעלה |
-| `allocator/core/limits.h`, `alloc.h` | C | הגבולות, והממשק הציבורי של המקצה |
+| `allocator/core/alloc_limits.h`, `alloc.h` | C | הגבולות, והממשק הציבורי של המקצה |
 | `allocator/core/json_reader.c` | C | קורא JSON קטן וקפדני, רק להודעות שלנו |
 | `allocator/core/line_reader.c` | C | בתים נכנסים, שורות שלמות יוצאות. משותף למחליף ולקושחה |
 | `allocator/core/machine.c` | C | אותם כללים כמו `sim/elevator_machine.py`: אותם שמות, אותו סדר |

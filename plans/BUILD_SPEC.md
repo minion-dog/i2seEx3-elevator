@@ -41,7 +41,7 @@ sim/                     the simulator (Python, standard library only)
   __main__.py            the one command line behind every .bat file (section 13)
 allocator/
   core/                  portable C99: no heap, no I/O, no clock
-    limits.h             every limit and number range (one set for PC and chip)
+    alloc_limits.h       every limit and number range (one set for PC and chip); not named limits.h, which would shadow the C library's own header
     alloc.h              public API and types
     json_reader.c/.h     a small strict JSON reader for exactly our messages
     line_reader.c/.h     bytes in, whole lines out (shared by stand-in, stdio and firmware)
@@ -257,7 +257,7 @@ request at t:
 | Field | Value |
 |---|---|
 | `elevator_id`, `time_s` | the elevator, now (full precision) |
-| `floor` | standing: its floor. Moving up: `floor(x + EPS)`; moving down: `ceil(x - EPS)`. Any building floor, also one this elevator does not serve |
+| `floor` | standing: its floor. Moving up: the smaller of `floor(x + EPS)` and `target - 1`; moving down: the larger of `ceil(x - EPS)` and `target + 1` (`target` is the leg's target). So a moving elevator never reports its target floor, not even in the last instant before it arrives: `floor == queue[0]` always means "at a stop". Any building floor, also one this elevator does not serve |
 | `queue` | idle: `[]`. At a stop: the stop's floor first, from arrival until the next leg starts, also across a reopening; then the planned stops. Moving: the leg's target first, then the planned stops |
 | `persons` | passengers inside; a passenger counts from the moment boarding starts until the moment leaving starts. Always sent |
 | `load_kg` | `persons * W`. Always sent |
@@ -386,7 +386,7 @@ Validation rules (every line; C and twin must agree on every line of `tests/vect
 | V1 | One JSON object per line, nothing after it. One trailing `\r` is ignored |
 | V2 | The object has exactly the keys `type` (a string) and `body` (an object) |
 | V3 | In every body we read: no unknown key, no missing required key, no key twice |
-| V4 | A whole number has no fraction and no exponent and fits the range named in `limits.h` |
+| V4 | A whole number has no fraction and no exponent and fits the range named in `alloc_limits.h` |
 | V5 | A number is finite and inside its named range (times 0 to 1e9; speed, acceleration, door and boarding times in their ranges) |
 | V6 | `true`, `false` and `null` are spelled exactly |
 | V7 | An id is 1 to 31 bytes with no double quote, backslash or byte below 0x20; it is copied back as it came, never decoded |
@@ -394,11 +394,11 @@ Validation rules (every line; C and twin must agree on every line of `tests/vect
 | V9 | `config` comes first. A `request`, `state` or `service` for an unknown elevator is an `error` |
 | V10 | `time_s` never goes back |
 | V11 | Contract rules 1 to 5 and 7 on a `config`; rule 6 on a `request` |
-| V12 | A limit of `limits.h` exceeded by one is an `error` |
+| V12 | A limit of `alloc_limits.h` exceeded by one is an `error` |
 
 A bad line never changes the state: after an `error`, a valid request gets the same answer as if the bad line had never come.
 
-### 8.4 Limits and memory (`allocator/core/limits.h`, D18)
+### 8.4 Limits and memory (`allocator/core/alloc_limits.h`, D18)
 
 One set of limits for PC and chip: 16 elevators, 128 floors (span of the building), 512 open trips, 16,384 bytes per line, 4,096 bytes per reply, ids up to 31 bytes, 64 trips per `predict` page.
 

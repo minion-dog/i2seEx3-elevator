@@ -257,7 +257,7 @@ i2seEx3-elevator/
     model.py  motion.py  elevator_machine.py  engine.py  recording.py
     link.py  scenario.py  generator.py  metrics.py  page.py  __main__.py
   allocator/
-    core/              portable C: limits.h, alloc.h, json_reader, line_reader, machine, model, methods,
+    core/              portable C: alloc_limits.h, alloc.h, json_reader, line_reader, machine, model, methods,
                        protocol (the only C code that knows the class format)
     host/              echo_server.c (tool check), standin.c (PC stand-in: TCP on 127.0.0.1, or stdio)
     tests/             C unit tests
@@ -310,7 +310,7 @@ void   alloc_info(const Allocator *a, AllocInfo *out);
 size_t protocol_handle_line(Allocator *a, const char *line, size_t line_len, char *out, size_t out_cap);
 ```
 
-- No I/O, no clock, no heap, no recursion. Everything lives inside one `Allocator` object, the look-ahead scratch included. Limits come from `limits.h` (D18).
+- No I/O, no clock, no heap, no recursion. Everything lives inside one `Allocator` object, the look-ahead scratch included. Limits come from `alloc_limits.h` (D18).
 - The `alloc_` functions return 0 or more on success and a negative named error code otherwise.
 - `protocol_handle_line` always writes exactly one reply line and returns its length. A bad or oversized line produces an `error` reply.
 - The twin has the same shape: `TwinAllocator.handle_line(line) -> reply`.

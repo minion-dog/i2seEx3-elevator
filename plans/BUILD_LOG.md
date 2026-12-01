@@ -9,11 +9,35 @@ What is done, what is next, and what was decided on the way. Newest entry first.
 | M0 Ground and spec | built, pushed, green on Linux and Windows |
 | Phase 0: plan v1.3, build spec, hardened build helper | pushed (`3d2c0c6`) |
 | Starters by the written rules, private Python, Windows CI from the real ZIP | pushed (`90e1526`), green on Linux and on three Windows paths |
-| M1 Thin slice | being built (entry 2) |
-| M3, first step: three looks as stills | being drawn (entry 2) |
+| Hebrew spec synced to plan v1.3; stored prototype answers; firmware size check | pushed (`8889d18`), green |
+| M1 Thin slice | restarted after the cut-off (entry 3) |
+| M3, first step: three looks as stills | restarted after the cut-off (entry 3) |
 | M2a, M2b, hand-in skeleton, the rest of M3, M4, M5, stand-outs | not started |
 
 Open for Maor at the end (never claimed before he did them): a real double-click of `Run Demo.bat` on his PC; his read of the Hebrew files; the by-hand sheet; the board; the 3 clicks for the live link; the defence questions with Noam.
+
+## 1 Dec 2026, entry 3: cut off by the usage limit, restarted leaner
+
+**What happened.** At about 17:46 UTC the account's 5-hour usage allowance ran out. Seven of the eight M1 builders and all six agents of the looks step stopped in the middle. What was already in files survived: the first Python step (motion, model, contract adapter: finished and green) and about half of the C lane (limits, public header, JSON reader, line reader, tests). The allowance came back at 22:00 UTC; Maor wrote "continue" at 22:04.
+
+**Pushed to `main` (`8889d18`), green on Linux and on three Windows paths:** the Hebrew spec synced to plan v1.3 by a separate agent (2,607 prose words, 0 right-to-left problems; the Mermaid diagrams were not rendered), the stored prototype answers with their tool (P5), the time limit of the C build helper, the firmware size check. Runs: `.../actions/runs/46706939353` (Linux), `.../actions/runs/46706939162` (Windows).
+
+**How the build runs from now on (to waste less when it is cut off again):**
+
+- Every builder is told that files of its task may already exist, to continue from them, and to save each small step to its file at once.
+- Builders and reviewers think at a lower effort setting than before ("high" instead of the maximum).
+- Two reviewers per milestone instead of three, and the second look after the fixes is the integrator's own run of every gate.
+- A scheduled check-in wakes this session a few minutes after each expected reset of the allowance (the first: 03:06 UTC on 2 Dec), so that the build goes on without Maor having to write "continue". Each check-in schedules the next one.
+- Workflows that can be resumed: M1 `wf_fcc8dcef-a27`, the looks `wf_56d3642c-d8a` (script files under the session's `workflows/scripts/` folder). Drafted and not started: M2a, the M2b traffic step, M3 page, M4 board (in the session's scratchpad folder `wf/`).
+
+**Two changes to the spec, found by the first Python builder and by the C builder:**
+
+| What | Before | Now | Why |
+|---|---|---|---|
+| The floor in a state report of a moving elevator (BUILD_SPEC §6) | `floor(x + EPS)` going up, `ceil(x - EPS)` going down | the same, but never the leg's target (`target - 1` at most going up, `target + 1` at least going down) | In the last 0.00008 s before an arrival the old rule already said "target floor", which the allocator reads as "at a stop" while its model still moves: a contradiction that check P1 forbids |
+| The limits header | `allocator/core/limits.h` | `allocator/core/alloc_limits.h` | With `-I` on that folder, a file named `limits.h` would be handed to the C library's own headers |
+
+Both get a row in `docs/DECISIONS.md` when M1 is integrated, marked "decided during the build, for Maor to confirm", together with the adapter's three stricter-than-the-schema checks (a whole number written as `42.0`, a floors range above 10,000, a request id used twice).
 
 ## 1 Dec 2026, entry 2: the starters are proven on Windows; M1 and the looks are in work
 
