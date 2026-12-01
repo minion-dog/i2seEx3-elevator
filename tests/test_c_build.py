@@ -4,6 +4,7 @@ Run: python -m pytest tests/test_c_build.py
 """
 
 import subprocess
+import sys
 import uuid
 from pathlib import Path
 
@@ -110,3 +111,14 @@ def test_tc_tool_10_undefined_behaviour_ends_a_sanitized_program_with_an_error(
     done = subprocess.run([str(built.output), "x"], capture_output=True, encoding="utf-8", check=False)
     assert done.returncode != 0
     assert "overflow" in done.stderr
+
+
+def test_tc_tool_17_a_compiler_that_takes_too_long_is_given_up_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TC-TOOL-17: with a short time limit a slow compiler fails in plain words; the demo is not blocked."""
+    slow = c_build.Compiler(name="slow", command=(sys.executable, "-c", "import time; time.sleep(30)"))
+    monkeypatch.setattr(c_build, "find_compilers", lambda: [slow])
+    source = write_source(tmp_path, "clean.c", CLEAN_PROGRAM + f"/* {uuid.uuid4().hex} */\n")
+    with pytest.raises(c_build.BuildError, match="gave no result within 0.5 s"):
+        c_build.build([source], "tc_tool_17", timeout_s=0.5)

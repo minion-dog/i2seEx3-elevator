@@ -445,6 +445,18 @@ Memory budget of the whole `Allocator` object: at most 72 KB (trips 512 x 32 byt
 
 - `kind` of a track segment: `idle`, `opening`, `open`, `closing` (with `floor`) or `move` (with `x0`, `v0`, `target`). The page computes positions from `move` segments with the formulas of section 3. A test compares the page's positions with `motion.py`.
 - `out/run-info.json`: which Python ran, which allocator answered and why, the compiler and build time, seconds from start to page. The page prints one line from it.
+- `metrics` of one run, inside `recording.json` (filled by `sim/metrics.py` from M2b on; `{}` before): `{"arrived": 200, "mean_total_s": 58.9, "median_total_s": 51.2, "p90_total_s": 101.7, "max_total_s": 160.3, "mean_wait_s": 22.4, "max_wait_s": 71.3, "left_behind": 1, "retries": 1, "stops": 310, "end_time_s": 850.0}`. Total time and waiting time count from the passenger's first request (PLAN section 7). `left_behind` counts passengers, `retries` counts new requests.
+- `out/comparison.json` (format 1), written by `compare` and read by the page. One row per building and profile. Each number is the mean over the seeds, except `max_total_s` (the worst single passenger of all seeds) and `left_behind` (the sum over the seeds):
+
+```json
+{"format": 1, "methods": ["nearest_elevator", "least_added_time"],
+ "rows": [{"building": "ariel_tower", "profile": "morning_up", "seeds": 5, "requests": 200,
+           "mean_total_s": {"nearest_elevator": 74.2, "least_added_time": 58.9},
+           "max_total_s": {"nearest_elevator": 212.0, "least_added_time": 160.3},
+           "mean_wait_s": {"nearest_elevator": 31.0, "least_added_time": 22.4},
+           "left_behind": {"nearest_elevator": 3, "least_added_time": 1}}],
+ "verdict": {"profiles": 4, "best_not_worse_on": 3}}
+```
 
 ## 11. Checks that must pass (beyond PLAN section 10)
 

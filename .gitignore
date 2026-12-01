@@ -8,6 +8,8 @@ allocator/esp32/secrets.h
 __pycache__/
 *.pyc
 .venv/
+# The private Python that Setup.bat fetches when a PC has none.
+.python/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/

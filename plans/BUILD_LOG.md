@@ -7,11 +7,37 @@ What is done, what is next, and what was decided on the way. Newest entry first.
 | Step | State |
 |---|---|
 | M0 Ground and spec | built, pushed, green on Linux and Windows |
-| Phase 0: plan v1.3, build spec, hardened build helper | this entry |
-| M1 Thin slice | next |
-| M2a, M2b, hand-in skeleton, M3, M4, M5, stand-outs | not started |
+| Phase 0: plan v1.3, build spec, hardened build helper | pushed (`3d2c0c6`) |
+| Starters by the written rules, private Python, Windows CI from the real ZIP | pushed (`90e1526`), green on Linux and on three Windows paths |
+| M1 Thin slice | being built (entry 2) |
+| M3, first step: three looks as stills | being drawn (entry 2) |
+| M2a, M2b, hand-in skeleton, the rest of M3, M4, M5, stand-outs | not started |
 
 Open for Maor at the end (never claimed before he did them): a real double-click of `Run Demo.bat` on his PC; his read of the Hebrew files; the by-hand sheet; the board; the 3 clicks for the live link; the defence questions with Noam.
+
+## 1 Dec 2026, entry 2: the starters are proven on Windows; M1 and the looks are in work
+
+**Pushed to `main` (`90e1526`), green in CI:**
+
+- `Setup.bat` and `Run Tests.bat` follow the written rules of BUILD_SPEC §14 (a test reads them). `Setup.bat` can fetch a private Python (python.org's package from nuget.org, one exact version, checked against its SHA-256) when the PC has none.
+- The Windows CI downloads GitHub's real ZIP of the commit, unzips it into `C:\Users\runneradmin\Downloads\ex3 (1) & <Hebrew letters>`, starts the files from another folder with no console, and proves three paths: a PC with Python and a compiler; a PC whose only compiler is Zig; a PC with no Python at all. Run: `https://github.com/minion-dog/i2seEx3-elevator/actions/runs/46701829312`. The Linux run with the sanitizers: `.../runs/46701829330`.
+- The first Windows run of that work was red: one test of the Linux twin `setup.sh` ran on Windows. It is skipped there now; the red run is kept in the history.
+- `scenarios/`: six buildings in the class format (TC-CON-3b checks each against the class schema): a 4-floor building with round numbers for the by-hand sheet, a 4-floor building for the video, a 7-floor building, the contract's own example, a 20-floor tower, the same tower with small elevators.
+
+**In work, not pushed yet:**
+
+- M1 is built by a team of agents from `plans/BUILD_SPEC.md`: a Python lane (motion, model, contract adapter, then the elevator machine, then the engine and the recording) next to a C lane (the core and the stand-in), then the join (link, command line, end to end), three reviewers with different angles, fixes, and a second look.
+- `Run Demo.bat` and `run_demo.sh` are written and wait for M1's command line.
+- Check P5: `tools/make_prototype_answers.py` runs the prototype and stores its answers for 28 small scenarios (20 for each method) in `tests/vectors/prototype_answers.json`. A scenario is stored only if it stays away from the places where the spec differs from the prototype on purpose (nobody left behind, no full elevator at a request, no request at the instant of an elevator event, no tie between two elevators). TC-TOOL-14 proves that the stored file is what the tool gives today.
+- `tools/c_build.py` got a time limit per build (`timeout_s`), so that the demo never waits minutes for a slow first compile (TC-TOOL-17).
+- M3, first step: three designers each draw one look as a still mock (the section drawing, the lobby indicator, the line map); three judges with different angles (the brief, the teacher's 30 seconds, the engineer who must build it) rank them. The stills are kept in `docs/looks/`.
+
+**Decided during the build, for Maor to confirm:**
+
+| # | Decision | Why |
+|---|---|---|
+| 4 | The six buildings of `scenarios/` and their sizes (for example: the tower has 20 floors, 2 of them parking, and 4 elevators for 13 persons; the small-elevator tower has elevators for 6) | The plan names the scenarios; it does not give the buildings' numbers |
+| 5 | The three looks start from three given directions, so that they really differ | Three free designs tend to come out alike |
 
 ## 1 Dec 2026, entry 1: the full build is asked for, reviewed, and specified
 

@@ -4,10 +4,12 @@
 
 ## תכנון ברמה גבוהה
 
-- **הסימולטור** (Python, במחשב) מחזיק את העולם: מעליות, דלתות, נוסעים וזמן. הוא רץ בלי מסך ומקליט את הריצה.
+- **הסימולטור** (Python, במחשב, רק הספרייה הסטנדרטית) מחזיק את העולם: מעליות, דלתות, נוסעים וזמן. הוא רץ בלי מסך ומקליט את הריצה.
 - **המקצה** (C) עונה לכל בקשה על שאלה אחת: איזו מעלית? הוא מחזיק מודל משלו של המעליות. אותו קוד מקור נבנה פעמיים: כמחליף (`stand-in`) במחשב, וכקושחה ללוח ESP32.
-- שני הצדדים מדברים רק בהודעות: הודעת JSON אחת בכל שורה, ב-TCP. גוף ההודעה הוא לפי החוזה. יש עוד שלוש הודעות משלנו, והן לא חובה. הסימולטור לא יודע אם מולו המחליף או הלוח.
-- **דף הצפייה** מנגן הקלטה (`recording`) של ריצה שהסתיימה. הוא אף פעם לא מריץ את הסימולטור.
+- **התאום** (`twin`) הוא אותו מקצה, כתוב שוב ב-Python. הוא עונה בדיוק אותן שורות. קוד ה-C נבדק מולו, והוא עונה במקומו במחשב שאין בו מהדר של C.
+- הצדדים מדברים רק בהודעות: הודעת JSON אחת בכל שורה. אותן שורות עוברות ב-TCP במחשב, ובכבל USB או ב-Wi-Fi אל הלוח. גוף ההודעה הוא לפי החוזה. יש עוד חמש הודעות משלנו, והן לא חובה. הסימולטור לא יודע מי עונה לו.
+- **דף הצפייה** הוא קובץ אחד: הדף, הגופנים וההקלטות בתוכו, בלי שרת ובלי רשת. הוא מנגן הקלטה (`recording`) של ריצה שהסתיימה, ואף פעם לא מריץ את הסימולטור. עותק שלו, הדף המוקלט (`recorded page`), שמור במאגר.
+- בהדגמה במחשב עונה המחליף, אם מהדר שכבר יש במחשב בנה אותו והוא עונה על רצפי ההודעות השמורים בדיוק כמו התאום. אחרת עונה התאום. הדף כותב מי ענה ולמה.
 
 </div>
 
@@ -18,75 +20,110 @@ flowchart LR
     CFG --> SIM["Simulator, Python, on the PC"]
     SCN --> SIM
     GEN -->|"requests.csv"| SIM
-    SIM -->|"output.csv, stops.csv, retries.csv"| RES["Results and charts"]
-    SIM -->|"recording.json"| WEB["replay.html, browser page, replay only"]
-    SIM <-->|"one JSON line each way, TCP"| CORE["Allocator core, C, one source"]
-    CORE --- PCS["PC stand-in, 127.0.0.1"]
-    CORE --- ESP["ESP32 board, Wi-Fi"]
+    SIM -->|"output.csv, stops.csv, retries.csv"| RES["Results table"]
+    SIM -->|"recording.json"| WEB["demo.html, one self-contained page, replay only"]
+    WEB -->|"a copy kept in the repo"| REC["docs/demo/index.html, the recorded page"]
+    SIM <-->|"one JSON line each way"| ALLOC["Allocator: one line in, one line out"]
+    ALLOC --- PCS["C core as PC stand-in, TCP on 127.0.0.1"]
+    ALLOC --- ESP["C core as ESP32 firmware, USB cable or Wi-Fi"]
+    ALLOC --- TWN["Python twin, test oracle and fallback"]
 ```
 
 <div dir="rtl">
 
-| רכיב | שפה | תיקייה | תפקיד |
-|---|---|---|---|
-| סימולטור | Python | `sim/` | אירועים, תנועה, דלתות, כניסה ויציאה, קיבולת, בקשות חוזרות |
-| מתאם החוזה | Python | `sim/contract_io.py` | קורא קונפיגורציה ובקשות, כותב פלט, בודק את כללי החוזה |
-| מחולל בקשות | Python | `sim/generator.py` | פרופילים של תנועה, כותב `requests.csv` |
-| קישור | Python | `sim/link.py` | שולח שורה ומחכה לשורה, ב-TCP |
-| ליבת המקצה | C | `allocator/core/` | המודל של המעליות, שתי השיטות, הפרוטוקול |
-| מחליף | C | `allocator/host/` | שרת TCP במחשב, בכתובת `127.0.0.1` |
-| קושחה | C | `allocator/esp32/` | עטיפה דקה ללוח: Wi-Fi ושרת TCP |
-| דף צפייה | JavaScript | `web/` | מנגן הקלטות: מרוץ, מהירויות, עברית ואנגלית |
-| כלים | Python | `tools/` | דוח בדיקות, באגים שתולים, ספירת מילים, בדיקת כיווניות, סרטון |
+## המודולים
+
+| קובץ או תיקייה | שפה | תפקיד |
+|---|---|---|
+| `sim/motion.py` | Python | `Leg`: קטע נסיעה בנוסחה: מיקום, מהירות וזמן סיום |
+| `sim/model.py` | Python | הרשומות: `SimConfig`, `Building`, `ElevatorModel`, `Request`, `Trip` |
+| `sim/contract_io.py` | Python | מתאם החוזה: הקוד היחיד ב-Python שמכיר את מבנה החוזה |
+| `sim/elevator_machine.py` | Python | `ElevatorMachine`: כללי העולם למעלית אחת |
+| `sim/engine.py` | Python | העולם: לולאת האירועים, דיווחי מצב, פניות למקצה, בקשות חוזרות |
+| `sim/recording.py` | Python | `Recording`, `Snapshot`, וקובצי הפלט |
+| `sim/link.py` | Python | `Transport`, `WireAllocator`, הפעלת התהליך של המקצה, ויומן השורות |
+| `sim/scenario.py` | Python | קובץ התרחיש שלנו והסכמה שלו |
+| `sim/generator.py` | Python | מחולל הבקשות: פרופיל תנועה נכנס, `requests.csv` יוצא |
+| `sim/metrics.py` | Python | מדדים וטבלת ההשוואה |
+| `sim/page.py` | Python | `make_page`: בונה את דף הצפייה מ-`web/` ומההקלטות |
+| `sim/__main__.py` | Python | שורת הפקודה היחידה, מאחורי כל קובצי ההפעלה |
+| `allocator/core/limits.h`, `alloc.h` | C | הגבולות, והממשק הציבורי של המקצה |
+| `allocator/core/json_reader.c` | C | קורא JSON קטן וקפדני, רק להודעות שלנו |
+| `allocator/core/line_reader.c` | C | בתים נכנסים, שורות שלמות יוצאות. משותף למחליף ולקושחה |
+| `allocator/core/machine.c` | C | אותם כללים כמו `sim/elevator_machine.py`: אותם שמות, אותו סדר |
+| `allocator/core/model.c` | C | המודל של המקצה: דיווחי מצב ויציאה |
+| `allocator/core/methods.c` | C | שתי השיטות, ו-`explain` |
+| `allocator/core/protocol.c` | C | הקוד היחיד ב-C שמכיר את מבנה החוזה: שורה נכנסת, שורה יוצאת |
+| `allocator/host/standin.c` | C | המחליף: TCP בכתובת `127.0.0.1`, או קלט ופלט רגיל |
+| `allocator/host/echo_server.c` | C | שרת ההד של M0, לבדיקת הכלים |
+| `allocator/twin/` | Python | התאום: `model.py`, `methods.py`, `protocol.py` |
+| `allocator/esp32/` | ליבת Arduino דרך PlatformIO | הקושחה: עטיפה דקה ללוח. נבנית רק ב-CI |
+| `web/` | JavaScript | תבנית הדף, `app.js`, `style.css` וגופנים. רק מצייר |
+| `docs/demo/index.html` | | הדף המוקלט |
+| `scenarios/`, `tests/`, `tools/` | | תרחישים, בדיקות וכלים. ב-`tests/vectors/`: רצפי הודעות שמורים ושורות פגומות |
 
 ## חוקי הפרדה
 
-- רק שני קבצים מכירים את מבנה החוזה: `sim/contract_io.py` ו-`allocator/core/protocol.c`. אם הכיתה משנה את החוזה, משנים רק אותם.
-- `sim/` לא מייבא שום דבר מ-`web/`. הדף קורא הקלטות ולא שום דבר אחר.
-- בליבת המקצה אין קלט ופלט, אין שעון ואין הקצאת זיכרון דינמית. הגבולות הם קבועים בקובץ `limits.h`.
-- למעלית שתי מחלקות: המודל שלה כפי שנבנתה, והמצב שלה עכשיו (`elevator state`). המרצה קרא להפרדה הזו קריטית.
-- אותם מספרים במחשב ובלוח: `double` בשני הצדדים, עם `-ffp-contract=off`.
+- רק שני קבצים מכירים את מבנה החוזה: `sim/contract_io.py` ו-`allocator/core/protocol.c`. התאום קורא הודעות דרך `contract_io`. אם הכיתה משנה את החוזה, משנים רק אותם. בדיקה מוודאת ששמות המפתחות של החוזה לא מופיעים בקוד אחר.
+- המנוע לא מייבא שום דבר מ-`web/` ולא מ-`allocator/`. התאום רץ כתהליך נפרד, מאחורי אותן שורות. מ-`sim/` מותר לו לייבא רק את `motion`, את `elevator_machine` ואת `contract_io`.
+- הדף קורא הקלטות ולא שום דבר אחר. קוד ה-JavaScript רק מצייר.
+- בליבת המקצה אין קלט ופלט, אין שעון, אין הקצאת זיכרון דינמית ואין רקורסיה. הכול יושב בתוך אובייקט `Allocator` אחד. הגבולות הם קבועים עם שם, בקובץ כותרת אחד.
+- כללי המעלית כתובים פעמיים, באותם שמות פונקציות ובאותו סדר: ב-Python וב-C (D24). קובצי הכללים ב-Python כתובים בצורה שדומה ל-C: לולאות פשוטות, בלי מיון ובלי מילונים. כך קובץ ה-C הוא תרגום שורה אחרי שורה.
+- למעלית שתי מחלקות (D7): `ElevatorModel` היא המעלית כפי שנבנתה. `ElevatorMachine` מחזיקה את המצב שלה עכשיו (`elevator state`) ואת הכללים שמשנים אותו. המרצה קרא להפרדה הזו קריטית.
+- אותם מספרים במחשב ובלוח: רק `double`, עם `-ffp-contract=off`, ואותו סדר פעולות בשתי השפות.
+- `output.csv` ו-`stops.csv` ביחד הם יומן הסימולטור.
 
 ## ההודעות בין הסימולטור למקצה
 
-כל הודעה היא שורה אחת בצורה `{"type": ..., "body": ...}`. הסימולטור שולח שורה ומחכה לשורה. בשני הצדדים מופעל `TCP_NODELAY`, כדי ששורות קצרות לא יחכו.
+כל הודעה היא שורה אחת בצורה `{"type": ..., "body": ...}`. הסימולטור שולח שורה ומחכה לשורה. ב-TCP מופעל `TCP_NODELAY` בשני הצדדים, כדי ששורות קצרות לא יחכו.
 
 | נשלח | התוכן | התשובה | נבנה ב- |
 |---|---|---|---|
-| `config` | `SimulationConfig` מהחוזה | `ack`, והכול מתאפס | M1 |
+| `config` | `SimulationConfig` מהחוזה | `ack`. הכול מתאפס, גם השיטה | M1 |
+| `method` (שלנו, רשות) | `name`: `nearest_elevator` או `least_added_time` | `ack` | M1 |
 | `state` | `ElevatorState` מהחוזה | `ack` | M1 |
 | `request` | `Request` מהחוזה | `response` עם `Response` מהחוזה | M1 |
-| `method` (שלנו, רשות) | שם השיטה: `nearest_elevator` או `least_added_time` | `ack` | M1 |
+| `info` (שלנו, רשות) | ריק | `info`: גרסת הליבה, הגבולות, המונים, ומספרי זיכרון וזמן | M1 |
 | `service` (שלנו, רשות) | `elevator_id`, `time_s`, `in_service` | `ack` | M2b |
-| `predict` (שלנו, לבדיקות) | ריק | `prediction`: זמני איסוף והגעה חזויים לכל נסיעה פתוחה (`open trip`) | M2a |
+| `predict` (שלנו, לבדיקות) | `from`: מאיזו נסיעה להתחיל | `prediction`: לכל נסיעה פתוחה (`open trip`) מספר הבקשה, המעלית, וזמני האיסוף וההגעה שחושבו מראש. לכל מעלית, הזמן והקומה של פתיחת הדלתות הבאה. התשובה באה בדפים של עד 64 נסיעות | M2a |
+| `explain` (שלנו, רשות) | ריק | `explanation`: לבקשה האחרונה, לכל מעלית מועמדת: העלות, הזמן של הנוסע עצמו, הזמן שנוסף, האיסוף, ואם יש מקום. אלה המספרים שנשמרו כשהבקשה נענתה | M2b |
+| שורה פגומה | | `error` עם הודעה במילים פשוטות | M1 |
 
-- שורה פגומה מקבלת `error` עם הודעה.
-- `error`, או שתיקה של 5 שניות, על `config`, `state` או `request`: הריצה נעצרת עם הודעה ברורה, והקבצים שנכתבו נשמרים.
-- כל `response` נבדק מול כלל 8 בחוזה. תשובה שגויה עוצרת את הריצה.
+הסדר: `config` ראשונה. `method`, אם נשלחת, מיד אחריה. מ-M2b ברירת המחדל היא `least_added_time`.
+
+| מקרה | מה קורה |
+|---|---|
+| שורה תקינה | אובייקט JSON אחד עם `type` ו-`body` בלבד, בלי מפתח לא מוכר, חסר או כפול, עם מספרים סופיים בטווח, ועד 16,384 בתים. הכללים ממוספרים ב-`plans/BUILD_SPEC.md` |
+| שורה פגומה | מקבלת `error` ולא משנה את המצב: בקשה תקינה אחריה מקבלת אותה תשובה כאילו השורה הפגומה לא הגיעה. קוד ה-C והתאום חייבים להסכים על כל שורה פגומה שמורה |
+| `error`, או שתיקה של 5 שניות, על `config`, `state` או `request` | הריצה נעצרת עם הודעה ברורה, והקבצים שנכתבו נשמרים |
+| `error` על הודעה משלנו | פירושו "לא נתמך", והריצה ממשיכה |
+| כל `response` | נבדק: המעלית קיימת, עוצרת בשתי הקומות (כלל 8 בחוזה) ונמצאת בשירות. תשובה שגויה עוצרת את הריצה |
+| מספרים | זמן נכתב בהודעה בדיוק מלא. תשובות מושוות כמספרים, לא כטקסט |
 
 ## תכנון מפורט: צד Python
 
-| שם | קובץ | תפקיד | פעולות ציבוריות עיקריות |
+הטבלאות והתרשימים בחלק הזה נכתבו לפי מפרט הבנייה, לפני שהקוד גמור. הם סופיים רק כשהקוד סופי: בסוף הבנייה הם מושווים לקוד, ובדיקה מחפשת בקוד כל שם שמופיע כאן.
+
+| שם | קובץ | תפקיד | שדות ופעולות ציבוריות עיקריות |
 |---|---|---|---|
 | `SimConfig` | `sim/model.py` | הקונפיגורציה כולה | שדות: `seed`, `building` |
-| `Building` | `sim/model.py` | הבניין | שדות: `name`, `floors`, `elevators`, `lobby_floor`. `serving(src, dst)` מחזירה את המעליות שעוצרות בשתי הקומות |
+| `Building` | `sim/model.py` | הבניין | שדות: `name`, `floors`, `elevators`, `lobby_floor` |
 | `ElevatorModel` | `sim/model.py` | המעלית כפי שנבנתה | שדות לפי החוזה. `serves(floor)` |
-| `ElevatorState` | `sim/model.py` | המעלית עכשיו | שדות: מיקום, כיוון, מצב דלתות, נוסעים בפנים, ממתינים, עצירות מתוכננות. `has_room(weight_kg)` |
 | `Request` | `sim/model.py` | בקשה אחת | שדות: `request_id`, `time_s`, `src`, `dst` |
-| `Trip` | `sim/model.py` | נוסע משובץ | שדות: הבקשה, המעלית, זמן הבקשה הראשונה, זמני איסוף והגעה. `total_time()`, `waiting_time()` |
-| תנועה | `sim/motion.py` | זמן ומיקום בנוסחה | `travel_time(distance_floors, v_max, accel)`, `travel_time_moving(distance_floors, v0, v_max, accel)`, `position_at(leg, t)` |
-| כלל המעלית | `sim/elevator_policy.py` | סדר העצירות ומי נכנס | `next_stop(model, state)`, `may_board(state, trip)` |
-| `Engine` | `sim/engine.py` | מריץ את העולם | `run(config, requests, scenario, client)` מחזירה `Recording` |
-| `Recording` | `sim/recording.py` | מה שריצה משאירה | `snapshot(t)`, `save(folder)`, `load(folder)`. הפונקציה `make_page(recordings, out_html)` כותבת את דף הצפייה |
+| `Trip` | `sim/model.py` | נוסע אחד, מהבקשה עד היעד | שדות: `number`, `request_id`, `first_id`, `t_first`, `t_req`, `src`, `dst`, `want`, `attempt`, `draw`, `pickup_s`, `dropoff_s`, `arrival_s` |
+| `Leg` | `sim/motion.py` | קטע נסיעה אחד בנוסחה | `Leg(t0, x0, v0, target, v_max, accel)`. שדה: `t_end`. `at(t)` מחזירה מיקום ומהירות |
+| `ElevatorMachine` | `sim/elevator_machine.py` | המצב של מעלית אחת עכשיו, והכללים שמשנים אותו | שדות: `floor`, `phase`, `dir`, `leg`, `next_time`, `riders`, `waiting`, `left`, `t_doors`. פעולות: `assign(p, t)`, `on_event(t)`, `decide(t)`, `next_action(t)`, `next_dir(t)`, `boardable(t, d)`, `pick_target(x, v, d, current)`, `has_room()` |
+| מנוע | `sim/engine.py` | מריץ את העולם | `run(config, requests, scenario, allocator)` מחזירה `Recording` |
+| `Recording` | `sim/recording.py` | מה שריצה משאירה | `snapshot(t)`, `save(folder)`, `load(folder)` |
 | `Snapshot` | `sim/recording.py` | תמונת מצב קפואה ברגע `t` | שדות: מעליות, דלתות, נוסעים, מספרים |
-| מחולל | `sim/generator.py` | בקשות לפי פרופיל | `generate(config, scenario)` מחזירה רשימת `Request` |
-| `Transport` | `sim/link.py` | חיבור TCP | `send_line(text)`, `read_line(timeout_s)`, `close()` |
-| `AllocatorClient` | `sim/link.py` | הצד של הסימולטור בשיחה | `configure(config)`, `set_method(name)`, `report_state(state)`, `allocate(request)`, `set_service(elevator_id, time_s, in_service)`, `predict()` |
-| מדדים | `sim/metrics.py` | מספרים וטבלת השוואה | `summarize(recording)`, `compare(recordings)` |
-| מתאם החוזה | `sim/contract_io.py` | הקוד היחיד ב-Python שמכיר את החוזה | `load_config(path)`, `read_requests(path, config)`, `write_output(path, events)` |
+| `Transport` | `sim/link.py` | חיבור אחד: TCP, חיבור טורי, תהליך בן, או קריאה בתוך התהליך | `send_line(text)`, `read_line(timeout_s)`, `close()` |
+| `WireAllocator` | `sim/link.py` | הצד של הסימולטור בשיחה | `configure(config)`, `set_method(name)`, `set_service(elevator_id, time_s, in_service)`, `report_state(state)`, `allocate(request)`, `explain()`, `predict()`, `info()`, `close()` |
+| `TwinAllocator` | `allocator/twin/` | התאום | `handle_line(line)` מחזירה שורת תשובה אחת |
+| מתאם החוזה | `sim/contract_io.py` | הקוד היחיד ב-Python שמכיר את החוזה. הוא בודק את המבנה בעצמו, בלי חבילה נוספת. כשהחבילה `jsonschema` מותקנת, בדיקה מראה שהוא מסכים עם הסכמה של הכיתה | `load_config(path)`, `read_requests(path, config)`, `write_output(path, events)` |
+| דף | `sim/page.py` | כותב את דף הצפייה | `make_page(recordings, comparison, run_info, out_html)` |
+| שורת הפקודה | `sim/__main__.py` | `python -m sim` | הפקודות: `demo`, `run`, `compare`, `generate`, `replay`, `board-check`, `page` |
 
-- `recording.json` שומר לכל מעלית את קטעי התנועה שלה, את אירועי הדלתות ואת אירועי הנוסעים. הדף מחשב מיקומים באותן נוסחאות של `motion.py`, ובדיקה משווה ביניהם.
-- בקשות עם אותו זמן נשארות בסדר שלהן בקובץ.
+`recording.json` שומר לכל מעלית את קטעי התנועה שלה, את אירועי הדלתות ואת אירועי הנוסעים. הדף מחשב מיקומים באותן נוסחאות של `motion.py`, ובדיקה משווה ביניהם.
 
 ## תכנון מפורט: צד C
 
@@ -96,10 +133,12 @@ flowchart LR
 | `alloc_set_config(a, cfg)` | טוענת בניין ומעליות, בודקת גבולות |
 | `alloc_set_method(a, method)` | בוחרת שיטה |
 | `alloc_on_state(a, report)` | מעדכנת את המודל מדיווח מצב |
-| `alloc_on_service(a, elevator, time_s, in_service)` | מסמנת מעלית כמושבתת או כחוזרת לשירות |
+| `alloc_on_service(a, elevator, time_s, in_service)` | מסמנת אם מעלית בשירות או מושבתת |
 | `alloc_on_request(a, rq, elevator_out)` | בוחרת מעלית לבקשה |
-| `alloc_predict(a, out, cap)` | מחזירה את הזמנים החזויים, לבדיקות |
-| `protocol_handle_line(a, line, out, out_cap)` | מקבלת שורה אחת, כותבת תמיד שורת תשובה אחת ומחזירה את האורך שלה |
+| `alloc_predict(a, out, from, cap)` | מחזירה דף אחד של הזמנים שחושבו מראש, לבדיקות |
+| `alloc_explain(a, out)` | מחזירה את המספרים של כל מעלית מועמדת בבקשה האחרונה |
+| `alloc_info(a, out)` | מחזירה גרסה, גבולות, מונים, ומספרי זיכרון וזמן |
+| `protocol_handle_line(a, line, line_len, out, out_cap)` | מקבלת שורה אחת, כותבת תמיד שורת תשובה אחת ומחזירה את האורך שלה |
 
 הפונקציות שמתחילות ב-`alloc_` מחזירות 0 או יותר בהצלחה, וקוד שגיאה שלילי עם שם בכישלון.
 
@@ -115,7 +154,7 @@ classDiagram
         +str name
         +list floors
         +list elevators
-        +serving(src, dst) list
+        +int lobby_floor
     }
     class ElevatorModel {
         +str id
@@ -124,12 +163,22 @@ classDiagram
         +float max_weight_kg
         +serves(floor) bool
     }
-    class ElevatorState {
-        +float position
-        +int direction
+    class ElevatorMachine {
+        +int floor
+        +str phase
+        +int dir
+        +Leg leg
         +list riders
-        +list planned_stops
-        +has_room(weight_kg) bool
+        +list waiting
+        +assign(p, t)
+        +on_event(t)
+        +decide(t)
+        +has_room() bool
+    }
+    class Leg {
+        +float t0
+        +float t_end
+        +at(t) tuple
     }
     class Request {
         +str request_id
@@ -138,14 +187,17 @@ classDiagram
         +int dst
     }
     class Trip {
-        +Request request
-        +str elevator_id
-        +float first_request_s
-        +total_time() float
-        +waiting_time() float
+        +int number
+        +str request_id
+        +str first_id
+        +float t_first
+        +float t_req
+        +float pickup_s
+        +float dropoff_s
     }
-    class Engine {
-        +run(config, requests, scenario, client) Recording
+    class engine {
+        <<module>>
+        +run(config, requests, scenario, allocator) Recording
     }
     class Recording {
         +snapshot(t) Snapshot
@@ -153,51 +205,65 @@ classDiagram
         +load(folder) Recording
     }
     class Snapshot
-    class AllocatorClient {
+    class WireAllocator {
         +configure(config)
         +set_method(name)
+        +set_service(elevator_id, time_s, in_service)
         +report_state(state)
         +allocate(request) str
-        +set_service(elevator_id, time_s, in_service)
+        +explain() Explanation
         +predict() Prediction
+        +info() dict
+        +close()
     }
     class Transport {
         +send_line(text)
         +read_line(timeout_s) str
         +close()
     }
+    class TwinAllocator {
+        +handle_line(line) str
+    }
     SimConfig *-- Building
     Building *-- ElevatorModel
-    ElevatorState --> ElevatorModel : built as
-    Trip --> Request
-    Engine --> ElevatorState : moves
-    Engine --> Trip : tracks
-    Engine --> AllocatorClient : asks
-    AllocatorClient --> Transport : uses
-    Engine --> Recording : writes
+    ElevatorMachine --> ElevatorModel : built as
+    ElevatorMachine --> Leg : moves along
+    ElevatorMachine o-- Trip : riders and waiting
+    engine --> Request : reads
+    engine --> ElevatorMachine : runs one per elevator
+    engine --> WireAllocator : asks
+    WireAllocator --> Transport : uses
+    Transport ..> TwinAllocator : same lines as the C allocator
+    engine --> Recording : writes
     Recording --> Snapshot : gives
 ```
 
 ```mermaid
 sequenceDiagram
-    participant S as Simulator in Python on the PC
-    participant A as Allocator in C, stand-in or ESP32
+    participant S as Simulator, engine with WireAllocator
+    participant A as Allocator, C stand-in or ESP32 or TwinAllocator
     S->>A: config with SimulationConfig
     A-->>S: ack
     S->>A: method, optional
     A-->>S: ack
-    loop every request
-        loop every elevator
-            S->>A: state with ElevatorState
-            A-->>S: ack
-        end
-        S->>A: request with Request
-        A-->>S: response with elevator_id
-        Note over S: checks contract rule 8
-    end
-    Note over S,A: also at any time in the run, when an elevator leaves a stop or becomes idle
-    S->>A: state, the departure report
+    S->>A: service for an elevator that is out of service, optional
     A-->>S: ack
+    loop the earliest pending item, until nothing is left
+        alt an elevator event that is a departure
+            Note over S: ElevatorMachine starts a leg or goes idle
+            S->>A: state, the departure report
+            A-->>S: ack
+            Note over S: left-behind passengers become retry requests
+        else a request, from the file or a retry
+            loop every elevator, in config order
+                S->>A: state with ElevatorState
+                A-->>S: ack
+            end
+            S->>A: request with Request
+            A-->>S: response with elevator_id
+            Note over S: checks contract rule 8 and that the elevator is in service
+        end
+    end
 ```
 
 <div dir="rtl">
@@ -208,18 +274,25 @@ sequenceDiagram
 
 **`Nearest elevator`, השיטה הפשוטה:**
 
-- בוחרים את המעלית שהקומה האחרונה שדווחה עליה הכי קרובה לקומת המקור.
-- מדלגים על מעלית שדווחה מלאה, כל עוד יש מעלית אחרת עם מקום.
+- בוחרים את המעלית שהקומה האחרונה שדווחה עליה הכי קרובה, בקומות, לקומת המקור.
+- מעלית מדווחת כמלאה כשבדיווח האחרון שלה `persons >= max_persons`, או `load_kg + 80 > max_weight_kg`. מדלגים על מעלית מלאה, כל עוד יש מעלית אחרת עם מקום.
 - בשוויון: הראשונה בקובץ הקונפיגורציה.
 
 **`Least added time`, השיטה שלנו:**
 
 - לכל מעלית מועמדת המקצה מריץ קדימה את התוכנית שלה פעמיים: בלי הנוסע החדש, ואיתו. ההרצה לפי כללי העולם, כשכל זמני הכניסה שווים לממוצע.
-- **עלות:** הזמן הכולל של הנוסע החדש, ועוד הזמן שהוא מוסיף לכל נוסע שכבר שובץ למעלית הזו.
-- **יש מקום:** בתוכנית עם הנוסע החדש הוא נכנס, ואף נוסע אחר לא נשאר בחוץ בגללו.
-- **בחירה:** העלות הנמוכה ביותר מבין המעליות שיש בהן מקום. עלויות במרחק של עד `0.000001` שניות מהנמוכה נחשבות שוות. ביניהן מנצח האיסוף המוקדם ביותר, ואחריו הראשונה בקובץ הקונפיגורציה.
-- **אם באף מעלית אין מקום:** הכי מעט נוסעים שנשארים בחוץ בגלל הנוסע החדש. אחר כך ההגעה המוקדמת ביותר לקומת המקור. אחר כך הראשונה בקובץ.
-- **הרעבה:** כל עוד יש מקום, המעבר מגביל כל המתנה. בעומס יתר נוסע יכול להישאר בחוץ יותר מפעם אחת, ולכן מדווחים גם את הזמן הארוך ביותר ואת מספר הבקשות החוזרות.
+- הוא בוחר את המעלית עם העלות הנמוכה ביותר, מבין המעליות שיש בהן מקום.
+
+| מונח | ההגדרה |
+|---|---|
+| נשארים בחוץ בגללו | הנוסעים שנשארים בחוץ בתוכנית עם הנוסע החדש, ולא נשארים בחוץ בתוכנית בלעדיו. גם הנוסע החדש עצמו נספר |
+| יש מקום | אף אחד לא נשאר בחוץ בגללו |
+| עלות | הזמן הכולל של הנוסע החדש, ועוד הזמן שהוא מוסיף לכל נוסע שכבר שובץ למעלית הזו |
+| הזמן שנוסף | סכום, עם הסימן שלו, של (זמן ההגעה ליעד עם הנוסע החדש, פחות זמן ההגעה ליעד בלעדיו), על הנוסעים שמגיעים בשתי התוכניות. מחברים לפי הסדר שבו הבקשות שלהם הגיעו |
+| שוויון בעלות | עלויות במרחק של עד `0.000001` שניות מהנמוכה נחשבות שוות. ביניהן מנצח האיסוף המוקדם ביותר, וגם איסופים במרחק של עד `0.000001` שניות נחשבים שווים. אחר כך הראשונה בקובץ הקונפיגורציה |
+| אם באף מעלית אין מקום | הכי מעט נוסעים שנשארים בחוץ בגללו. אחר כך ההגעה המוקדמת ביותר לקומת המקור: רגע פתיחת הדלתות של העצירה הראשונה שבה הנוסע עמד בתור (D19). גם כאן הפרש של עד `0.000001` שניות נחשב שוויון. אחר כך הראשונה בקובץ |
+
+הרעבה: כל עוד יש מקום, המעבר מגביל כל המתנה. בעומס יתר נוסע יכול להישאר בחוץ יותר מפעם אחת, ולכן מדווחים גם את הזמן הכולל הארוך ביותר ואת מספר הבקשות החוזרות.
 
 החלטה D19, מאור אישר ב-1 בדצמבר 2026: "האיסוף המוקדם" ו"ההגעה המוקדמת לקומת המקור" הם אותו רגע. זו הפעם הראשונה שדלתות המעלית פתוחות לגמרי בקומת המקור, במעבר שהולך לכיוון של הנוסע. אם הדלתות כבר פתוחות, זה זמן הבקשה. השם השני משמש כשלא בטוח שהנוסע ייכנס.
 
@@ -227,15 +300,27 @@ sequenceDiagram
 
 ## דיווחי מצב: איך המודל של המקצה נשאר נכון
 
-- הסימולטור שולח `state` על מעלית ברגע שהיא יוצאת מעצירה או נהיית פנויה. זה דיווח יציאה (`departure report`).
-- הוא שולח `state` על כל המעליות גם רגע לפני כל `request`. השדות `persons` ו-`load_kg` תמיד מלאים.
-- ב-`queue`, הקומה של העצירה הנוכחית נשארת ראשונה עד שהמעלית יוצאת ממנה.
-- בין דיווח לדיווח המקצה מקדם את המודל שלו בעצמו.
-- הדיווח הראשון אחרי עצירה שבו `queue` כבר לא מתחיל בקומה הזו הוא דיווח היציאה. ה-`time_s` שלו נהיה השעון של המודל למעלית הזו, ו-`persons` קובע מי נכנס.
-- מדיווח היציאה והלאה, רגע פתיחת הדלתות הבא ידוע בדיוק: בזמני תנועה ודלתות אין אקראיות.
-- דיווח שסותר את המודל (קומה אחרת או סדר עצירות אחר) מאפס את המודל של המעלית הזו לפי הדיווח.
+- הסימולטור שולח `state` בשני מקרים. הראשון הוא דיווח יציאה (`departure report`): מעלית מתחילה קטע מעצירה, או נהיית פנויה. השני: על כל מעלית, רגע לפני כל `request`.
+- המודל קובע בעצמו רק מה שאין בו אקראיות: הקטע, ההגעה ורגע פתיחת הדלתות, כולם בנוסחה.
+- **עצירה נגמרת רק בדיווח היציאה שלה.** המודל אף פעם לא סוגר דלתות בעצמו, ולא מחליט בעצמו מי נכנס.
+
+| נושא | הכלל |
+|---|---|
+| מתי לא נשלח דיווח | בהגעה לעצירה, וכשהדלתות נסגרות ונפתחות שוב |
+| `persons`, `load_kg` | תמיד מלאים |
+| `queue` | הקומה של העצירה הנוכחית נשארת ראשונה מההגעה עד שהקטע הבא מתחיל, גם כשהדלתות נסגרות ונפתחות שוב. בזמן תנועה, הראשונה היא היעד של הקטע |
+| מה מדויק במודל | הקטע, ההגעה ורגע פתיחת הדלתות, גם אחרי שינוי יעד באמצע קטע |
+| דיווח יציאה: הכיוון | לעבר הקומה הראשונה ב-`queue` |
+| דיווח יציאה: מי נשאר בפנים | הנוסעים במודל שהיעד שלהם הוא לא הקומה הזו |
+| דיווח יציאה: מי נכנס | הראשונים בתור, במספר `persons` פחות אלה שנשארו בפנים. התור: מי שמחכה בקומה הזו לכיוון הזה, לפי זמן הבקשה ואחר כך לפי סדר ההגעה |
+| דיווח יציאה: שאר התור | יורד מהמודל, והם יבקשו שוב |
+| דיווח יציאה: הקטע החדש | מתחיל ב-`time_s` של הדיווח |
+| עותק לחיזוי (`look-ahead copy`) | עותק חד פעמי של התוכנית של מעלית אחת. המקצה מסתכל בו קדימה, בשביל העלות, `predict` ו-`explain`: מנגן את העצירה מרגע פתיחת הדלתות המדויק, בזמני כניסה ממוצעים, ואז מריץ את התוכנית עד הסוף |
+| מונה הסתירות | דיווח שהמודל לא יכול להסביר מוסיף לו 1, והמודל של המעלית הזו מתיישר לפי הדיווח. עם הסימולטור שלנו המונה חייב להיות 0, בכל סטיית תקן של זמן הכניסה |
 
 החלטה D20, מאור אישר ב-1 בדצמבר 2026: מספר הנכנסים בעצירה הוא `persons` שדווח, פחות הנוסעים שנשארו בפנים. הנוסעים הראשונים בתור הכניסה, במספר הזה, נכנסו. השאר יורדים מהתוכנית ויבקשו שוב.
+
+החלטה D26, מהסקירות של 1 בדצמבר 2026, לאישור של מאור: עצירה נגמרת רק בדיווח היציאה, והתור נקבע גם לפי הכיוון. בריצת ניסיון, מודל שסגר עצירות לפי השעון של עצמו יצא לפני המעלית האמיתית ב-54 אחוזים מהיציאות.
 
 ## כל הפרמטרים
 
@@ -265,15 +350,22 @@ sequenceDiagram
 | `elevator_id`, `time_s`, `floor`, `queue`, `persons`, `load_kg` | חוזה, דיווח מצב | לפי סעיף 8 בחוזה | מה שהסימולטור מדווח למקצה |
 | `request_id`, `time_s`, `src`, `dst` | חוזה, בקשה | לפי סעיף 9 בחוזה | בקשה של נוסע אחד |
 | `request_id`, `elevator_id` | חוזה, תשובה | לפי סעיף 10 בחוזה | המעלית שנבחרה |
-| משקל נוסע | שלנו, קובץ התרחיש | 80 ק"ג | בחוזה אין משקל. גם המקצה מניח 80 ק"ג |
-| השבתות | שלנו, קובץ התרחיש | מעלית, ומאיזה זמן | חובה: לכל הריצה. תוספת: מאמצע הריצה |
-| פרופיל תנועה | שלנו, קובץ התרחיש | בוקר, צהריים, אחר הצהריים, מעורב | איזה סוג תנועה המחולל מייצר |
-| רמת עומס | שלנו, קובץ התרחיש | רגיל או עומס יתר | כמה צפופות הבקשות |
-| חלק הנסיעות מהלובי | שלנו, קובץ התרחיש | אחוז | בפרופיל הבוקר: כמה נסיעות מתחילות ב-`lobby_floor` |
+| `name`, `title` | שלנו, קובץ התרחיש | טקסט | שם התרחיש, וכותרת בעברית ובאנגלית |
+| `config` | שלנו, קובץ התרחיש | שם קובץ | קובץ קונפיגורציה של החוזה, בלי שינוי |
+| `requests` או `traffic` | שלנו, קובץ התרחיש | בדיוק אחד מהשניים | רשימת בקשות שמורה, או הגדרות למחולל |
+| `traffic.profile` | שלנו, קובץ התרחיש | `morning_up`, `lunch`, `afternoon_down`, `mixed` | איזה סוג תנועה המחולל מייצר |
+| `traffic.requests`, `traffic.mean_gap_s` | שלנו, קובץ התרחיש | מספר שלם, שניות | כמה בקשות לייצר, והרווח הממוצע ביניהן |
+| `traffic.entry_share` | שלנו, קובץ התרחיש | מספר בין 0 ל-1 | בפרופיל הבוקר: איזה חלק מהנסיעות מתחיל בקומות הכניסה, כלומר בקומת הלובי ובקומות שמתחתיה |
+| `traffic.seed` | שלנו, קובץ התרחיש | מספר שלם | הגרעין של המחולל |
+| `passenger_weight_kg` | שלנו, קובץ התרחיש | ק"ג | המשקל של נוסע אחד: 80 (D11), ובבדיקת הנוסעים הכבדים 120. בחוזה אין משקל. המקצה מניח 80 ק"ג, או `load_kg / persons` מהדיווח האחרון כשזה יותר |
+| `out_of_service` | שלנו, קובץ התרחיש | רשימה של מזהי מעליות | המעליות שמושבתות לכל הריצה |
 | שיטה | שלנו, הודעת `method` | `nearest_elevator`, `least_added_time` | ברירת המחדל מ-M2b: `least_added_time` |
-| גבולות המקצה | שלנו, `limits.h` | 16 מעליות, 128 קומות, 512 נסיעות פתוחות, 16,384 בתים בשורה | מעבר לגבול המקצה עונה `error` |
+| גבולות המקצה | שלנו, קובץ הגבולות של ליבת ה-C | 16 מעליות, 128 קומות מהנמוכה עד הגבוהה, 512 נסיעות פתוחות, 16,384 בתים בשורה, 4,096 בתים בתשובה, 31 בתים במזהה | מעבר לגבול המקצה עונה `error`. אותם גבולות במחשב ובשבב |
+| תקציב זיכרון | שלנו, המקצה | 72 KB | כל האובייקט `Allocator`. מעליו בדיקת C ובניית הקושחה נכשלות |
 | זמן מרבי לתשובה | שלנו, הסימולטור | 5 שניות | אחריו הריצה נעצרת |
-| טווח שוויון בעלות | שלנו, המקצה | `0.000001` שניות | עלויות קרובות כל כך נחשבות שוות |
+| `TIE_BAND_S` | שלנו, קבוע | `0.000001` שניות | עלויות או זמני איסוף קרובים כל כך נחשבים שווים |
+| `EPS` | שלנו, קבוע | `0.000000001` | שני זמנים או שני מיקומים קרובים כל כך הם אותו דבר |
+| `BRAKE_SLACK` | שלנו, קבוע | `0.0000001` קומות | מרווח קטן בבדיקה אם המעלית מספיקה לבלום |
 | ספרות בפלט | שלנו, `output.csv` | 2 ספרות אחרי הנקודה | החוזה לא קובע |
 
 </div>

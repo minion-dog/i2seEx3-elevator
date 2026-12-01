@@ -114,6 +114,7 @@ def build(
     libs: Sequence[str] = (),
     strict: bool = True,
     sanitize: bool | None = None,
+    timeout_s: float = COMPILE_TIMEOUT_S,
 ) -> BuildResult:
     """Builds the sources into one program with the first compiler that manages it.
 
@@ -123,6 +124,8 @@ def build(
     libs: libraries to link, like SOCKET_LIBS.
     strict: True in tests and CI (every warning is an error); False for the demo on an unknown PC.
     sanitize: True or False, or None to follow the EX3_SANITIZE setting. Never on Windows.
+    timeout_s: how long one compiler may take, in seconds. The demo passes a short time, so that a
+    slow first build never keeps the user waiting; the tests keep the long default.
     Raises BuildError with every compiler's message if none succeeded.
     """
     if sanitize is None:
@@ -138,7 +141,7 @@ def build(
         if output.exists():
             return BuildResult(output=output, compiler=compiler, seconds=0.0, cached=True)
         started = time.monotonic()
-        problem = _compile(compiler, flags, sources, libs, output)
+        problem = _compile(compiler, flags, sources, libs, output, timeout_s)
         if problem is None:
             return BuildResult(
                 output=output, compiler=compiler, seconds=time.monotonic() - started, cached=False
@@ -222,9 +225,16 @@ def _output_path(
 
 
 def _compile(
-    compiler: Compiler, flags: Sequence[str], sources: Sequence[Path], libs: Sequence[str], output: Path
+    compiler: Compiler,
+    flags: Sequence[str],
+    sources: Sequence[Path],
+    libs: Sequence[str],
+    output: Path,
+    timeout_s: float,
 ) -> str | None:
     """Runs one compiler. Returns None on success, or the reason it failed.
+
+    timeout_s: how long the compiler may take, in seconds.
 
     The compiler runs in the project folder with relative paths, and keeps its temp files and cache
     inside build/, so a user or folder name with unusual letters never reaches it.
@@ -249,13 +259,13 @@ def _compile(
             capture_output=True,
             encoding="utf-8",
             errors="replace",
-            timeout=COMPILE_TIMEOUT_S,
+            timeout=timeout_s,
             cwd=REPO_ROOT,
             env=environment,
             check=False,
         )
     except subprocess.TimeoutExpired:
-        return f"gave no result within {COMPILE_TIMEOUT_S:.0f} s"
+        return f"gave no result within {timeout_s:g} s"
     except OSError as error:
         return f"could not be started ({error})"
     if done.returncode == 0 and output.exists():
