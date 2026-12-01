@@ -1,0 +1,31 @@
+# Secrets and local settings: never in the repo.
+# The Wi-Fi name and password live in a file Maor fills in on his own PC.
+allocator/esp32/secrets.h
+*.local.*
+.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# C builds
+build/
+*.o
+*.obj
+*.exe
+
+# PlatformIO
+.pio/
+
+# Output of local runs (stored known answers live in scenarios/, not here)
+out/
+
+# Computers and editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

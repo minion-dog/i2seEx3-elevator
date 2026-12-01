@@ -1,0 +1,10 @@
+1. example config vs class schema: PASS (0 errors)
+   extra key 'out_of_service' on an elevator: REJECTED
+2. PICKUP model = 5.10 (contract says 5.10): PASS
+   travel 0 -> 7 with v=0.8, a=0.3: 11.4167 s
+   DROPOFF = 21.0167 + boarding; contract 22.22 -> boarding = 1.2033 s (mean 1.2, std 0.3, min 0.3)
+   implied boarding is +0.01 std from the mean: PASS (plausible)
+3. closed form vs naive integration (dt 1e-4), worst difference over 24 cases: 0.00176 s: PASS
+4. careless fixed step dt=0.1: one 7-floor leg is off by -0.517 s
+4. careless fixed step dt=0.05: one 7-floor leg is off by -0.017 s
+4. careless fixed step dt=0.01: one 7-floor leg is off by -0.007 s

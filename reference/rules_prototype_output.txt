@@ -1,0 +1,45 @@
+A. The contract's own example (R1 at 3.10, floor 0 to 7), boarding at its mean:
+     R1,3.10,0,7,E1,ASSIGN,0
+     R1,5.10,0,7,E1,PICKUP,0
+     R1,22.22,0,7,E1,DROPOFF,7
+   contract says 3.10 / 5.10 / 22.22: PASS (exact drop-off 22.2167)
+
+B. Two requests (R1 3.10 0->7, R2 9.85 0->12), boarding at its mean:
+   nearest_elevator : R2 rides E1, pickup 39.33, drop-off 62.70, total 52.85 s
+   least_added_time : R2 rides E2, pickup 22.98, drop-off 40.98, total 31.13 s
+
+C. Same rules, random traffic. Mean total time per passenger in seconds (lower is better).
+   contract example building, 2 elevators (200 requests, one every 14.0 s on average)
+     morning_up      nearest   101.3   least added    54.2   (-46.5 %)   left behind   19 /    0   longest    440 /    186
+     lunch           nearest    71.5   least added    44.8   (-37.4 %)   left behind    0 /    0   longest    241 /    136
+     afternoon_down  nearest   109.2   least added    55.5   (-49.2 %)   left behind    7 /    0   longest    354 /    146
+     mixed           nearest   151.2   least added   101.3   (-33.0 %)   left behind    0 /    0   longest    470 /    329
+   20 floors, 4 elevators, normal load (300 requests, one every 7.0 s on average)
+     morning_up      nearest    83.7   least added    44.2   (-47.2 %)   left behind   15 /    0   longest    262 /    139
+     lunch           nearest    53.3   least added    36.9   (-30.7 %)   left behind    0 /    0   longest    239 /     99
+     afternoon_down  nearest    93.8   least added    44.4   (-52.7 %)   left behind   28 /    0   longest    284 /    128
+     mixed           nearest    68.7   least added    40.2   (-41.5 %)   left behind    0 /    0   longest    281 /    181
+   20 floors, 4 elevators, heavy load (300 requests, one every 3.5 s on average)
+     morning_up      nearest   135.2   least added    67.3   (-50.2 %)   left behind  419 /    0   longest    448 /    200
+     lunch           nearest    91.3   least added    59.8   (-34.4 %)   left behind    6 /    0   longest    279 /    167
+     afternoon_down  nearest   118.8   least added    65.6   (-44.8 %)   left behind  131 /    0   longest    604 /    173
+     mixed           nearest   138.5   least added    81.2   (-41.3 %)   left behind    4 /    0   longest    539 /    246
+   20 floors, 4 small elevators (6 persons), overload (300 requests, one every 2.0 s on average)
+     morning_up      nearest   497.3   least added   304.6   (-38.7 %)   left behind 11213 / 3572   longest   1437 /    710
+     lunch           nearest   294.4   least added   210.8   (-28.4 %)   left behind 2884 /  981   longest   1007 /    795
+     afternoon_down  nearest   460.1   least added   319.7   (-30.5 %)   left behind 6683 / 2631   longest   1316 /    988
+     mixed           nearest   266.3   least added   165.4   (-37.9 %)   left behind 1116 /   96   longest   1013 /    654
+   least added time is not worse in 16 of 16 cells
+
+D. Same input twice gives the same rows: PASS
+
+E. Capacity at 80 kg per passenger:
+   E1: max_persons 13, by weight 12 -> full at 12
+   E2: max_persons 20, by weight 20 -> full at 20
+
+F. Edge cases of the rules, boarding at its mean:
+   13 requests for E1 (floor 0 to 5, times 1.00 to 1.12): the stop opens at 3.00, 12 board, 1 is left behind; R13 asks again as R13~2 at 19.90
+   R2 at 5.50 from floor 0 while E1's doors are open: pickup 5.50
+   R2 at 7.00 from floor 0 while E1's doors are closing: pickup 10.80
+   E1 alone, on its way from floor 0 to 12 since 8.80: a request at 11.50 from floor 2: pickup 49.33
+   E1 alone, on its way from floor 0 to 12 since 8.80: a request at 11.50 from floor 3: pickup 17.22

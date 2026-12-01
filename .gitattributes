@@ -1,0 +1,17 @@
+# Every text file is stored with Unix line ends, on every computer.
+# Reason: stored known-answer files and hashes must be the same bytes on Windows and on Linux.
+* text=auto eol=lf
+
+# Windows starters need Windows line ends to run when double-clicked.
+*.bat text eol=crlf
+
+# The class contract is pinned by hash (contract/SOURCE.md): git must never convert it.
+contract/** -text
+
+# Not text.
+*.png binary
+*.jpg binary
+*.gif binary
+*.pdf binary
+*.mp4 binary
+*.ttf binary
