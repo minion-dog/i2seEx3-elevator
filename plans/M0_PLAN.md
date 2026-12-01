@@ -1,7 +1,7 @@
 # M0 plan: Ground and spec
 
 - **Status, 1 Dec 2026:** built on 1 Dec (ahead of approval, while Maor was away for an hour), then pushed to `minion-dog/i2seEx3-elevator` on his go. Maor answered the 7 questions below: OK to all (D19 to D22 in `docs/DECISIONS.md`). **Still open for M0:** `setup-report.txt` from his PC, his read of the Hebrew spec, and a look at the three diagrams on GitHub.
-- **Source:** `plans/PLAN.md` v1.1 §10 (M0) and `KICKOFF_PROMPT.md`.
+- **Source:** `plans/PLAN.md` v1.1 §10 (M0) and `plans/KICKOFF_M0.md`.
 - If Maor changes something after reading the spec, the documents are fixed first, then the code.
 
 ## The 7 questions, answered by Maor on 1 Dec: OK to all

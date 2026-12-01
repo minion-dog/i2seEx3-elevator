@@ -28,7 +28,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))  # lets "python tools/test_report.py" import the other tools
 
-from tools import planted_bugs, rtl_check, word_count  # noqa: E402
+from tools import line_budget, planted_bugs, rtl_check, word_count  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # CONSTANTS
@@ -179,7 +179,8 @@ def run_python_tests() -> SuiteResult:
         done = subprocess.run(
             [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={result_file}"],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=SUITE_TIMEOUT_S,
             cwd=REPO_ROOT,
             check=False,
@@ -205,7 +206,13 @@ def run_command_suite(name: str, command: list[str]) -> SuiteResult:
     """
     started = time.monotonic()
     done = subprocess.run(
-        command, capture_output=True, text=True, timeout=SUITE_TIMEOUT_S, cwd=REPO_ROOT, check=False
+        command,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=SUITE_TIMEOUT_S,
+        cwd=REPO_ROOT,
+        check=False,
     )
     seconds = time.monotonic() - started
     ok = done.returncode == 0
@@ -235,6 +242,17 @@ def run_rtl_check() -> SuiteResult:
     )
 
 
+def run_line_budget() -> SuiteResult:
+    """Counts the code lines of every folder against its budget (decision D34)."""
+    started = time.monotonic()
+    counts = [(budget, line_budget.count_budget(budget)) for budget in line_budget.BUDGETS]
+    over = [budget.label for budget, count in counts if count > budget.limit]
+    shown = ", ".join(f"{budget.label} {count}/{budget.limit}" for budget, count in counts if count > 0)
+    note = shown + (f"; OVER: {', '.join(over)}" if over else "")
+    passed = len(counts) - len(over)
+    return SuiteResult("code-line budgets", not over, passed, len(over), 0, time.monotonic() - started, note)
+
+
 def run_planted_bugs() -> SuiteResult:
     """Plants every known bug and counts how many were caught."""
     started = time.monotonic()
@@ -260,10 +278,13 @@ def main(argv: list[str] | None = None) -> int:
 
     suites = [
         run_python_tests(),
-        run_command_suite("lint (ruff)", [sys.executable, "-m", "ruff", "check", "tools", "tests"]),
+        run_command_suite(
+            "lint (ruff)", [sys.executable, "-m", "ruff", "check", "tools", "tests", "sim", "allocator"]
+        ),
         run_command_suite("types (mypy)", [sys.executable, "-m", "mypy"]),
         run_word_count(),
         run_rtl_check(),
+        run_line_budget(),
     ]
     if not args.quick:
         suites.append(run_planted_bugs())
@@ -314,7 +335,8 @@ def _git_commit() -> str:
         done = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=10,
             cwd=REPO_ROOT,
             check=False,

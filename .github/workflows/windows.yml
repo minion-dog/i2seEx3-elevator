@@ -1,0 +1,51 @@
+# Proves the double-click files on real Windows.
+# It makes the same ZIP a visitor gets from "Download ZIP", unzips it into a folder whose name has
+# a space and Hebrew letters (like a real Downloads folder), and runs the .bat files with no console.
+name: windows
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  double-click:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [normal, zig]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Make the ZIP a visitor downloads and unzip it into a folder with a space and Hebrew letters
+        shell: pwsh
+        run: |
+          git archive --format=zip --prefix=i2seEx3-elevator-main/ -o "$env:RUNNER_TEMP\repo.zip" HEAD
+          $parent = "C:\ex3 test מעלית"
+          New-Item -ItemType Directory -Force -Path $parent | Out-Null
+          Expand-Archive -Path "$env:RUNNER_TEMP\repo.zip" -DestinationPath $parent
+          "EX3_DIR=$parent\i2seEx3-elevator-main" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: In zig mode, use only Zig's C compiler (what a PC with no compiler gets)
+        if: matrix.mode == 'zig'
+        shell: pwsh
+        run: '"EX3_CC=zig" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8'
+      - name: Setup.bat
+        shell: cmd
+        env:
+          EX3_NO_PAUSE: "1"
+        run: |
+          cd /d "%EX3_DIR%"
+          call Setup.bat < NUL
+      - name: Show setup-report.txt
+        if: always()
+        shell: cmd
+        run: type "%EX3_DIR%\setup-report.txt"
+      - name: Run Tests.bat
+        shell: cmd
+        env:
+          EX3_NO_PAUSE: "1"
+        run: |
+          cd /d "%EX3_DIR%"
+          call "Run Tests.bat" --no-save < NUL

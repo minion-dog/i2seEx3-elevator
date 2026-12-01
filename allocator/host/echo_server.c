@@ -28,6 +28,7 @@ typedef int socklen_type;
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
 typedef int socket_t;
@@ -43,6 +44,7 @@ typedef socklen_t socklen_type;
 #define LINE_CAP_BYTES 16384    /* longest line accepted, the newline included (PLAN D18) */
 #define CHUNK_BYTES 4096        /* how many bytes are read from the socket at once */
 #define MAX_PORT 65535          /* the largest TCP port number */
+#define WAIT_FOR_CLIENT_S 30    /* give up when nobody connects, so a lost server never stays running */
 
 static const char TOO_LONG_REPLY[] = "{\"type\":\"error\",\"body\":{\"message\":\"line too long\"}}\n";
 
@@ -80,7 +82,7 @@ static int send_all(socket_t client, const char *data, size_t length)
 static int serve_client(socket_t client)
 {
     static char line[LINE_CAP_BYTES];   /* static: too big for the stack of a small chip */
-    char chunk[CHUNK_BYTES];
+    static char chunk[CHUNK_BYTES];     /* static for the same reason */
     size_t line_length = 0;
     int skipping = 0;                   /* 1 while the tail of an over-long line is thrown away */
 
@@ -163,6 +165,23 @@ static socket_t listen_on_this_pc(int port, int *port_out)
     return listener;
 }
 
+/*
+ * Waits until a client knocks, at most WAIT_FOR_CLIENT_S seconds.
+ * listener: the listening socket.
+ * Returns 0 when a client is waiting, -1 on timeout or error.
+ */
+static int wait_for_client(socket_t listener)
+{
+    static fd_set readable;             /* static: on Windows this set alone is over 500 bytes */
+    struct timeval limit;
+
+    FD_ZERO(&readable);
+    FD_SET(listener, &readable);
+    limit.tv_sec = WAIT_FOR_CLIENT_S;
+    limit.tv_usec = 0;
+    return select((int)listener + 1, &readable, NULL, NULL, &limit) > 0 ? 0 : -1;
+}
+
 /* ------------------------------------------------------------------------- */
 /* ENTRY                                                                     */
 /* ------------------------------------------------------------------------- */
@@ -175,7 +194,7 @@ int main(int argc, char **argv)
     socket_t listener;
     socket_t client;
 #ifdef _WIN32
-    WSADATA winsock_data;
+    static WSADATA winsock_data;        /* static: about 400 bytes, too much for a small stack frame */
 
     if (WSAStartup(MAKEWORD(2, 2), &winsock_data) != 0)
     {
@@ -203,6 +222,12 @@ int main(int argc, char **argv)
     printf("PORT %d\n", port);
     fflush(stdout);
 
+    if (wait_for_client(listener) != 0)
+    {
+        fprintf(stderr, "echo_server: nobody connected within %d s\n", WAIT_FOR_CLIENT_S);
+        CLOSE_SOCKET(listener);
+        return 3;
+    }
     client = accept(listener, NULL, NULL);
     if (client == BAD_SOCKET)
     {

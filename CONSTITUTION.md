@@ -71,3 +71,16 @@ Order when things collide: the assistant's own safety rules, then this file, the
 - When he asks for an opinion: a clear pick, how sure, why, and what would change it. He decides.
 - Plain words. A technical word is explained the first time it is used.
 - On screens, a control must be clear and sit where the action is.
+
+## 9. Amendment for the full build (Maor, 1 Dec 2026)
+
+Maor's words on 1 Dec 2026: "do the whole project and come back to me when it all ready running in git hub and i can just open the repository download it run the fill via double click and it work". Asked what the assistant should do when a rule is unclear or a decision has to change, he chose: "Decide, log it, keep going".
+
+For this build, and only for it:
+
+- Milestones M1 to M5 are built without a separate approval for each one. Fresh reviewer agents check each step instead. Maor reviews at the end.
+- When a rule turns out unclear, or a decision of the plan has to change, the assistant takes the simplest option that fits the plan, records it in `docs/DECISIONS.md` as "decided during the build, for Maor to confirm", and continues.
+- He also said yes to: publishing the recorded demo page (a live link), and letting `Setup.bat` download a private Python into the project folder on a PC that has none.
+
+What does not change: the assistant still stops and waits for him before anything that cannot be undone, anything with secrets, passwords or money, anything outside this repo, and any commit or push after a deadline. Every other rule of this file holds as written. No document may say that Maor read, approved or checked something unless a dated message of his says so.
+

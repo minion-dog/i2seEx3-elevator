@@ -1,25 +1,25 @@
 # CLAUDE.md: I2SE Ex3, smart elevator
 
-Read this file first in every session. Then read `CONSTITUTION.md` (Maor's rules) and `plans/PLAN.md` (what to build and in what order).
+Read this file first in every session. Then read `CONSTITUTION.md` (Maor's rules), `plans/PLAN.md` (what to build and in what order) and `plans/BUILD_SPEC.md` (the exact rules and shapes; its section 1 is binding for every builder).
 
 ## What this repo is
 
 - Assignment 3 of Intro to Software Engineering, Ariel University, fall 2026: an end-to-end smart elevator system.
 - Pair work: Maor (GitHub `minion-dog`) does the build with the assistant; Noam is his partner.
 - What gets built: a Python simulator on the PC, one allocation method in C that also runs on a real ESP32, a browser replay page as the GUI, tests, short Hebrew documents, a video under one minute.
-- State on 1 Dec 2026: milestone M0 is built and pushed (`plans/M0_PLAN.md` lists every task, its proof and what is still open: Maor's `setup-report.txt` and his read of the Hebrew spec). M1 has not started; it starts in a new session with `KICKOFF_M1.md`.
+- State: M0 is built. On 1 Dec 2026 Maor asked for the whole build in one go (`CONSTITUTION.md` §9). `plans/BUILD_LOG.md` says what is done and what is next.
 
 ## Where things are
 
 | Path | What it is |
 |---|---|
-| `plans/PLAN.md` | The approved plan, v1.2. Decisions D1 to D18 (§5), the rules of the simulated world (§6), glossary (§7), file map (§8), interfaces (§9), milestones M0 to M5 with their checks (§10) |
+| `plans/PLAN.md` | The plan, v1.3. Decisions (§5), the rules of the simulated world (§6), glossary (§7), file map (§8), interfaces (§9), milestones with their checks (§10) |
+| `plans/BUILD_SPEC.md` | The exact state machine, the allocator's model, messages, files, checks, the rules for builders and for `.bat` files, the code-line budgets |
+| `plans/BUILD_LOG.md` | The diary of the build: what is done, what is next, what was decided on the way |
 | `CONSTITUTION.md` | Rules that do not bend |
 | `contract/` | The class's shared format, copied unchanged. Never edit. See `contract/SOURCE.md` |
 | `reference/` | Throwaway scripts and notes from the planning chat. Read them; never import or copy from them. Start with `reference/README.md` |
-| `KICKOFF_PROMPT.md` | The prompt that started M0 (kept as a record) |
-| `KICKOFF_M1.md` | The prompt that starts milestone M1 |
-| `plans/M0_PLAN.md` | The file-level tasks of M0, their state, and the questions waiting for Maor |
+| `plans/M0_PLAN.md`, `plans/KICKOFF_M0.md` | The record of M0: its tasks, and the prompt that started it |
 | `tools/`, `tests/` | The checking tools and their tests (each file's first lines say how to run it) |
 | `docs/` | The Hebrew spec (drafts until Maor approves), the decision log, the AI usage log, the test reports |
 
@@ -28,10 +28,10 @@ Everything else in the file map of PLAN §8 is created in its own milestone.
 ## How we work
 
 - One milestone at a time, in the order of PLAN §10. A milestone is done when every check in it is green and its output was shown in the chat.
-- Plan mode first for each milestone: a list of file-level tasks, Maor approves, then build.
+- For this build (`CONSTITUTION.md` §9) milestones need no separate approval: builders work from `plans/BUILD_SPEC.md`, fresh reviewers check each step, and the main session integrates. Builders never run git and edit only the files their task names.
 - Tests first for logic: write the failing test, watch it fail, then write the code.
 - The documents in `docs/` are the source of truth. When code and documents disagree, fix the documents first.
-- A decision that is not in the plan gets a row in `docs/DECISIONS.md` before the code changes.
+- A decision that is not in the plan gets a row in `docs/DECISIONS.md` before the code changes. During this build such a row is marked "decided during the build, for Maor to confirm".
 - The same thing failed three times: stop and tell Maor what was tried and the exact error.
 - At the end of a work session, update `docs/AI_USAGE.md`: what was asked, what the AI did, how it was checked.
 
@@ -50,7 +50,9 @@ Everything else in the file map of PLAN §8 is created in its own milestone.
 - One statement per line. No clever one-liners.
 - Tests carry their test-case id: `test_tc_mot_3_...`, with a docstring that starts `TC-MOT-3: ...`.
 - Python: type hints everywhere, pytest, ruff and mypy clean.
-- C: C99, Allman braces, header guards, no dynamic memory, no variable-length arrays, `-Wall -Wextra -Wpedantic -Werror`, `-ffp-contract=off`.
+- C: C99, Allman braces, header guards, no dynamic memory, no variable-length arrays, no recursion, only `double`, `-Wall -Wextra -Wpedantic -Werror`, `-ffp-contract=off`.
+- The rules code (`sim/motion.py`, `sim/elevator_machine.py`, `allocator/twin/`) is written in a C-shaped subset of Python, so that the C files are a line-for-line port (BUILD_SPEC §1 rule 7).
+- Each folder has a code-line budget (BUILD_SPEC §15). The test report prints it.
 
 Example of the comment style, Python:
 

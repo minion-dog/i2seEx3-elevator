@@ -29,6 +29,7 @@ PYTEST_FAILED = 1  # pytest's exit code for "tests ran and some failed"
 NOT_COPIED = (
     ".git",
     ".venv",
+    ".python",
     "__pycache__",
     ".pytest_cache",
     ".mypy_cache",
@@ -102,7 +103,7 @@ def run_bug(bug: PlantedBug, repo_root: Path = REPO_ROOT) -> BugResult:
     bug: the bug to plant. repo_root: the project to copy; it is only read.
     Returns whether the test caught the bug, with the line that names the failing test.
     """
-    with tempfile.TemporaryDirectory(prefix="planted_bug_") as temp_dir:
+    with tempfile.TemporaryDirectory(prefix="planted_bug_", ignore_cleanup_errors=True) as temp_dir:
         copy_root = Path(temp_dir) / "project"
         shutil.copytree(repo_root, copy_root, ignore=shutil.ignore_patterns(*NOT_COPIED))
         target = copy_root / bug.file
@@ -128,7 +129,8 @@ def run_bug(bug: PlantedBug, repo_root: Path = REPO_ROOT) -> BugResult:
                 bug.test_name,
             ],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=TEST_TIMEOUT_S,
             cwd=copy_root,
             check=False,

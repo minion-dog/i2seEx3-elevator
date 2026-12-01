@@ -19,8 +19,7 @@ By Maor and Noam.
 
 | Path | What |
 |---|---|
-| `plans/PLAN.md` | The plan: decisions, the rules of the simulated world, interfaces, six milestones with their checks |
+| `plans/` | The record of the AI work: the plan, the exact build spec, the build diary |
 | `CLAUDE.md`, `CONSTITUTION.md` | How we work with the AI assistant, and our rules |
 | `contract/` | The class's shared JSON and CSV format, unchanged, by Raz Maliah and Shirel |
 | `reference/` | Checks and notes from the planning stage. Not project code |
-| `KICKOFF_PROMPT.md` | The prompt that starts the build |

@@ -1,10 +1,10 @@
-"""Counts the prose words of the five Hebrew spec files and fails when they grow too long.
+"""Counts the prose words of the Hebrew spec files (docs/01 to 06) and fails when they grow too long.
 
 Why: Ex2's documents were judged far too long. The spec stays at about 3,000 prose words (PLAN §4).
 What counts: words in sentences, headings and list items. An inline code span counts as one word.
 What does not count: table rows, fenced code blocks (Mermaid diagrams too), HTML tag lines, link addresses.
 
-Run: python tools/word_count.py            (counts docs/01_*.md to docs/05_*.md)
+Run: python tools/word_count.py            (counts docs/01_*.md to docs/06_*.md)
      python tools/word_count.py --docs some/folder --limit 3300
 """
 
@@ -20,7 +20,7 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 
 WORD_LIMIT = 3300  # the check fails above this many prose words (PLAN M0)
-SPEC_FILE_PATTERN = "0[1-5]_*.md"  # the five spec files: 01_SOW ... 05_TESTING
+SPEC_FILE_PATTERN = "0[1-6]_*.md"  # the spec files: 01_SOW ... 05_TESTING, and 06_CONCLUSION
 DEFAULT_DOCS_DIR = Path(__file__).resolve().parent.parent / "docs"
 FENCE = re.compile(r"^\s*(```|~~~)")  # the line that opens or closes a fenced code block
 TAG_LINE = re.compile(r"^\s*</?[a-zA-Z][^>]*>\s*$")  # a line that is only an HTML tag, like <div dir="rtl">

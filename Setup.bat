@@ -5,11 +5,13 @@ rem What it installs. Everything goes into the folder .venv inside this project.
 rem Nothing is installed system-wide and no admin rights are needed.
 rem   1. The Python packages of requirements-dev.txt: jsonschema, pytest, ruff, mypy, types-jsonschema.
 rem   2. Only if no C compiler is found on this computer: the pip package "ziglang",
-rem      which is Zig's C compiler, about 80 MB.
+rem      which is Zig's C compiler, about 100 MB to download.
 rem Then it runs tools\tool_check.py, which writes setup-report.txt,
 rem and it writes the exact package versions to requirements.lock.txt.
 setlocal
 cd /d "%~dp0"
+rem Python reads and prints text as UTF-8, so Hebrew file content never breaks a tool.
+set "PYTHONUTF8=1"
 echo === I2SE Ex3: setup ===
 echo.
 
@@ -25,10 +27,10 @@ echo Python was not found on this computer.
 echo.
 echo How to install it:
 echo   1. Open the Microsoft Store.
-echo   2. Search for "Python 3.12" and press Get.
+echo   2. Search for "Python" (publisher: Python Software Foundation) and press Get.
 echo   3. When it finishes, double-click Setup.bat again.
 echo.
-pause
+if not defined EX3_NO_PAUSE pause
 exit /b 1
 
 :have_python
@@ -53,7 +55,7 @@ goto finished
 
 :need_compiler
 echo.
-echo No C compiler was found. Installing Zig's C compiler with pip, about 80 MB ...
+echo No C compiler was found. Downloading Zig's C compiler, about 100 MB. This can take a few minutes ...
 "%VPY%" -m pip install --quiet ziglang
 if errorlevel 1 goto failed
 echo.
@@ -64,23 +66,23 @@ if errorlevel 1 goto check_failed
 "%VPY%" -m pip freeze > requirements.lock.txt
 echo.
 echo Setup finished: everything works.
-echo Please send the file setup-report.txt to Claude.
+echo The details are in the file setup-report.txt
 echo.
-pause
+if not defined EX3_NO_PAUSE pause
 exit /b 0
 
 :check_failed
 echo.
 echo Setup finished, but the tool check found a problem.
-echo Please send the file setup-report.txt to Claude.
+echo What it found is in the file setup-report.txt
 echo.
-pause
+if not defined EX3_NO_PAUSE pause
 exit /b 1
 
 :failed
 echo.
-echo Setup stopped: a step failed.
-echo Please copy the text of this window and send it to Claude.
+echo Setup stopped: a step failed. The lines above say which one.
+echo Check the internet connection and double-click Setup.bat again.
 echo.
-pause
+if not defined EX3_NO_PAUSE pause
 exit /b 1

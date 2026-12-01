@@ -16,7 +16,7 @@ import platform
 import socket
 import subprocess
 import sys
-import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -75,44 +75,72 @@ def check_echo_over_tcp() -> tuple[bool, str]:
 
     Returns whether the same line came back, with one report line (compiler used and answer time).
     """
-    with tempfile.TemporaryDirectory(prefix="tool_check_") as temp_dir:
-        try:
-            built = c_build.build([ECHO_SOURCE], Path(temp_dir) / "echo_server", sanitize=False)
-        except c_build.BuildError as error:
-            return False, f"C echo server: DID NOT COMPILE\n{error}"
-        server = subprocess.Popen([str(built.output), "0"], stdout=subprocess.PIPE, text=True)
-        try:
-            assert server.stdout is not None
-            words = server.stdout.readline().split()
-            if words[:1] != ["PORT"]:
-                return False, f"C echo server: compiled with {built.compiler.name} but did not start"
-            started = time.perf_counter()
-            with socket.create_connection(
-                ("127.0.0.1", int(words[1])), timeout=WAIT_FOR_ANSWER_S
-            ) as connection:
-                connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-                connection.sendall(TEST_LINE)
-                answer = b""
-                while not answer.endswith(b"\n"):
-                    chunk = connection.recv(4096)
-                    if chunk == b"":
-                        break
-                    answer += chunk
-            milliseconds = (time.perf_counter() - started) * 1000.0
-        except OSError as error:
-            return False, f"C echo server: compiled with {built.compiler.name}, but local TCP failed: {error}"
-        finally:
-            if server.poll() is None:
-                try:
-                    server.wait(timeout=WAIT_FOR_ANSWER_S)
-                except subprocess.TimeoutExpired:
-                    server.kill()
-            if server.stdout is not None:
-                server.stdout.close()
-    if answer != TEST_LINE:
-        return False, f"C echo server: compiled with {built.compiler.name}, but the answer was wrong"
+    try:
+        built = c_build.build(
+            [ECHO_SOURCE], "echo_server", libs=c_build.SOCKET_LIBS, strict=False, sanitize=False
+        )
+    except c_build.BuildError as error:
+        return False, f"C echo server: DID NOT COMPILE\n{error}"
     name = built.compiler.name
+    try:
+        server = subprocess.Popen(
+            [str(built.output), "0"], stdout=subprocess.PIPE, encoding="utf-8", errors="replace"
+        )
+    except OSError as error:
+        return False, f"C echo server: compiled with {name}, but this PC did not let it start ({error})"
+    try:
+        port = read_port(server)
+        if port is None:
+            return (
+                False,
+                f"C echo server: compiled with {name}, but it did not start within {WAIT_FOR_ANSWER_S:.0f} s",
+            )
+        started = time.perf_counter()
+        with socket.create_connection(("127.0.0.1", port), timeout=WAIT_FOR_ANSWER_S) as connection:
+            connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            connection.sendall(TEST_LINE)
+            answer = b""
+            while not answer.endswith(b"\n"):
+                chunk = connection.recv(4096)
+                if chunk == b"":
+                    break
+                answer += chunk
+        milliseconds = (time.perf_counter() - started) * 1000.0
+    except OSError as error:
+        return False, f"C echo server: compiled with {name}, but local TCP failed: {error}"
+    finally:
+        if server.poll() is None:
+            try:
+                server.wait(timeout=WAIT_FOR_ANSWER_S)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait()
+        if server.stdout is not None:
+            server.stdout.close()
+    if answer != TEST_LINE:
+        return False, f"C echo server: compiled with {name}, but the answer was wrong"
     return True, f"C echo server: compiled with {name}, answered over 127.0.0.1 in {milliseconds:.1f} ms"
+
+
+def read_port(server: subprocess.Popen[str]) -> int | None:
+    """Returns the port a just-started server printed as "PORT <number>", or None if it stays silent.
+
+    server: the started process, with its standard output as a pipe.
+    The line is read in a helper thread, so a server that prints nothing cannot hang this check.
+    """
+    lines: list[str] = []
+
+    def read_first_line() -> None:
+        assert server.stdout is not None
+        lines.append(server.stdout.readline())
+
+    reader = threading.Thread(target=read_first_line, daemon=True)
+    reader.start()
+    reader.join(WAIT_FOR_ANSWER_S)
+    words = lines[0].split() if lines else []
+    if len(words) == 2 and words[0] == "PORT" and words[1].isdigit():
+        return int(words[1])
+    return None
 
 
 def main() -> int:

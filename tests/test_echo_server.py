@@ -28,16 +28,17 @@ LINE_CAP_BYTES = 16384  # longest line the server accepts, the newline included 
 
 
 @pytest.fixture(scope="module")
-def echo_binary(tmp_path_factory: pytest.TempPathFactory) -> Path:
+def echo_binary() -> Path:
     """Returns the path of the echo server, compiled once for this test file."""
-    out_dir = tmp_path_factory.mktemp("echo_build")
-    return c_build.build([ECHO_SOURCE], out_dir / "echo_server").output
+    return c_build.build([ECHO_SOURCE], "echo_server", libs=c_build.SOCKET_LIBS).output
 
 
 @pytest.fixture()
 def echo_connection(echo_binary: Path) -> Iterator[socket.socket]:
     """Starts the echo server on a free port and yields a socket connected to it."""
-    server = subprocess.Popen([str(echo_binary), "0"], stdout=subprocess.PIPE, text=True)
+    server = subprocess.Popen(
+        [str(echo_binary), "0"], stdout=subprocess.PIPE, encoding="utf-8", errors="replace"
+    )
     try:
         assert server.stdout is not None
         first_line = server.stdout.readline().split()
