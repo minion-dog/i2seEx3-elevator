@@ -1,0 +1,7 @@
+{
+  "name": "tower_overload",
+  "title": {"he": "מגדל עם מעליות קטנות, עומס כבד", "en": "Tower with small elevators, heavy load"},
+  "config": "tower_small_elevators.config.json",
+  "traffic": {"profile": "morning_up", "requests": 200, "mean_gap_s": 3.0, "entry_share": 0.85, "seed": 1},
+  "passenger_weight_kg": 80
+}

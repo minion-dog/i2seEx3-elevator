@@ -5,7 +5,7 @@
  * are in tests/test_parity.py instead: there C must answer every `predict` exactly as the twin does.
  *
  * Run: python -m pytest tests/test_c_core.py -k tc_alc_8
- * Test ids: TC-ALC-601 to TC-ALC-627. The program also prints sizeof(Allocator).
+ * Test ids: TC-ALC-601 to TC-ALC-628. The program also prints sizeof(Allocator) and the largest predict page.
  *
  * The building is the contract's example; most tests keep only E1 (floors -2 to 20, starts at 0, doors
  * open in 2.0 s and close in 2.5 s, 1.2 s per passenger with std 0, top speed 0.8 floors per second,
@@ -41,9 +41,12 @@
 #define PRINTED 1e-4                    /* how close a time must be to a value of 4.5 written with 4 decimals, s */
 #define NO_QUEUE (-999)                 /* "the report's queue is empty" for report() */
 #define MAX_LIST 16                     /* the most trip numbers a test lists */
-#define BIG_REPLY 16384                 /* a reply buffer that holds a full predict page */
+#define REPLY_BYTES (LIMIT_REPLY_BYTES + 1) /* the reply buffer of the stand-in and the board, and a zero byte */
 #define LINE_BYTES 256                  /* room for one request line */
-#define PAGE_TRIPS 70                   /* open trips of the paging test: one page of 64 and one of 6 */
+#define PAGE_TRIPS (LIMIT_PREDICT_PAGE + 6) /* open trips of the paging test: one full page and one of 6 */
+#define SPACING 8                       /* floors between two elevators' first floors: 16 * 8 = 128 floors */
+#define LONGEST_DOUBLE_TEXT 24          /* "-2.2250738585072014e-308": a sign, 17 digits, a point, an exponent */
+#define LONGEST_WHOLE_TEXT 11           /* "-2147483648": the longest whole number of a 32-bit long (the board's) */
 
 #define EXAMPLE_CONFIG \
     "{\"type\":\"config\",\"body\":{\"seed\":42,\"building\":{\"name\":\"Ariel Tower\"," \
@@ -62,7 +65,7 @@
 
 static Allocator alloc;                 /* static: far too big for the stack */
 static SimConfig building;              /* the building the tests hand to the allocator */
-static char reply[BIG_REPLY];           /* the last protocol reply, zero-ended, without its newline */
+static char reply[REPLY_BYTES];         /* the last protocol reply, zero-ended, without its newline */
 
 /*
  * Starts a fresh allocator with E1 of the example building alone, boarding std 0.
@@ -209,7 +212,7 @@ static double ride_s(double t0, double floor, int target)
     return leg.t_end;
 }
 
-/* Hands one line to the allocator through the protocol, with room for a full predict page. line: zero-ended. */
+/* Hands one line to the allocator through the protocol, with the board's reply room. line: zero-ended. */
 static const char *send(const char *line)
 {
     size_t got = protocol_handle_line(&alloc, line, strlen(line), reply, sizeof(reply) - 1);
@@ -231,6 +234,36 @@ static int count_of(const char *text, const char *part)
         at = strstr(at + 1, part);
     }
     return count;
+}
+
+/*
+ * Returns the length a reply would have if every number in it took its longest text: a number with a point
+ * or an exponent LONGEST_DOUBLE_TEXT bytes, a whole number LONGEST_WHOLE_TEXT. text: a reply, zero-ended;
+ * its strings hold no quote of their own (ids cannot, rule V7).
+ */
+static size_t stretched_length(const char *text)
+{
+    size_t length = 0;
+    bool in_string = false;
+
+    while (*text != '\0')
+    {
+        if (!in_string && (*text == '-' || (*text >= '0' && *text <= '9')))
+        {
+            size_t span = strspn(text, "-+.eE0123456789");
+
+            length += strcspn(text, ".eE") < span ? LONGEST_DOUBLE_TEXT : LONGEST_WHOLE_TEXT;
+            text += span;
+            continue;
+        }
+        if (*text == '"')
+        {
+            in_string = !in_string;
+        }
+        length++;
+        text++;
+    }
+    return length;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -673,7 +706,7 @@ static void test_tc_alc_620_one_open_trip_more_than_the_limit_is_refused(void)
  */
 static void test_tc_alc_621_the_example_answer_is_forecast(void)
 {
-    static char expected[BIG_REPLY];
+    static char expected[REPLY_BYTES];
 
     alloc_init(&alloc);
     CHECK_TEXT(send("{\"type\":\"predict\",\"body\":{\"from\":0}}"),
@@ -698,8 +731,9 @@ static void test_tc_alc_621_the_example_answer_is_forecast(void)
 }
 
 /*
- * TC-ALC-622 (TC-TWN-40): 70 open trips: the first page holds 64 and `next` 64, the second the other 6,
- * `next` null and no `elevators`; a `from` beyond the trips gives an empty page; a bad body is an error.
+ * TC-ALC-622 (TC-TWN-40): LIMIT_PREDICT_PAGE + 6 open trips: the first page holds LIMIT_PREDICT_PAGE and
+ * `next` points behind them, the second holds the other 6 with `next` null and no `elevators`; a `from`
+ * beyond the trips gives an empty page; a bad body is an error.
  */
 static void test_tc_alc_622_predict_comes_in_pages(void)
 {
@@ -717,13 +751,17 @@ static void test_tc_alc_622_predict_comes_in_pages(void)
     }
     send("{\"type\":\"predict\",\"body\":{\"from\":0}}");
     CHECK_INT(count_of(reply, "\"number\":"), LIMIT_PREDICT_PAGE);
-    CHECK(strstr(reply, "{\"number\":1,") != NULL && strstr(reply, "{\"number\":64,") != NULL);
-    CHECK(strstr(reply, "{\"number\":65,") == NULL);
-    CHECK(strstr(reply, "\"next\":64,\"elevators\":[") != NULL);
+    sprintf(line, "{\"number\":%d,", LIMIT_PREDICT_PAGE);
+    CHECK(strstr(reply, "{\"number\":1,") != NULL && strstr(reply, line) != NULL);
+    sprintf(line, "{\"number\":%d,", LIMIT_PREDICT_PAGE + 1);
+    CHECK(strstr(reply, line) == NULL);
+    sprintf(line, "\"next\":%d,\"elevators\":[", LIMIT_PREDICT_PAGE);
+    CHECK(strstr(reply, line) != NULL);
     CHECK(strstr(reply, "\"time_s\":1.0,") != NULL);
     CHECK_INT(count_of(reply, "\"elevator_id\":\"E1\",\"status\""), 1);
     CHECK_INT(count_of(reply, "\"elevator_id\":\"E2\",\"status\""), 1);
-    send("{\"type\":\"predict\",\"body\":{\"from\":64}}");
+    sprintf(line, "{\"type\":\"predict\",\"body\":{\"from\":%d}}", LIMIT_PREDICT_PAGE);
+    send(line);
     CHECK_INT(count_of(reply, "\"number\":"), PAGE_TRIPS - LIMIT_PREDICT_PAGE);
     CHECK(strstr(reply, "\"next\":null,\"counters\":") != NULL);
     CHECK(strstr(reply, "\"elevators\"") == NULL);
@@ -757,7 +795,57 @@ static void test_tc_alc_623_a_predict_that_does_not_fit_and_the_memory_budget(vo
     printf("sizeof(Allocator) = %lu bytes (budget %d), of which the look-ahead machine %lu\n",
            (unsigned long)sizeof(Allocator), LIMIT_ALLOCATOR_BYTES, (unsigned long)sizeof(ElevatorMachine));
     CHECK(sizeof(Allocator) <= LIMIT_ALLOCATOR_BYTES);
-    CHECK(PROTOCOL_REPLY_BYTES >= LIMIT_REPLY_BYTES);
+}
+
+/*
+ * TC-ALC-628 (TC-TWN-48): the largest first predict page fits LIMIT_REPLY_BYTES, the one reply buffer of
+ * the stand-in and of the board: 16 elevators with 31-byte ids over 128 floors, each at a stop for the
+ * passengers waiting at its own floor (status at_stop, every time known), a full page of LIMIT_PREDICT_PAGE
+ * trips with more behind it, and every number counted at its longest text.
+ */
+static void test_tc_alc_628_the_largest_predict_page_fits_the_reply_limit(void)
+{
+    ElevatorModel shape;
+    char id[LINE_BYTES];
+    size_t longest;
+    int floor;
+    int k;
+
+    start_e1(PERSONS);
+    shape = building.elevators[E1];                 /* every elevator is E1 but for its id, floors and start */
+    memset(&shape.floors, 0, sizeof(shape.floors));
+    for (floor = 0; floor < LIMIT_FLOORS; floor++)
+    {
+        floor_set_add(&shape.floors, floor);
+    }
+    memset(&building, 0, sizeof(building));
+    building.floors = shape.floors;
+    building.elevator_count = LIMIT_ELEVATORS;
+    for (k = 0; k < LIMIT_ELEVATORS; k++)
+    {
+        ElevatorModel *e = &building.elevators[k];
+
+        *e = shape;
+        sprintf(e->id, "E%02d", k);
+        memset(e->id + 3, 'x', LIMIT_ID_BYTES - 3);
+        e->id[LIMIT_ID_BYTES] = '\0';
+        e->initial_floor = k * SPACING;
+    }
+    alloc_init(&alloc);
+    CHECK_INT(alloc_set_config(&alloc, &building), ALLOC_OK);
+    for (k = 0; k < LIMIT_ELEVATORS + LIMIT_PREDICT_PAGE; k++)
+    {
+        sprintf(id, "R%d", k);
+        floor = (k % LIMIT_ELEVATORS) * SPACING;
+        CHECK_INT(ask(id, 1.0, floor, floor + 1), k % LIMIT_ELEVATORS);
+    }
+    send("{\"type\":\"predict\",\"body\":{\"from\":0}}");
+    CHECK(strstr(reply, "{\"type\":\"prediction\",") == reply && strstr(reply, "null") == NULL);
+    CHECK_INT(count_of(reply, "\"riding\":false"), LIMIT_PREDICT_PAGE);
+    CHECK_INT(count_of(reply, "\"status\":\"at_stop\""), LIMIT_ELEVATORS);
+    longest = stretched_length(reply) + 1;          /* the newline counts too */
+    printf("largest predict page = %lu bytes (limit %d)\n", (unsigned long)longest, LIMIT_REPLY_BYTES);
+    CHECK(longest <= LIMIT_REPLY_BYTES);
 }
 
 /* ------------------------------------------------------------------------- */
@@ -921,5 +1009,6 @@ int main(void)
     test_tc_alc_625_a_measured_passenger_weight_is_kept_after_the_elevator_empties();
     test_tc_alc_626_a_request_within_eps_before_the_departure_stood_in_its_line();
     test_tc_alc_627_a_new_passenger_beyond_the_open_trips_limit_fits_the_scratch();
+    test_tc_alc_628_the_largest_predict_page_fits_the_reply_limit();
     return ctest_result();
 }

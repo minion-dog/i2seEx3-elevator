@@ -330,7 +330,7 @@ static void test_tc_alc_404_info(void)
     sprintf(expected,
             "{\"type\":\"info\",\"body\":{\"core\":%d,\"build\":\"%s\",\"method\":\"nearest_elevator\","
             "\"limits\":{\"elevators\":16,\"floors\":128,\"open_trips\":512,\"line_bytes\":16384,"
-            "\"reply_bytes\":4096,\"id_bytes\":31,\"predict_page\":64},"
+            "\"reply_bytes\":4096,\"id_bytes\":31,\"predict_page\":8},"
             "\"counters\":{\"contradictions\":0,\"early_replays\":0,\"play_overruns\":0,\"events\":0,\"visits\":0},"
             "\"memory\":{\"allocator_bytes\":%lu,\"free_heap\":null,\"min_free_stack\":null},"
             "\"timing\":{\"last_request_us\":null,\"worst_request_us\":null}}}",

@@ -238,7 +238,7 @@ def test_tc_twn_4_config_request_info_on_the_contract_example() -> None:
         "line_bytes": 16384,
         "reply_bytes": 4096,
         "id_bytes": 31,
-        "predict_page": 64,
+        "predict_page": 8,
     }
     assert info["counters"] == dict.fromkeys(
         ("contradictions", "early_replays", "play_overruns", "events", "visits"), 0

@@ -1,0 +1,368 @@
+"""Tests for sim/scenario.py, scenarios/scenario.schema.json and the scenario files of scenarios/.
+
+Our scenario file (BUILD_SPEC section 9) names a class config, a request list (stored or generated),
+the passenger weight and the elevators out of service. Our own code checks it; the JSON Schema says the
+same for readers, and a test holds the two together on a list of broken files. The demo set and the
+fixed comparison set of PLAN M2b are checked here too: every file loads, the comparison set expands to
+40 scenarios, and the demo scenarios do what they are for (the by-hand times, the overload share).
+The generator's own tests go on from TC-GEN-14 in tests/test_generator.py.
+
+Run: python -m pytest tests/test_scenario.py
+"""
+
+import copy
+import json
+from pathlib import Path
+from typing import Any
+
+import helpers
+import pytest
+
+from allocator.twin.protocol import TwinAllocator
+from sim import contract_io, engine, generator, scenario
+from sim.elevator_machine import IDLE
+from sim.link import CallableTransport, WireAllocator
+from sim.recording import Recording
+
+# ---------------------------------------------------------------------------
+# CONSTANTS
+# ---------------------------------------------------------------------------
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCENARIOS = REPO_ROOT / "scenarios"
+SCHEMA_PATH = SCENARIOS / "scenario.schema.json"
+DEMO_SET = (  # the demo set of BUILD_SPEC section 9
+    "byhand_4_floors",
+    "video_4_floors",
+    "check_7_floors",
+    "office_morning",
+    "office_lunch",
+    "office_afternoon",
+    "office_mixed",
+    "tower_outage",
+    "tower_overload",
+)
+NEAREST = "nearest_elevator"  # the method that exists before Least added time
+OVERLOAD_SHARE = 0.20  # tower_overload: at least this share of passengers meets a full elevator (PLAN M2b)
+RARELY_FULL_SHARE = 0.05  # office scenarios: at most this share of passengers meets a full elevator
+BUSY_SHARE = 0.5  # office scenarios: some elevator is busy (not idle) at least this share of the run
+GOOD: dict[str, Any] = {  # a scenario that loads: the by-hand building with its stored list
+    "name": "a_test",
+    "title": {"he": "בדיקה", "en": "A test"},
+    "config": "byhand_4_floors.config.json",
+    "requests": "byhand_4_floors.requests.csv",
+}
+TRAFFIC: dict[str, Any] = {"profile": "mixed", "requests": 20, "mean_gap_s": 5.0, "seed": 3}
+BYHAND_ANSWERS = ("E1", "E2", "E1")  # who takes R1, R2, R3 (Nearest elevator; scenarios/README.md)
+BYHAND_TIMES = (  # (id, ASSIGN, PICKUP, DROPOFF) in seconds, as worked out in scenarios/README.md
+    ("R1", 1.0, 3.0, 18.0),
+    ("R2", 2.0, 4.0, 13.0),
+    ("R3", 6.5, 10.0, 18.0),
+)
+BYHAND_STOPS = (  # (elevator, floor, arrive, doors open, closing start, closed, off, on), seconds,
+    ("E1", 0, 1.0, 3.0, 4.0, 6.0, 0, 1),  # in the order the doors closed
+    ("E2", 3, 2.0, 4.0, 5.0, 7.0, 0, 1),
+    ("E1", 1, 8.0, 10.0, 11.0, 13.0, 0, 1),
+    ("E2", 0, 11.0, 13.0, 14.0, 16.0, 1, 0),
+    ("E1", 3, 16.0, 18.0, 20.0, 22.0, 2, 0),
+)
+
+
+def changed(base: dict[str, Any], **change: Any) -> dict[str, Any]:
+    """Returns a deep copy of a scenario object with some keys set; a value None removes the key.
+
+    base: the object. change: key -> new value.
+    """
+    obj = copy.deepcopy(base)
+    for key, value in change.items():
+        if value is None:
+            del obj[key]
+        else:
+            obj[key] = value
+    return obj
+
+
+# Broken scenario objects that the schema can see too: (label, object, a word the message must hold).
+SHAPE_BROKEN: list[tuple[str, dict[str, Any], str]] = [
+    ("unknown key", changed(GOOD, colour="red"), 'unknown key "colour"'),
+    ("no config", changed(GOOD, config=None), '"config" is missing'),
+    ("no title", changed(GOOD, title=None), '"title" is missing'),
+    ("no name", changed(GOOD, name=None), '"name" is missing'),
+    ("title without he", changed(GOOD, title={"en": "A test"}), '"he" is missing'),
+    ("name with a space", changed(GOOD, name="a test"), "name"),
+    ("both lists", changed(GOOD, traffic=TRAFFIC), 'exactly one of "requests" and "traffic"'),
+    ("neither list", changed(GOOD, requests=None), 'exactly one of "requests" and "traffic"'),
+    ("unknown profile", changed(GOOD, requests=None, traffic={**TRAFFIC, "profile": "evening"}), "profile"),
+    ("traffic without seed", changed(GOOD, requests=None, traffic=changed(TRAFFIC, seed=None)), '"seed"'),
+    ("traffic gap 0", changed(GOOD, requests=None, traffic={**TRAFFIC, "mean_gap_s": 0}), "mean_gap_s"),
+    ("share above 1", changed(GOOD, requests=None, traffic={**TRAFFIC, "entry_share": 2}), "entry_share"),
+    ("count 0", changed(GOOD, requests=None, traffic={**TRAFFIC, "requests": 0}), "traffic.requests"),
+    ("weight as text", changed(GOOD, passenger_weight_kg="80"), "passenger_weight_kg"),
+    ("weight 0", changed(GOOD, passenger_weight_kg=0), "passenger_weight_kg"),
+    ("out of service not a list", changed(GOOD, out_of_service="E1"), "out_of_service"),
+    ("out of service twice", changed(GOOD, out_of_service=["E1", "E1"]), "twice"),
+]
+# Broken scenario objects that only our code can see: they need the config or the request list.
+CONTENT_BROKEN: list[tuple[str, dict[str, Any], str]] = [
+    (
+        "unknown elevator",
+        changed(GOOD, out_of_service=["E9"]),
+        'out_of_service: the building has no elevator "E9"',
+    ),
+    ("nobody serves a request", changed(GOOD, out_of_service=["E1", "E2"]), "no elevator in service"),
+    ("elevator too weak", changed(GOOD, passenger_weight_kg=700), "passenger_weight_kg"),
+    ("no such config", changed(GOOD, config="nowhere.config.json"), "config"),
+    ("no such list", changed(GOOD, requests="nowhere.requests.csv"), "requests"),
+]
+
+# ---------------------------------------------------------------------------
+# HELPERS
+# ---------------------------------------------------------------------------
+
+
+def schema_validator() -> Any:
+    """Returns a draft 2020-12 validator of our scenario schema; skips the test without jsonschema."""
+    jsonschema = pytest.importorskip("jsonschema")
+    schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+    jsonschema.Draft202012Validator.check_schema(schema)
+    return jsonschema.Draft202012Validator(schema)
+
+
+def run_nearest(loaded: scenario.Scenario) -> Recording:
+    """Runs a scenario through the engine with the twin's Nearest elevator; returns the recording."""
+    allocator = WireAllocator(CallableTransport(TwinAllocator().handle_line))
+    settings = scenario.run_settings(loaded, NEAREST)
+    recording = engine.run(loaded.config, loaded.requests, settings, allocator)
+    allocator.close()
+    return recording
+
+
+def run_seeded(loaded: scenario.Scenario, seed: int) -> Recording:
+    """Runs a scenario with a scripted allocator that picks a fitting elevator at random (tests/helpers)."""
+    return engine.run(loaded.config, loaded.requests, scenario.run_settings(loaded), helpers.Seeded(seed))
+
+
+def met_a_full_elevator(recording: Recording) -> float:
+    """Returns the share of passengers who were left behind at least once. recording: a finished run."""
+    passengers: set[str] = set()
+    left: set[str] = set()
+    for p in recording.passengers:
+        passengers.add(p.first_id)
+        if p.left_s is not None:
+            left.add(p.first_id)
+    return len(left) / len(passengers)
+
+
+# ---------------------------------------------------------------------------
+# TESTS: the files of scenarios/
+# ---------------------------------------------------------------------------
+
+
+def test_tc_gen_1_every_scenario_file_loads_and_the_demo_set_is_complete() -> None:
+    """TC-GEN-1: every *.scenario.json loads; its name is its file name; it has a Hebrew and an English
+    title; the nine scenarios of the demo set (BUILD_SPEC 9) are all there."""
+    names: list[str] = []
+    for path in scenario.scenario_files(SCENARIOS):
+        loaded = scenario.load_scenario(path)
+        assert path.name == loaded.name + scenario.SCENARIO_SUFFIX
+        assert any("֐" <= letter <= "׿" for letter in loaded.title["he"]), loaded.title
+        assert loaded.title["en"] != ""
+        assert len(loaded.requests) > 0
+        names.append(loaded.name)
+    for name in DEMO_SET:
+        assert name in names, name
+
+
+def test_tc_gen_2_every_scenario_file_passes_the_schema() -> None:
+    """TC-GEN-2: the schema is a valid draft 2020-12 schema, and every scenario file passes it."""
+    validator = schema_validator()
+    paths = scenario.scenario_files(SCENARIOS)
+    assert len(paths) >= len(DEMO_SET)
+    for path in paths:
+        errors = list(validator.iter_errors(json.loads(path.read_text(encoding="utf-8"))))
+        assert errors == [], (path.name, [error.message for error in errors])
+
+
+@pytest.mark.parametrize(("label", "obj", "word"), SHAPE_BROKEN + CONTENT_BROKEN)
+def test_tc_gen_3_a_broken_scenario_is_refused_and_the_message_names_the_key(
+    label: str, obj: dict[str, Any], word: str
+) -> None:
+    """TC-GEN-3: each broken scenario of step 1 (unknown key, missing key, both or neither list, unknown
+    profile, unknown elevator, a request nobody in service serves, an elevator too weak) is refused."""
+    with pytest.raises(scenario.ScenarioError) as caught:
+        scenario.parse_scenario(obj, SCENARIOS, "test.scenario.json")
+    assert word in str(caught.value), (label, str(caught.value))
+    assert str(caught.value).startswith("test.scenario.json"), label
+
+
+def test_tc_gen_4_a_file_that_is_not_json_is_refused_with_its_name(tmp_path: Path) -> None:
+    """TC-GEN-4: a file that is not JSON, or writes a key twice, is refused; the message names the file."""
+    broken = tmp_path / "broken.scenario.json"
+    broken.write_text('{"name": "broken",', encoding="utf-8")
+    with pytest.raises(scenario.ScenarioError, match="broken.scenario.json"):
+        scenario.load_scenario(broken)
+    twice = tmp_path / "twice.scenario.json"
+    twice.write_text('{"name": "a", "name": "b"}', encoding="utf-8")
+    with pytest.raises(scenario.ScenarioError, match="twice"):
+        scenario.load_scenario(twice)
+
+
+def test_tc_gen_5_our_code_and_the_schema_agree_on_broken_files() -> None:
+    """TC-GEN-5: the schema refuses every shape-broken object our code refuses, and accepts the good one;
+    the content-broken ones need the config or the list, so only our code can refuse them."""
+    validator = schema_validator()
+    assert list(validator.iter_errors(GOOD)) == []
+    scenario.parse_scenario(GOOD, SCENARIOS, "good.scenario.json")
+    for label, obj, _word in SHAPE_BROKEN:
+        assert list(validator.iter_errors(obj)) != [], label
+    for label, obj, _word in CONTENT_BROKEN:
+        assert list(validator.iter_errors(obj)) == [], label
+
+
+# ---------------------------------------------------------------------------
+# TESTS: the comparison set (PLAN M2b, "First")
+# ---------------------------------------------------------------------------
+
+
+def test_tc_gen_6_the_comparison_set_expands_to_40_scenarios_that_all_load() -> None:
+    """TC-GEN-6: 2 buildings x 4 profiles x 5 seeds, in that order; names unique; every one passes the
+    schema and loads with 200 generated requests."""
+    expanded = scenario.expand_comparison_set(scenario.COMPARISON_SET)
+    assert len(expanded) == 40
+    order = [(obj["config"], obj["traffic"]["profile"], obj["traffic"]["seed"]) for obj in expanded]
+    expected = []
+    for config in ("ariel_tower.config.json", "tower_20_floors.config.json"):
+        for profile in generator.PROFILES:
+            for seed in (1, 2, 3, 4, 5):
+                expected.append((config, profile, seed))
+    assert order == expected
+    assert len({obj["name"] for obj in expanded}) == 40
+    loaded = scenario.load_comparison_set(scenario.COMPARISON_SET)
+    assert [item.name for item in loaded] == [obj["name"] for obj in expanded]
+    for item in loaded:
+        assert len(item.requests) == 200
+        assert item.traffic is not None
+    validator = schema_validator()
+    for obj in expanded:
+        assert list(validator.iter_errors(obj)) == [], obj["name"]
+
+
+def test_tc_gen_7_the_loads_follow_the_one_written_rule() -> None:
+    """TC-GEN-7: every expanded scenario's mean gap is the rule's: 300 s / (load x elevators in service);
+    the rule is written in the file's note and in scenarios/README.md."""
+    definition = json.loads(scenario.COMPARISON_SET.read_text(encoding="utf-8"))
+    load = definition["load_per_elevator_per_5_min"]
+    assert f"{load} requests per elevator in service per 5 minutes" in definition["note"]
+    readme = (SCENARIOS / "README.md").read_text(encoding="utf-8")
+    assert f"{load} requests per elevator in service per 5 minutes" in readme
+    for item in scenario.load_comparison_set(scenario.COMPARISON_SET):
+        assert item.traffic is not None
+        working = len(item.config.building.elevators) - len(item.out_of_service)
+        assert item.traffic.mean_gap_s == generator.mean_gap_for_load(load, working), item.name
+
+
+# ---------------------------------------------------------------------------
+# TESTS: what the loader gives the engine
+# ---------------------------------------------------------------------------
+
+
+def test_tc_gen_8_the_defaults_and_the_settings_the_engine_gets() -> None:
+    """TC-GEN-8: no weight means 80 kg, no out_of_service means none; run_settings carries the name, the
+    titles, the weight, the outages and the method."""
+    loaded = scenario.parse_scenario(GOOD, SCENARIOS, "good.scenario.json")
+    assert loaded.passenger_weight_kg == 80.0
+    assert loaded.out_of_service == ()
+    assert loaded.building == "byhand_4_floors"
+    outage = scenario.load_scenario(SCENARIOS / "tower_outage.scenario.json")
+    settings = scenario.run_settings(outage, NEAREST)
+    assert settings.out_of_service == ("E2",)
+    assert settings.method == NEAREST
+    assert settings.scenario_name == "tower_outage"
+    assert settings.scenario_title == outage.title
+    assert settings.passenger_weight_kg == outage.passenger_weight_kg
+
+
+def test_tc_gen_9_a_stored_list_is_read_and_a_traffic_block_is_generated() -> None:
+    """TC-GEN-9: a stored list is the file read by the class reader; a traffic block is the generator's
+    list for exactly its settings, elevators out of service included."""
+    byhand = scenario.load_scenario(SCENARIOS / "byhand_4_floors.scenario.json")
+    stored = contract_io.read_requests(SCENARIOS / "byhand_4_floors.requests.csv", byhand.config)
+    assert byhand.requests == stored
+    assert byhand.traffic is None
+    for name in ("office_morning", "tower_outage"):
+        loaded = scenario.load_scenario(SCENARIOS / f"{name}.scenario.json")
+        traffic = loaded.traffic
+        assert traffic is not None
+        made = generator.generate_requests(
+            loaded.config,
+            traffic.profile,
+            traffic.count,
+            traffic.mean_gap_s,
+            traffic.entry_share,
+            traffic.seed,
+            loaded.out_of_service,
+        )
+        assert loaded.requests == made, name
+
+
+# ---------------------------------------------------------------------------
+# TESTS: the demo scenarios do what they are for
+# ---------------------------------------------------------------------------
+
+
+def test_tc_gen_10_the_by_hand_scenario_gives_the_round_times_of_the_readme() -> None:
+    """TC-GEN-10: byhand_4_floors with Nearest elevator: R1 and R3 ride E1, R2 rides E2; every time is the
+    round number worked out by hand in scenarios/README.md, and so is every stop."""
+    loaded = scenario.load_scenario(SCENARIOS / "byhand_4_floors.scenario.json")
+    recording = run_nearest(loaded)
+    found = [(p.id, p.t_req, p.pickup_s, p.dropoff_s) for p in recording.passengers]
+    assert found == list(BYHAND_TIMES)
+    assert tuple(p.elevator for p in recording.passengers) == BYHAND_ANSWERS
+    stops = [
+        (s.elevator, s.floor, s.arrive_s, s.open_s, s.closing_s, s.closed_s, s.off, s.on)
+        for s in recording.stops
+    ]
+    assert stops == list(BYHAND_STOPS)
+    assert recording.end_time_s == 22.0
+
+
+def test_tc_gen_11_in_tower_overload_at_least_20_percent_meet_a_full_elevator() -> None:
+    """TC-GEN-11: tower_overload with a scripted allocator that spreads the passengers at random: at least
+    20% of the passengers are left behind at least once (PLAN M2b), on three seeds of the allocator."""
+    loaded = scenario.load_scenario(SCENARIOS / "tower_overload.scenario.json")
+    for seed in (1, 2, 3):
+        assert met_a_full_elevator(run_seeded(loaded, seed)) >= OVERLOAD_SHARE, seed
+
+
+@pytest.mark.parametrize("name", ["office_morning", "office_lunch", "office_afternoon", "office_mixed"])
+def test_tc_gen_12_the_office_scenarios_are_busy_but_rarely_full(name: str) -> None:
+    """TC-GEN-12: each office scenario with Nearest elevator: at most 5% of the passengers meet a full
+    elevator, and an elevator is busy (not idle) for at least half of the run. In ariel_tower only E1
+    reaches floors 1 to 9 and the parking floors, so E1 is the busy one."""
+    loaded = scenario.load_scenario(SCENARIOS / f"{name}.scenario.json")
+    assert len(loaded.requests) == 200
+    recording = run_nearest(loaded)
+    assert met_a_full_elevator(recording) <= RARELY_FULL_SHARE
+    busiest = 0.0
+    for track in recording.tracks:
+        busy_s = 0.0
+        for piece in track:
+            if piece.kind != IDLE:
+                busy_s += piece.t1 - piece.t0
+        busiest = max(busiest, busy_s / recording.end_time_s)
+    assert busiest >= BUSY_SHARE
+
+
+def test_tc_gen_13_the_small_scenarios_have_their_size_and_move_both_elevators() -> None:
+    """TC-GEN-13: video_4_floors has about 12 requests over about 90 s, check_7_floors about 25; in a run
+    with Nearest elevator both elevators carry passengers in each."""
+    video = scenario.load_scenario(SCENARIOS / "video_4_floors.scenario.json")
+    assert 10 <= len(video.requests) <= 14
+    assert 75.0 <= video.requests[-1].time_s - video.requests[0].time_s <= 100.0
+    check = scenario.load_scenario(SCENARIOS / "check_7_floors.scenario.json")
+    assert 22 <= len(check.requests) <= 28
+    for loaded in (video, check):
+        recording = run_nearest(loaded)
+        for elevator in recording.elevators:
+            carried = [stop for stop in recording.stops if stop.elevator == elevator.id and stop.on > 0]
+            assert len(carried) > 0, (loaded.name, elevator.id)

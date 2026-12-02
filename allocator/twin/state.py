@@ -23,7 +23,7 @@ LIMIT_OPEN_TRIPS = 512  # passengers who were assigned and have not arrived yet
 LIMIT_LINE_BYTES = 16384  # bytes in one message line, its newline included
 LIMIT_REPLY_BYTES = 4096  # bytes in one reply line, its newline included
 LIMIT_ID_BYTES = 31  # bytes in an elevator id, a request id or a name of ours
-LIMIT_PREDICT_PAGE = 64  # trips in one `predict` reply
+LIMIT_PREDICT_PAGE = 8  # trips in one `predict` reply: the first page fits LIMIT_REPLY_BYTES
 LIMIT_NUMBER_BYTES = 63  # bytes in the text of one number
 
 TIME_MIN_S = 0.0  # a moment of the run, in seconds since its start

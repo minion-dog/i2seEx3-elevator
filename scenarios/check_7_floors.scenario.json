@@ -1,0 +1,6 @@
+{
+  "name": "check_7_floors",
+  "title": {"he": "שבע קומות, בדיקה בעין", "en": "Seven floors, a check by eye"},
+  "config": "check_7_floors.config.json",
+  "requests": "check_7_floors.requests.csv"
+}

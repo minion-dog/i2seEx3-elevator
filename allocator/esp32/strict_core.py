@@ -7,8 +7,9 @@ Run: not by hand; `pio run -d allocator/esp32 -e esp32` uses it, and so does the
 """
 
 import os
+from typing import Any
 
-Import("env")  # noqa: F821  (PlatformIO gives every extra script this function)
+Import("env")  # type: ignore[name-defined]  # noqa: F821  (PlatformIO gives every extra script this function)
 
 # The same list as STRICT_FLAGS + FRAME_FLAG in tools/c_build.py: one rule set on the PC and the chip.
 STRICT_FLAGS = [
@@ -20,10 +21,10 @@ STRICT_FLAGS = [
     "-Wfloat-conversion",
     "-Wframe-larger-than=512",  # no big arrays on the stack: the loop task's stack is 8 KB (D18)
 ]
-CORE_DIR = os.path.normpath(os.path.join(env.subst("$PROJECT_DIR"), "..", "core"))  # noqa: F821
+CORE_DIR = os.path.normpath(os.path.join(env.subst("$PROJECT_DIR"), "..", "core"))  # type: ignore[name-defined]  # noqa: F821
 
 
-def strict_core(build_env, node):
+def strict_core(build_env: Any, node: Any) -> Any:
     """Returns the object to build for one source file, with the strict flags when it is a core .c file.
 
     build_env: PlatformIO's build environment. node: the source file, as SCons sees it.
@@ -36,4 +37,4 @@ def strict_core(build_env, node):
     return build_env.Object(node, CCFLAGS=build_env["CCFLAGS"] + STRICT_FLAGS)
 
 
-env.AddBuildMiddleware(strict_core)  # noqa: F821
+env.AddBuildMiddleware(strict_core)  # type: ignore[name-defined]  # noqa: F821

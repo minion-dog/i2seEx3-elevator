@@ -27,7 +27,10 @@ recorded (who boarded when, who was left behind when, the stops). P2 runs a seco
 answer, with only the requests so far and the same answers, and compares the forecast with it. Both also
 run on mixed elevators with doors that open in no time, with seeded random answers in place of Nearest
 elevator (so that passengers are given to elevators in the middle of a stop), and with passengers of 120
-and 60 kg; P2 asserts that the twin's counters stay 0.
+and 60 kg; P2 asserts that the twin's counters stay 0. P1 asks its forecast at a departure only when no
+other elevator event follows within EPS, as a run asks after a response. P2 skips, and counts, the
+forecasts made before the allocator's first weight measurement when the passengers do not weigh 80 kg
+(D47); TC-X-10 runs 30 seeds of 120 kg passengers under that rule.
 The long cases carry @pytest.mark.slow.
 
 Run: python -m pytest tests/test_parity.py
@@ -98,6 +101,8 @@ MUTATION_BYTES = b'0123456789-+.eE"{}[],: \\tx\x00\xff\r'  # bytes a mutation pu
 PROBE_TIME_S = 1000000.0  # the valid request at the end of a mutated stream comes this late, seconds
 MIXED = Path("mixed")  # stands for a seeded random building of mixed elevators (mixed_building())
 HEAVY_KG = 120.0  # the passenger weight of check P8, kilograms
+HEAVY_SEEDS = range(100, 130)  # the seeds of the heavy P2 sweep (TC-X-10)
+HEAVY_REQUESTS = 20  # requests of one run of that sweep
 LIGHT_KG = 60.0  # a passenger lighter than the allocator's first guess of 80 kg, kilograms
 MIXED_FLOORS = (8, 16)  # the fewest and the most floors of a mixed building
 EDGE_NUMBERS = (  # numbers a mutation puts in place of a number: ranges, signs, subnormals, long digits
@@ -406,21 +411,27 @@ def truth_differences(
 
     config: the building. requests: the request list. weight_kg: the passenger weight of the run, kg.
     Returns the differences in plain words, and counts: departures, next door-openings compared,
-    passengers left behind, and the twin's counters at the end.
+    departures with another elevator's event within EPS after them (same_instant), passengers left behind,
+    and the twin's counters at the end.
     The truth comes from the run's records: a passenger rides at a departure when it was picked up by then
     and not dropped off; it waits when its request was handled before, and it was neither picked up nor
     released as left behind by then. The forecast of the elevator's next door-opening (asked at the
-    departure) must be the next stop of the run, when no request for that elevator comes before it.
+    departure) must be the next stop of the run, when no request for that elevator comes before it. It
+    is asked only when the departure is the last event of its instant: a run asks after a response, which
+    comes after every elevator event within EPS; asked earlier, a stop that ends a hair after now would
+    count as an early replay.
     """
     twin = TwinAllocator()
-    seen: list[tuple[int, float, list[int], list[int], dict[str, Any]]] = []
+    seen: list[tuple[int, float, list[int], list[int], dict[str, Any] | None]] = []
 
     def at_departure(world: engine.World, machine: ElevatorMachine) -> None:
         """Keeps the model's riders, waiting passengers and forecast of one elevator at its departure."""
         e = world.machines.index(machine)
         riders = [item.trip.number for item in twin.a.trips if item.elevator == e and item.riding]
         waiting = [item.trip.number for item in twin.a.trips if item.elevator == e and not item.riding]
-        forecast = json.loads(twin.handle_line(PREDICT_LINE))["body"]["elevators"][e]
+        forecast = None
+        if min(item.next_time for item in world.machines) > world.time_s + EPS:
+            forecast = json.loads(twin.handle_line(PREDICT_LINE))["body"]["elevators"][e]
         seen.append((e, world.time_s, sorted(riders), sorted(waiting), forecast))
 
     world, _ = helpers.run_twin(
@@ -430,6 +441,7 @@ def truth_differences(
     stops = world.recording.stops
     found: list[str] = []
     compared = 0
+    same_instant = 0
     for e, td, riders, waiting, forecast in seen:
         name = config.building.elevators[e].id
         mine = [p for p in trips if p.elevator_id == name]
@@ -439,6 +451,9 @@ def truth_differences(
         )
         if (riders, waiting) != (true_riders, true_waiting):
             found.append(f"{name} at {td}: model {riders} / {waiting}, truth {true_riders} / {true_waiting}")
+        if forecast is None:
+            same_instant += 1
+            continue
         asked = [p.t_req for p in mine if p.t_req >= td]
         first_ask = min(asked, default=math.inf)
         later = [stop for stop in stops if stop.elevator == name and stop.open_s > td + EPS]
@@ -460,12 +475,29 @@ def truth_differences(
     counts = {
         "departures": len(seen),
         "compared": compared,
+        "same_instant": same_instant,
         "left_behind": sum(stop.left for stop in stops),
         "contradictions": twin.a.counters.contradictions,
         "early_replays": twin.a.counters.early_replays,
         "play_overruns": twin.a.counters.play_overruns,
     }
     return found, counts
+
+
+class WeighingTwin(TwinAllocator):
+    """The twin, noting at every forecast (the first `predict` page) the passenger weight its copies use."""
+
+    def __init__(self) -> None:
+        """Makes a twin with no config; weights_kg: one weight per forecast so far, in kilograms."""
+        super().__init__()
+        self.weights_kg: list[float] = []
+
+    def handle_line(self, line: str) -> str:
+        """Returns the twin's reply to one line; at a forecast, notes the weight. line: the message line."""
+        reply = super().handle_line(line)
+        if line == PREDICT_LINE:
+            self.weights_kg.append(self.a.passenger_kg)
+        return reply
 
 
 class SameAnswers(helpers.FirstFit):
@@ -485,7 +517,7 @@ class SameAnswers(helpers.FirstFit):
 
 def forecast_differences(
     config: SimConfig, requests: list[Request], weight_kg: float = engine.DEFAULT_WEIGHT_KG
-) -> tuple[list[str], int, dict[str, int]]:
+) -> tuple[list[str], int, int, dict[str, int]]:
     """Runs check P2 on one scenario at boarding std 0: every forecast against a second simulation.
 
     config: the building (std 0). requests: the request list. weight_kg: the passenger weight, kg.
@@ -493,14 +525,19 @@ def forecast_differences(
     answers. Every time the forecast states must be that simulation's. A passenger left behind in the
     second simulation asks again there; such a request (numbered above i) may change its elevator's plan,
     so on that elevator only what was settled before it is compared.
-    Returns the differences in plain words, how many times were compared, and the twin's counters at
-    the end (contradictions, early_replays, play_overruns).
+    P2 holds for 80 kg passengers, and for any weight from the allocator's first weight measurement on
+    (D47): a forecast made while the allocator still assumes PASSENGER_KG for passengers of another
+    weight is not compared (only its list of open trips is), and is counted as unweighed.
+    Returns the differences in plain words, how many times were compared, how many forecasts were
+    unweighed, and the twin's counters at the end (contradictions, early_replays, play_overruns).
     """
-    world, twin = helpers.run_twin(config, requests, ask_predict=True, passenger_weight_kg=weight_kg)
+    twin = WeighingTwin()
+    world, _ = helpers.run_twin(config, requests, ask_predict=True, twin=twin, passenger_weight_kg=weight_kg)
     answers = {p.request_id: p.elevator_id or "" for p in world.trips}
     numbers = {p.request_id: p.number for p in world.trips}
     found: list[str] = []
     compared = 0
+    unweighed = 0
     for i in range(1, len(world.trips) + 1):
         prediction = world.predicts[i - 1]
         assert isinstance(prediction, dict), f"no forecast after request {i}"
@@ -509,6 +546,9 @@ def forecast_differences(
         for p in world.trips[:i]:
             if not _done(p.dropoff_s, t_i) and not _done(p.left_s, t_i) and p.number not in listed:
                 found.append(f"after {i}: open trip {p.number} is not in the forecast")
+        if weight_kg != twin_state.PASSENGER_KG and twin.weights_kg[i - 1] == twin_state.PASSENGER_KG:
+            unweighed += 1
+            continue
         prefix = [rq for rq in requests if numbers[rq.request_id] <= i]
         settings = engine.RunSettings(passenger_weight_kg=weight_kg)
         second = engine.run(config, prefix, settings, SameAnswers(answers))
@@ -540,7 +580,7 @@ def forecast_differences(
         "early_replays": twin.a.counters.early_replays,
         "play_overruns": twin.a.counters.play_overruns,
     }
-    return found, compared, counters
+    return found, compared, unweighed, counters
 
 
 def _done(time_s: float | None, now: float) -> bool:
@@ -741,7 +781,10 @@ TRUTH_RUNS = [
     ("small_full_heavy_std_0", SMALL_TOWER, 0.0, "rush", "own", HEAVY_KG),
     ("small_full_heavy_std_0.3", SMALL_TOWER, 0.3, "rush", "own", HEAVY_KG),
     ("mixed_light_random_std_0", MIXED, 0.0, "rush", "random", LIGHT_KG),
+    ("mixed_light_same_instant_std_0", MIXED, 0.0, "rush", "own", LIGHT_KG),
 ]
+SAME_INSTANT_RUN = "mixed_light_same_instant_std_0"  # E2 leaves 1.4e-14 s before E1 (doors of no time)
+TRUTH_SEEDS = {SAME_INSTANT_RUN: (123, 60)}  # (seed, requests) of a run; the others: SEED, TRUTH_REQUESTS
 
 
 def _truth_requests(config: SimConfig, kind: str, seed: int) -> list[Request]:
@@ -751,8 +794,8 @@ def _truth_requests(config: SimConfig, kind: str, seed: int) -> list[Request]:
     return building_requests(config, seed, TRUTH_REQUESTS)
 
 
-QUICK_RUNS = ("example_std_0", "mixed_random_std_0", "example_1", "mixed_random_2")  # P1 and P2 runs
-# of the quick test run; the others are slow
+# The P1 and P2 runs of the quick test run; the others are slow.
+QUICK_RUNS = ("example_std_0", "mixed_random_std_0", SAME_INSTANT_RUN, "example_1", "mixed_random_2")
 
 
 def _answer_with(monkeypatch: pytest.MonkeyPatch, answers: str, seed: int) -> None:
@@ -782,16 +825,21 @@ def test_tc_x_5_the_model_equals_the_simulator_after_every_departure(
     passengers equal the simulator's, the next door-opening is forecast within 1e-6 s when no request for
     that elevator comes first, no contradiction, no play overrun, and no early replay at std 0. Also on
     mixed elevators with doors that open in no time, with seeded random answers (passengers given to
-    elevators in the middle of a stop), and with passengers of 120 and 60 kg."""
-    _answer_with(monkeypatch, answers, SEED)
-    config = building(path, std)
-    found, counts = truth_differences(config, _truth_requests(config, kind, SEED), weight_kg)
+    elevators in the middle of a stop), and with passengers of 120 and 60 kg. The stored case of seed 123
+    has a departure a hair (1.4e-14 s) before another elevator's: its forecast is not asked there (the
+    harness asks only after the last event of an instant, as a run does after a response)."""
+    seed, count = TRUTH_SEEDS.get(name, (SEED, TRUTH_REQUESTS))
+    _answer_with(monkeypatch, answers, seed)
+    config = building(path, std, seed)
+    found, counts = truth_differences(config, _truth_requests(config, kind, seed)[:count], weight_kg)
     print(name, counts)
     assert found == [], "\n".join(found[:20])
     assert counts["contradictions"] == 0 and counts["play_overruns"] == 0
     if std == 0.0:
         assert counts["early_replays"] == 0
-    assert counts["departures"] >= TRUTH_REQUESTS / 2 and counts["compared"] >= TRUTH_REQUESTS / 4
+    assert counts["departures"] >= count / 2 and counts["compared"] >= count / 4
+    if name == SAME_INSTANT_RUN:
+        assert counts["same_instant"] >= 1
     if kind == "rush":
         assert counts["left_behind"] >= 1  # the load really filled elevators
 
@@ -840,16 +888,38 @@ def test_tc_x_6_every_forecast_equals_a_simulation_of_the_requests_so_far(
     and DROPOFF of every open trip that a second simulation of the requests so far gives, within 1e-6 s;
     a passenger the forecast leaves behind has null times, and is left behind there too. The twin's
     counters stay 0: no contradiction, no early replay, no play overrun. Also on mixed elevators with
-    doors that open in no time, with seeded random answers, and with passengers of 120 and 60 kg."""
+    doors that open in no time and with seeded random answers. P2 holds for 80 kg passengers, and for
+    any weight from the allocator's first weight measurement on (D47): with passengers of 120 or 60 kg
+    the forecasts made before it are only counted (unweighed, printed), never 0 of them and never all."""
     _answer_with(monkeypatch, answers, seed)
     config = building(path, 0.0, seed)
     count = FORECAST_REQUESTS[0] + seed * (FORECAST_REQUESTS[1] - FORECAST_REQUESTS[0]) // 4
     requests = _truth_requests(config, kind, seed)[:count]
-    found, compared, counters = forecast_differences(config, requests, weight_kg)
-    print(name, len(requests), "requests,", compared, "times compared,", counters)
+    found, compared, unweighed, counters = forecast_differences(config, requests, weight_kg)
+    print(name, len(requests), "requests,", compared, "times compared,", unweighed, "unweighed,", counters)
     assert found == [], "\n".join(found[:20])
     assert compared >= len(requests)
+    assert (unweighed > 0) == (weight_kg != twin_state.PASSENGER_KG) and unweighed < len(requests)
     assert counters == {"contradictions": 0, "early_replays": 0, "play_overruns": 0}
+
+
+@pytest.mark.slow
+def test_tc_x_10_heavy_passengers_are_forecast_right_from_the_first_measurement() -> None:
+    """TC-X-10: check P2 as D47 words it, on HEAVY_SEEDS (100 to 129): 120 kg passengers in a lobby rush
+    of HEAVY_REQUESTS on seeded mixed buildings, answered by the twin's own Nearest elevator, std 0. Every
+    forecast from the allocator's first weight measurement on equals the second simulation (seed 113 once
+    failed before it: "after 3: trip 3 on E2: pickup forecast 5.49, simulated None"); each run has
+    unweighed forecasts, but not only those, and the counters stay 0."""
+    unweighed_runs: list[int] = []
+    for seed in HEAVY_SEEDS:
+        config = mixed_building(seed, 0.0)
+        requests = lobby_rush(seed, HEAVY_REQUESTS, config.building.floors[-1])
+        found, compared, unweighed, counters = forecast_differences(config, requests, HEAVY_KG)
+        assert found == [], f"seed {seed}: " + "\n".join(found[:20])
+        assert 0 < unweighed < len(requests) and compared >= len(requests), seed
+        assert counters == {"contradictions": 0, "early_replays": 0, "play_overruns": 0}, seed
+        unweighed_runs.append(unweighed)
+    print("unweighed forecasts per seed:", unweighed_runs)
 
 
 # ---------------------------------------------------------------------------

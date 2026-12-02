@@ -455,7 +455,7 @@ def test_tc_x_45_a_side_that_drifts_is_named_with_its_file_and_name(tmp_path: Pa
     assert constant_differences(eps) == [f"{MACHINE_H}: EPS is 2e-09; {MOTION_PY} has 1e-09"]
     limit = patched(tmp_path / "e", LIMITS_H, "#define LIMIT_ELEVATORS 16 ", "#define LIMIT_ELEVATORS 17 ")
     assert limit_differences(limit) == [f"{LIMITS_H}: LIMIT_ELEVATORS is 17.0; {TWIN_STATE_PY} has 16"]
-    lacking = patched(tmp_path / "f", TWIN_STATE_PY, "LIMIT_PREDICT_PAGE = 64", "PREDICT_PAGE = 64")
+    lacking = patched(tmp_path / "f", TWIN_STATE_PY, "LIMIT_PREDICT_PAGE = 8", "PREDICT_PAGE = 8")
     assert limit_differences(lacking) == [
         f"{TWIN_STATE_PY} has no constant LIMIT_PREDICT_PAGE, which {LIMITS_H} defines"
     ]

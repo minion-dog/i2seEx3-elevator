@@ -12,11 +12,12 @@ Run: python -m pytest tests/test_model.py
 
 import json
 import math
+import re
 
 import helpers
 import pytest
 
-from allocator.twin import methods, model, protocol
+from allocator.twin import methods, model, protocol, state
 from allocator.twin.protocol import TwinAllocator
 from sim import contract_io
 from sim.model import Request, SimConfig, StateReport, Trip
@@ -36,6 +37,11 @@ AWAY = 2.0  # seconds well after an event, so that no tie decides a case
 PRINTED = 1e-4  # how close a time must be to a value of 4.5 written with 4 decimals, seconds
 TWO_DECIMALS = 0.005  # how close a time must be to a value of 4.5 written with 2 decimals, seconds
 TRUTH_S = 1e-6  # a forecast time and the simulated time agree within this many seconds (P2)
+PAGE = state.LIMIT_PREDICT_PAGE  # trips in one `predict` page
+SPACING = 8  # floors between two elevators' first floors in the largest building: 16 * 8 = 128 floors
+LONGEST_FLOAT_TEXT = "-2.2250738585072014e-308"  # 24 bytes: the longest repr (and %.17g) of a double
+LONGEST_WHOLE_TEXT = "-2147483648"  # 11 bytes: the longest whole number of a 32-bit long (the board's)
+TOKEN = re.compile(r'"[^"]*"|-?[0-9][-+.eE0-9]*')  # a string (kept as it is) or a number of a reply
 
 
 def _e1_only(max_persons: int = 13) -> SimConfig:
@@ -509,24 +515,25 @@ def test_tc_twn_39_thirteen_for_twelve_places_the_thirteenth_has_no_forecast() -
     assert row["pickup_s"] is None and row["dropoff_s"] is None
 
 
-def test_tc_twn_40_predict_comes_in_pages_of_64_with_the_elevators_on_the_first() -> None:
-    """TC-TWN-40: 70 open trips: the first page holds 64 and `next` 64, the second the other 6, `next`
-    null and no `elevators`; before a config `predict` is an error; a bad body is an error too."""
+def test_tc_twn_40_predict_comes_in_pages_with_the_elevators_on_the_first() -> None:
+    """TC-TWN-40: PAGE + 6 open trips: the first page holds PAGE (LIMIT_PREDICT_PAGE) and `next` points
+    behind them, the second holds the other 6 with `next` null and no `elevators`; before a config
+    `predict` is an error; a bad body is an error too."""
     twin = TwinAllocator()
     assert json.loads(twin.handle_line('{"type":"predict","body":{"from":0}}'))["type"] == "error"
     config = json.loads(helpers.EXAMPLE_PATH.read_text(encoding="utf-8"))
     assert json.loads(twin.handle_line(json.dumps({"type": "config", "body": config})))["type"] == "ack"
-    for index in range(70):
+    for index in range(PAGE + 6):
         body = {"request_id": f"R{index}", "time_s": 1.0, "src": 0, "dst": 5}
         assert (
             json.loads(twin.handle_line(json.dumps({"type": "request", "body": body})))["type"] == "response"
         )
     first = json.loads(twin.handle_line('{"type":"predict","body":{"from":0}}'))
     assert first["type"] == "prediction"
-    assert len(first["body"]["trips"]) == 64 and first["body"]["next"] == 64
-    assert [row["number"] for row in first["body"]["trips"]] == list(range(1, 65))
+    assert len(first["body"]["trips"]) == PAGE and first["body"]["next"] == PAGE
+    assert [row["number"] for row in first["body"]["trips"]] == list(range(1, PAGE + 1))
     assert len(first["body"]["elevators"]) == 2 and first["body"]["time_s"] == 1.0
-    second = json.loads(twin.handle_line('{"type":"predict","body":{"from":64}}'))
+    second = json.loads(twin.handle_line(json.dumps({"type": "predict", "body": {"from": PAGE}})))
     assert len(second["body"]["trips"]) == 6 and second["body"]["next"] is None
     assert "elevators" not in second["body"]
     for bad in ('{"from":-1}', '{"from":0.5}', '{"from":true}', "{}", '{"from":0,"x":1}'):
@@ -644,3 +651,52 @@ def test_tc_twn_47_lighter_passengers_are_forecast_by_their_measured_weight() ->
         assert row["pickup_s"] == pytest.approx(p.pickup_s, abs=TRUTH_S), p.number
         assert row["dropoff_s"] == pytest.approx(p.dropoff_s, abs=TRUTH_S), p.number
     assert twin.a.counters.early_replays == 0 and twin.a.counters.play_overruns == 0
+
+
+def _stretched(reply: str) -> int:
+    """Returns the length a reply line would have if every number in it took its longest text: a float
+    LONGEST_FLOAT_TEXT, a whole number LONGEST_WHOLE_TEXT. reply: the line; its strings hold no quote of
+    their own (ids cannot, rule V7)."""
+    length = len(reply)
+    for found in TOKEN.finditer(reply):
+        token = found.group(0)
+        if token.startswith('"'):
+            continue
+        longest = LONGEST_WHOLE_TEXT
+        if any(sign in token for sign in ".eE"):
+            longest = LONGEST_FLOAT_TEXT
+        length += len(longest) - len(token)
+    return length
+
+
+def test_tc_twn_48_the_largest_predict_page_fits_the_reply_limit() -> None:
+    """TC-TWN-48 (TC-ALC-628): the largest first `predict` page fits LIMIT_REPLY_BYTES, the one reply
+    buffer of the stand-in and of the board: 16 elevators with 31-byte ids over 128 floors, each at a stop
+    for the passengers waiting at its own floor (status at_stop, every time known), a full page with more
+    behind it, and every number counted at its longest text."""
+    raw = helpers.example_raw()
+    shape = raw["building"]["elevators"][0]
+    shape["boarding_time_s"]["std"] = 0.0
+    shape["floors"] = {"min": 0, "max": state.LIMIT_FLOORS - 1}
+    raw["building"]["floors"] = shape["floors"]
+    ids = [f"E{k:02d}".ljust(state.LIMIT_ID_BYTES, "x") for k in range(state.LIMIT_ELEVATORS)]
+    raw["building"]["elevators"] = [
+        dict(shape, id=ids[k], initial_floor=k * SPACING) for k in range(state.LIMIT_ELEVATORS)
+    ]
+    twin = TwinAllocator()
+    assert json.loads(twin.handle_line(json.dumps({"type": "config", "body": raw})))["type"] == "ack"
+    for index in range(state.LIMIT_ELEVATORS + PAGE):
+        k = index % state.LIMIT_ELEVATORS
+        body = {"request_id": f"R{index}", "time_s": 1.0, "src": k * SPACING, "dst": k * SPACING + 1}
+        assert json.loads(twin.handle_line(json.dumps({"type": "request", "body": body})))["body"] == {
+            "request_id": f"R{index}",
+            "elevator_id": ids[k],
+        }
+    line = twin.handle_line('{"type":"predict","body":{"from":0}}')
+    page = json.loads(line)["body"]
+    assert "null" not in line and len(page["trips"]) == PAGE
+    assert [row["riding"] for row in page["trips"]] == [False] * PAGE
+    assert [item["status"] for item in page["elevators"]] == ["at_stop"] * state.LIMIT_ELEVATORS
+    longest = _stretched(line) + 1  # the newline counts too
+    print(f"largest predict page: {longest} bytes; limit {state.LIMIT_REPLY_BYTES}")
+    assert longest <= state.LIMIT_REPLY_BYTES

@@ -123,7 +123,7 @@ def test_tc_alc_6_one_open_trip_more_than_the_limit_is_an_error() -> None:
 
 
 def test_tc_alc_8_tracked_model_tests_pass() -> None:
-    """TC-ALC-8: allocator/tests/test_model.c (TC-ALC-601 to 627): the tracked model and `predict`."""
+    """TC-ALC-8: allocator/tests/test_model.c (TC-ALC-601 to 628): the tracked model and `predict`."""
     output = run_c_test("test_model")
     assert "sizeof(Allocator) = " in output
 

@@ -1,0 +1,313 @@
+"""Tests for sim/generator.py: the traffic profiles that make request lists (PLAN M2b, BUILD_SPEC section 9).
+
+The generator draws from random.Random(seed) only, so the same arguments always give the same list, in
+any process. Each test names what it measures; the buildings are the ones of scenarios/. The numbering
+goes on from tests/test_scenario.py (TC-GEN-1 to TC-GEN-13 are there).
+
+Run: python -m pytest tests/test_generator.py
+"""
+
+import math
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from sim import contract_io, generator
+from sim.model import Request, SimConfig
+
+# ---------------------------------------------------------------------------
+# CONSTANTS
+# ---------------------------------------------------------------------------
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+SCENARIOS = REPO_ROOT / "scenarios"
+SEEDS = (1, 2, 3, 4, 5)  # the five seeds of every property test here
+COUNT = 120  # requests per generated list in the property tests
+BIG_COUNT = 1000  # requests when a share is measured (PLAN M2b: "1,000 requests")
+SHARE_POINTS = 0.05  # a measured share must be within 5 points of entry_share (PLAN M2b)
+ENTRY_SHARE = 0.85  # the entry share of the tests, as in the scenario files
+MEAN_GAP_S = 6.0  # the mean gap between two requests in the tests, seconds
+TICKS = 100  # request times are whole hundredths of a second
+BUILDINGS = (  # (config file, elevators out of service): the cases of the rule-6 test
+    ("ariel_tower", ()),  # E2 skips floors 1 to 9
+    ("ariel_tower", ("E1",)),  # only the elevator that skips floors is left
+    ("tower_20_floors", ("E2",)),  # four elevators, one out of service
+    ("check_7_floors", ()),
+)
+CHILD_PROGRAM = (  # what each child process runs: one generated list written to a file
+    "import sys\n"
+    "from sim import contract_io, generator\n"
+    "config = contract_io.load_config(sys.argv[1])\n"
+    "requests = generator.generate_requests(config, 'mixed', 300, 4.0, 0.85, 7, ('E2',))\n"
+    "contract_io.write_requests(sys.argv[2], requests)\n"
+)
+
+# ---------------------------------------------------------------------------
+# HELPERS
+# ---------------------------------------------------------------------------
+
+
+def building(name: str) -> SimConfig:
+    """Returns the config of one building of scenarios/. name: the file name without .config.json."""
+    return contract_io.load_config(SCENARIOS / f"{name}.config.json")
+
+
+def make(
+    name: str,
+    profile: str,
+    seed: int = 1,
+    count: int = COUNT,
+    entry_share: float = ENTRY_SHARE,
+    out_of_service: tuple[str, ...] = (),
+) -> list[Request]:
+    """Returns a generated list on one building of scenarios/ with the mean gap of these tests.
+
+    name: the building's file name without .config.json. profile, seed, count, entry_share,
+    out_of_service: passed on to generate_requests.
+    """
+    config = building(name)
+    return generator.generate_requests(config, profile, count, MEAN_GAP_S, entry_share, seed, out_of_service)
+
+
+def share(requests: list[Request], floors: tuple[int, ...], end: str) -> float:
+    """Returns the share of requests whose src (end "src") or dst (end "dst") is one of some floors."""
+    hits = 0
+    for request in requests:
+        floor = request.src
+        if end == "dst":
+            floor = request.dst
+        if floor in floors:
+            hits += 1
+    return hits / len(requests)
+
+
+# ---------------------------------------------------------------------------
+# TESTS
+# ---------------------------------------------------------------------------
+
+
+def test_tc_gen_14_the_same_seed_gives_the_same_list_and_another_seed_another() -> None:
+    """TC-GEN-14: two calls with the same arguments give equal lists; seed 2 gives a different list."""
+    for profile in generator.PROFILES:
+        first = make("ariel_tower", profile, seed=1)
+        again = make("ariel_tower", profile, seed=1)
+        other = make("ariel_tower", profile, seed=2)
+        assert first == again, profile
+        assert first != other, profile
+        assert len(first) == COUNT
+        assert [request.request_id for request in first] == [f"R{index + 1}" for index in range(COUNT)]
+
+
+def test_tc_gen_15_two_processes_with_other_hash_seeds_write_the_same_bytes(tmp_path: Path) -> None:
+    """TC-GEN-15: PYTHONHASHSEED 1 and 2 in two separate processes write byte-identical files (P7)."""
+    outputs: list[bytes] = []
+    for hash_seed in ("1", "2"):
+        target = tmp_path / f"requests_{hash_seed}.csv"
+        env = dict(os.environ)
+        env["PYTHONHASHSEED"] = hash_seed
+        config = str(SCENARIOS / "tower_20_floors.config.json")
+        command = [sys.executable, "-c", CHILD_PROGRAM, config, str(target)]
+        done = subprocess.run(command, cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, done.stderr
+        outputs.append(target.read_bytes())
+    assert outputs[0] == outputs[1]
+    assert outputs[0].count(b"\n") == 301  # the header and 300 rows
+
+
+@pytest.mark.parametrize("profile", generator.PROFILES)
+def test_tc_gen_16_times_rise_strictly_and_have_two_decimals(profile: str) -> None:
+    """TC-GEN-16: no two requests share a time, every time is whole hundredths, the first is after 0."""
+    for seed in SEEDS:
+        requests = make("tower_20_floors", profile, seed=seed)
+        assert requests[0].time_s > 0.0
+        for index, request in enumerate(requests):
+            ticks = round(request.time_s * TICKS)
+            assert request.time_s == ticks / TICKS, request
+            if index > 0:
+                assert request.time_s > requests[index - 1].time_s, request
+
+
+@pytest.mark.parametrize(("name", "out_of_service"), BUILDINGS)
+def test_tc_gen_17_every_trip_is_served_by_an_elevator_in_service(
+    name: str, out_of_service: tuple[str, ...], tmp_path: Path
+) -> None:
+    """TC-GEN-17: contract rule 6 and D12 on 4 profiles x 5 seeds: src != dst and an elevator in service
+    stops at both; the list survives write_requests and read_requests unchanged."""
+    config = building(name)
+    working = [elevator for elevator in config.building.elevators if elevator.id not in out_of_service]
+    for profile in generator.PROFILES:
+        for seed in SEEDS:
+            requests = make(name, profile, seed=seed, out_of_service=out_of_service)
+            for request in requests:
+                assert request.src != request.dst, request
+                served = [e for e in working if e.serves(request.src) and e.serves(request.dst)]
+                assert len(served) > 0, (profile, seed, request)
+            path = tmp_path / f"{name}_{profile}_{seed}.csv"
+            contract_io.write_requests(path, requests)
+            assert contract_io.read_requests(path, config) == requests
+
+
+def test_tc_gen_18_without_the_full_elevator_only_its_floors_are_used() -> None:
+    """TC-GEN-18: ariel_tower with E1 out of service: every trip is between floors that E2 serves."""
+    config = building("ariel_tower")
+    e2 = config.building.elevators[1]
+    for profile in generator.PROFILES:
+        for request in make("ariel_tower", profile, out_of_service=("E1",)):
+            assert e2.serves(request.src) and e2.serves(request.dst), (profile, request)
+
+
+def test_tc_gen_19_morning_trips_start_at_an_entry_floor_as_often_as_asked() -> None:
+    """TC-GEN-19: morning_up, 1,000 requests: the share that starts at an entry floor is within 5 points of
+    entry_share, and every other trip goes between floors above the lobby."""
+    config = building("tower_20_floors")
+    entries = generator.entry_floors(config.building)
+    for seed in SEEDS:
+        requests = make("tower_20_floors", "morning_up", seed=seed, count=BIG_COUNT)
+        assert abs(share(requests, entries, "src") - ENTRY_SHARE) <= SHARE_POINTS, seed
+        for request in requests:
+            assert request.dst not in entries, request  # up from an entry floor, or between other floors
+
+
+def test_tc_gen_20_afternoon_trips_end_at_an_entry_floor_as_often_as_asked() -> None:
+    """TC-GEN-20: afternoon_down, 1,000 requests: the share that ends at an entry floor is within 5 points."""
+    config = building("tower_20_floors")
+    entries = generator.entry_floors(config.building)
+    for seed in SEEDS:
+        requests = make("tower_20_floors", "afternoon_down", seed=seed, count=BIG_COUNT)
+        assert abs(share(requests, entries, "dst") - ENTRY_SHARE) <= SHARE_POINTS, seed
+        for request in requests:
+            assert request.src not in entries, request
+
+
+def test_tc_gen_21_the_floors_below_the_lobby_are_entry_floors_too() -> None:
+    """TC-GEN-21: tower_20_floors has parking floors -2 and -1 below its lobby 0: all three are entry
+    floors, and morning trips start at each of them, afternoon trips end at each of them."""
+    config = building("tower_20_floors")
+    assert generator.lobby_of(config.building) == 0
+    assert generator.entry_floors(config.building) == (-2, -1, 0)
+    morning = make("tower_20_floors", "morning_up", count=BIG_COUNT)
+    afternoon = make("tower_20_floors", "afternoon_down", count=BIG_COUNT)
+    for floor in (-2, -1, 0):
+        assert any(request.src == floor for request in morning), floor
+        assert any(request.dst == floor for request in afternoon), floor
+
+
+def test_tc_gen_22_with_no_lobby_in_the_config_the_lowest_floor_at_or_above_0_is_the_lobby() -> None:
+    """TC-GEN-22: a building without a lobby: the lowest floor at or above 0; with only floors below 0,
+    the lowest floor of the building."""
+    raw = contract_io.loads_strict((SCENARIOS / "tower_20_floors.config.json").read_text(encoding="utf-8"))
+    del raw["building"]["metadata"]
+    config = contract_io.parse_config(raw)
+    assert config.building.lobby_floor is None
+    assert generator.lobby_of(config.building) == 0
+    assert generator.entry_floors(config.building) == (-2, -1, 0)
+    raw["building"]["floors"] = {"min": -5, "max": -1}
+    for elevator in raw["building"]["elevators"]:
+        elevator["floors"] = {"min": -5, "max": -1}
+        elevator["initial_floor"] = -5
+    assert generator.lobby_of(contract_io.parse_config(raw).building) == -5
+
+
+def test_tc_gen_23_lunch_goes_down_to_the_lobby_and_up_from_it_in_waves() -> None:
+    """TC-GEN-23: lunch: in waves of a quarter of the list each, down to the lobby, up, down, up; half the
+    lobby trips go down and half go up; the share of lobby trips is entry_share."""
+    config = building("ariel_tower")
+    lobby = generator.lobby_of(config.building)
+    only = make("ariel_tower", "lunch", count=BIG_COUNT, entry_share=1.0)
+    quarter = BIG_COUNT // generator.LUNCH_WAVES
+    for index, request in enumerate(only):
+        if (index // quarter) % 2 == 0:
+            assert request.dst == lobby and request.src > lobby, request
+        else:
+            assert request.src == lobby and request.dst > lobby, request
+    mixed = make("ariel_tower", "lunch", count=BIG_COUNT)
+    down = share(mixed, (lobby,), "dst")
+    up = share(mixed, (lobby,), "src")
+    assert abs(down + up - ENTRY_SHARE) <= SHARE_POINTS
+    assert abs(down - up) <= SHARE_POINTS
+
+
+def test_tc_gen_24_mixed_uses_every_floor_in_both_directions() -> None:
+    """TC-GEN-24: mixed: trips start and end on every floor of check_7_floors, up and down alike."""
+    requests = make("check_7_floors", "mixed", count=BIG_COUNT)
+    floors = building("check_7_floors").building.floors
+    for floor in floors:
+        assert any(request.src == floor for request in requests), floor
+        assert any(request.dst == floor for request in requests), floor
+    ups = sum(1 for request in requests if request.dst > request.src)
+    assert abs(ups / BIG_COUNT - 0.5) <= SHARE_POINTS
+
+
+def test_tc_gen_25_the_gaps_are_exponential_with_the_asked_mean() -> None:
+    """TC-GEN-25: over 1,000 requests the mean gap is within 10% of mean_gap_s, and gaps vary a lot
+    (the standard deviation of an exponential gap equals its mean; here it is at least half of it)."""
+    requests = make("tower_20_floors", "mixed", count=BIG_COUNT)
+    gaps: list[float] = []
+    last = 0.0
+    for request in requests:
+        gaps.append(request.time_s - last)
+        last = request.time_s
+    mean = sum(gaps) / len(gaps)
+    spread = math.sqrt(sum((gap - mean) * (gap - mean) for gap in gaps) / len(gaps))
+    assert abs(mean - MEAN_GAP_S) <= 0.1 * MEAN_GAP_S
+    assert spread >= 0.5 * MEAN_GAP_S
+
+
+def test_tc_gen_26_the_mean_gap_for_a_load_per_elevator_per_5_minutes() -> None:
+    """TC-GEN-26: 10 requests per elevator per 5 minutes with 2 elevators: one every 15 s; with 4: 7.5 s."""
+    assert generator.mean_gap_for_load(10.0, 2) == 15.0
+    assert generator.mean_gap_for_load(10.0, 4) == 7.5
+    assert generator.mean_gap_for_load(30.0, 4) == 2.5
+
+
+@pytest.mark.parametrize(
+    ("profile", "count", "mean_gap_s", "entry_share", "out_of_service", "word"),
+    [
+        ("evening", 10, MEAN_GAP_S, ENTRY_SHARE, (), "profile"),
+        ("mixed", 0, MEAN_GAP_S, ENTRY_SHARE, (), "requests"),
+        ("mixed", 10, 0.0, ENTRY_SHARE, (), "mean_gap_s"),
+        ("mixed", 10, MEAN_GAP_S, 1.5, (), "entry_share"),
+        ("mixed", 10, MEAN_GAP_S, -0.1, (), "entry_share"),
+        ("mixed", 10, MEAN_GAP_S, ENTRY_SHARE, ("E1", "E2"), "no elevator"),
+        ("mixed", 10, MEAN_GAP_S, ENTRY_SHARE, ("E9",), "E9"),
+    ],
+)
+def test_tc_gen_27_bad_settings_are_refused_in_plain_words(
+    profile: str,
+    count: int,
+    mean_gap_s: float,
+    entry_share: float,
+    out_of_service: tuple[str, ...],
+    word: str,
+) -> None:
+    """TC-GEN-27: an unknown profile, no requests, a gap of 0, a share outside 0 to 1, no elevator left and
+    an unknown elevator are each refused with a message that names the setting."""
+    config = building("ariel_tower")
+    with pytest.raises(generator.GeneratorError, match=word):
+        generator.generate_requests(config, profile, count, mean_gap_s, entry_share, 1, out_of_service)
+
+
+def test_tc_gen_28_a_building_with_no_trip_of_the_asked_kind_is_refused() -> None:
+    """TC-GEN-28: on a building whose only floor above the lobby is 1, morning trips between other floors
+    cannot exist: entry_share below 1 is refused; entry_share 1 works."""
+    raw = contract_io.loads_strict((SCENARIOS / "byhand_4_floors.config.json").read_text(encoding="utf-8"))
+    raw["building"]["floors"] = {"min": 0, "max": 1}
+    for elevator in raw["building"]["elevators"]:
+        elevator["floors"] = {"min": 0, "max": 1}
+        elevator["initial_floor"] = 0
+    config = contract_io.parse_config(raw)
+    with pytest.raises(generator.GeneratorError, match="between other floors"):
+        generator.generate_requests(config, "morning_up", 10, MEAN_GAP_S, 0.5, 1)
+    requests = generator.generate_requests(config, "morning_up", 10, MEAN_GAP_S, 1.0, 1)
+    assert all((request.src, request.dst) == (0, 1) for request in requests)
+
+
+def test_tc_gen_29_the_stored_list_of_check_7_floors_is_the_generators_output() -> None:
+    """TC-GEN-29: scenarios/check_7_floors.requests.csv is what the generator gives for the settings that
+    scenarios/README.md names: mixed, 25 requests, mean gap 8 s, seed 7."""
+    config = building("check_7_floors")
+    stored = contract_io.read_requests(SCENARIOS / "check_7_floors.requests.csv", config)
+    assert stored == generator.generate_requests(config, "mixed", 25, 8.0, ENTRY_SHARE, 7)

@@ -575,10 +575,6 @@ def _big_config_line() -> bytes:
     return message("config", {"seed": 1, "building": building})
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="BUILD_SPEC 8.3 (64 trips a page) contradicts 8.4 (4,096 bytes a reply): needs a decision row",
-)
 def test_tc_net_43_a_full_predict_page_fits_the_reply_limit(standin_binary: Path) -> None:
     """TC-NET-43: on the largest building (16 elevators, 31-byte ids) with 70 open trips, the first
     `predict` page is a `prediction` that fits LIMIT_REPLY_BYTES, the reply buffer of the board, so that

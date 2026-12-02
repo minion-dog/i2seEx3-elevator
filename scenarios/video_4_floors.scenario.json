@@ -1,0 +1,6 @@
+{
+  "name": "video_4_floors",
+  "title": {"he": "ארבע קומות, לסרטון", "en": "Four floors, for the video"},
+  "config": "video_4_floors.config.json",
+  "requests": "video_4_floors.requests.csv"
+}
