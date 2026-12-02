@@ -20,6 +20,7 @@ What is done, what is next, and what was decided on the way. Newest entry first.
 | M5 Wrap-up (README, conclusion, by-hand sheet, final docs, video, slides) | built, reviewed, integrated (entry 9) |
 | On `main` | `74108c1`, 2 Dec 2026: M0 to M5 and the saved test report; CI green on Linux, Windows (3 paths), firmware (3 chips, images published on `firmware`) and RISC-V. The tag `handin-1` was not made: the build session could not push a tag |
 | What waits for Maor | the list at the end of entry 9 |
+| Maor's answers, 2 Dec 2026 (his message) | "Ex5" is the course's final project: a separate project that improves one of the earlier ones and is presented. The board for the class comes from the lecturer; Maor's own board is at home, its model unknown. The deadline is not known yet |
 
 Open for Maor at the end (never claimed before he did them): a real double-click of `Run Demo.bat` on his PC; his read of the Hebrew files; the by-hand sheet; the board; the 3 clicks for the live link; the defence questions with Noam.
 
