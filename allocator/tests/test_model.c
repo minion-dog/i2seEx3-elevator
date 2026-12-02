@@ -739,7 +739,7 @@ static void test_tc_alc_622_predict_comes_in_pages(void)
 {
     static const char *const BAD[] = {"{\"from\":-1}", "{\"from\":0.5}", "{\"from\":true}", "{}",
                                       "{\"from\":0,\"x\":1}", "{\"from\":513}", "{\"from\":1e1}", NULL};
-    char line[LINE_BYTES];
+    static char line[LINE_BYTES];   /* static: clang inlines every test into main, whose frame must stay under 512 bytes */
     int i;
 
     alloc_init(&alloc);
@@ -806,7 +806,7 @@ static void test_tc_alc_623_a_predict_that_does_not_fit_and_the_memory_budget(vo
 static void test_tc_alc_628_the_largest_predict_page_fits_the_reply_limit(void)
 {
     ElevatorModel shape;
-    char id[LINE_BYTES];
+    static char id[LINE_BYTES];     /* static, for the same reason */
     size_t longest;
     int floor;
     int k;

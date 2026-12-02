@@ -725,9 +725,14 @@ def test_tc_net_32_a_stored_session_replays_against_the_twin(tmp_path: Path) -> 
 
 
 def test_tc_net_33_the_stand_in_links_the_math_library() -> None:
-    """TC-NET-33: launch_standin links libm where sqrt lives (gcc needs it named), so every compiler of this
-    PC can build it; tried with each compiler found."""
+    """TC-NET-33: launch_standin links libm where sqrt lives (gcc needs it named), so no compiler of this
+    PC fails for a missing math function; tried with each compiler found, and at least one builds it.
+
+    A compiler may fail for another reason that is not ours to fix (MinGW's gcc cannot write into a folder
+    whose name has Hebrew letters, which the Windows CI uses on purpose); the demo then takes the next one.
+    """
     assert link.MATH_LIBS == (() if c_build.IS_WINDOWS else ("m",))
+    built = []
     for compiler in c_build.find_compilers():
         monkeypatch = pytest.MonkeyPatch()
         monkeypatch.setenv(c_build.COMPILER_ENV, compiler.name)
@@ -737,5 +742,9 @@ def test_tc_net_33_the_stand_in_links_the_math_library() -> None:
         try:
             with link.launch_standin(link.STDIO) as standin:
                 assert standin.build is not None and standin.build.compiler.name == compiler.name
+                built.append(compiler.name)
+        except c_build.BuildError as error:
+            assert "sqrt" not in str(error), f"{compiler.name} could not find the math library: {error}"
         finally:
             monkeypatch.undo()
+    assert built != [], "no compiler of this PC built the stand-in"

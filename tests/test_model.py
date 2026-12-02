@@ -653,7 +653,7 @@ def test_tc_twn_47_lighter_passengers_are_forecast_by_their_measured_weight() ->
     assert twin.a.counters.early_replays == 0 and twin.a.counters.play_overruns == 0
 
 
-def _stretched(reply: str) -> int:
+def stretched_length(reply: str) -> int:
     """Returns the length a reply line would have if every number in it took its longest text: a float
     LONGEST_FLOAT_TEXT, a whole number LONGEST_WHOLE_TEXT. reply: the line; its strings hold no quote of
     their own (ids cannot, rule V7)."""
@@ -697,6 +697,6 @@ def test_tc_twn_48_the_largest_predict_page_fits_the_reply_limit() -> None:
     assert "null" not in line and len(page["trips"]) == PAGE
     assert [row["riding"] for row in page["trips"]] == [False] * PAGE
     assert [item["status"] for item in page["elevators"]] == ["at_stop"] * state.LIMIT_ELEVATORS
-    longest = _stretched(line) + 1  # the newline counts too
+    longest = stretched_length(line) + 1  # the newline counts too
     print(f"largest predict page: {longest} bytes; limit {state.LIMIT_REPLY_BYTES}")
     assert longest <= state.LIMIT_REPLY_BYTES
