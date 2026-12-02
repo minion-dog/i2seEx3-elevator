@@ -33,6 +33,9 @@ SOCKET_LIBS: tuple[str, ...] = (
 
 BASE_FLAGS = ["-std=c99", "-O1"]  # one language level and one optimisation level for every compiler
 NUMBER_FLAGS = ["-ffp-contract=off"]  # same floating-point results on the PC and on the chip (PLAN section 3)
+# Microsoft's C headers call strcpy, sprintf and the like "unsafe"; under -Werror that note would stop a
+# build that is plain C99. Only clang with those headers is affected (zig and MinGW gcc bring their own).
+WINDOWS_FLAGS = ["-D_CRT_SECURE_NO_WARNINGS"] if IS_WINDOWS else []
 STRICT_FLAGS = ["-Wall", "-Wextra", "-Wpedantic", "-Werror", "-Wdouble-promotion", "-Wfloat-conversion"]
 FRAME_FLAG = "-Wframe-larger-than=512"  # no big arrays on the stack: the chip's stack is 8 KB (D18)
 SANITIZER_FLAGS = [
@@ -182,7 +185,7 @@ def _flags(strict: bool, sanitize: bool, include_dirs: Sequence[Path], defines: 
     strict: add the warnings and make them errors. sanitize: add the sanitizers.
     include_dirs: folders for #include. defines: names for -D.
     """
-    flags = [*BASE_FLAGS, *NUMBER_FLAGS]
+    flags = [*BASE_FLAGS, *NUMBER_FLAGS, *WINDOWS_FLAGS]
     if strict:
         flags += STRICT_FLAGS
         if not sanitize:

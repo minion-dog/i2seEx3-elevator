@@ -68,6 +68,13 @@ jobs:
         run: |
           cd /d C:\Windows\System32
           call "%EX3_DIR%\Run Tests.bat" --no-save < NUL
+      - name: When the tests failed, show the failing tests in full
+        if: failure()
+        shell: pwsh
+        run: |
+          Set-Location $env:EX3_DIR
+          $py = if (Test-Path ".python\ex3-setup-ok.txt") { ".python\tools\python.exe" } else { ".venv\Scripts\python.exe" }
+          & $py -m pytest -q -rf --tb=short -p no:cacheprovider
       - name: Run Demo.bat, started from another folder
         shell: cmd
         run: |
