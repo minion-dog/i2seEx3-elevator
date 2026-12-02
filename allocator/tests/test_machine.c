@@ -269,9 +269,6 @@ static void test_tc_alc_501_legs_by_formula(void)
     leg_init(&leg, 0.0, 0.0, 0.0, 7, V, ACC);
     CHECK_INT(leg.dir, 1);
     CHECK_NEAR(leg.t_end, ride_s(7.0));                 /* 5.3333 + (7 - 2.1333) / 0.8 = 11.4167 s */
-    CHECK_NEAR(rest_to_rest_time(7.0, V, ACC), ride_s(7.0));
-    CHECK_NEAR(rest_to_rest_time(1.0, V, ACC), ride_s(1.0));   /* short: no cruise */
-    CHECK_NUMBER(rest_to_rest_time(0.0, V, ACC), 0.0);
     leg_at(&leg, -1.0, &x, &v);
     CHECK_NUMBER(x, 0.0);
     CHECK_NUMBER(v, 0.0);
@@ -282,6 +279,8 @@ static void test_tc_alc_501_legs_by_formula(void)
     CHECK_NUMBER(x, 7.0);
     CHECK_NUMBER(v, 0.0);
     CHECK_NEAR(braking_distance(V, ACC), RAMP_FLOORS);
+    leg_init(&leg, 0.0, 0.0, 0.0, 1, V, ACC);            /* short: no cruise */
+    CHECK_NEAR(leg.t_end, ride_s(1.0));
     leg_init(&leg, 10.0, 12.0, 0.0, 3, V, ACC);          /* going down */
     CHECK_INT(leg.dir, -1);
     leg_at(&leg, 10.0 + RAMP_S, &x, &v);

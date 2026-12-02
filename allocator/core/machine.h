@@ -6,8 +6,8 @@
  * same order, the same constants, the same order of every floating-point operation, so that both give
  * the same times bit for bit (BUILD_SPEC section 1 rule 7). The C name of a Python function is its own
  * name, with "leg_" for a method of Leg, "machine_" for a method of ElevatorMachine, and no leading "_".
- * Only what the allocator needs is here: the track pieces, the state-report floor and the planned stops
- * of the Python file belong to the simulator and have no C twin.
+ * Only what the allocator needs is here: the track pieces, the state-report floor, the planned stops and
+ * rest_to_rest_time() belong to the simulator and its tests and have no C twin.
  *
  * Storage: the machine owns no trip. Its caller owns an array of TripRecord (alloc.h) and the
  * ElevatorMachine object itself; the machine's lists (riders, waiting, left) hold indices into that
@@ -20,13 +20,15 @@
  * the Python machine through allocator/tests/machine_trace.c.
  */
 
+/* alloc.h first, before this file's guard: alloc.h reads this file back after the records it needs. */
+#include "alloc.h"
+
 #ifndef MACHINE_H
 #define MACHINE_H
 
 #include <math.h>
 #include <stdbool.h>
 
-#include "alloc.h"
 #include "alloc_limits.h"
 
 #ifdef __cplusplus
@@ -42,6 +44,7 @@ extern "C" {
 #define TIE_BAND_S 1e-6             /* two costs or pickup times this close, in seconds, are equal (PLAN 6.4) */
 #define PLAY_EVENTS_PER_TRIP 8      /* events one passenger can cause: arrive, open, pass, closed, at two stops */
 #define PLAY_EVENTS_BASE 64         /* spare events of a play, so a short plan never trips the guard (BUILD_SPEC 4.3) */
+#define MACHINE_TRIPS (LIMIT_OPEN_TRIPS + 1)   /* the open trips and one new passenger of a look ahead (8.2) */
 #define MACHINE_NO_STOP (FLOOR_MIN - 1)     /* "no floor": Python's None for a stop or a target */
 #define MACHINE_INFINITY HUGE_VAL   /* "never": Python's math.inf; INFINITY is a float and would be promoted */
 
@@ -123,7 +126,7 @@ typedef void (*MachineReport)(void *context, const struct ElevatorMachine *m, Ma
 
 /*
  * The state of one elevator (BUILD_SPEC 4.1). The caller owns the object (static, never on the stack:
- * it holds four lists of LIMIT_OPEN_TRIPS indices) and the trip array it points to.
+ * it holds four lists of MACHINE_TRIPS indices) and the trip array it points to.
  */
 typedef struct ElevatorMachine
 {
@@ -139,13 +142,13 @@ typedef struct ElevatorMachine
     Leg leg;                                /* the flight; valid only while phase is MACHINE_MOVING */
     double next_time;                       /* its next own event, seconds; MACHINE_INFINITY when none */
     int rider_count;
-    unsigned short riders[LIMIT_OPEN_TRIPS];    /* inside, in the order they got in */
+    unsigned short riders[MACHINE_TRIPS];       /* inside, in the order they got in */
     int waiting_count;
-    unsigned short waiting[LIMIT_OPEN_TRIPS];   /* assigned, not inside */
+    unsigned short waiting[MACHINE_TRIPS];      /* assigned, not inside */
     int left_count;
-    unsigned short left[LIMIT_OPEN_TRIPS];      /* left behind at this floor, not yet released */
+    unsigned short left[MACHINE_TRIPS];         /* left behind at this floor, not yet released */
     int line_count;
-    unsigned short line[LIMIT_OPEN_TRIPS];      /* the working list of boardable() and of the riders going out */
+    unsigned short line[MACHINE_TRIPS];         /* the working list of boardable() and of the riders going out */
     double t_doors;                         /* when the doors became fully open in this stop, seconds */
     double arrive_s;                        /* when this stop started, seconds */
     MachineStop stop;                       /* this stop, valid from doors open to doors closed */
@@ -175,12 +178,6 @@ void leg_at(const Leg *leg, double t, double *x, double *v);
 
 /* Returns the floors an elevator needs to stop. v: its speed, floors per second. accel: floors per s^2. */
 double braking_distance(double v, double accel);
-
-/*
- * Returns the seconds to travel a distance from rest to rest: the same sums as a Leg with v0 = 0.
- * d: floors, 0 or more. v_max: floors per second. accel: floors per second squared.
- */
-double rest_to_rest_time(double d, double v_max, double accel);
 
 /* ------------------------------------------------------------------------- */
 /* PUBLIC: the machine (sim/elevator_machine.py)                             */

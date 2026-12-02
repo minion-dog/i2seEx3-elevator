@@ -14,8 +14,6 @@ import re
 import subprocess
 from pathlib import Path
 
-import pytest
-
 from tools import c_build
 
 # ---------------------------------------------------------------------------
@@ -33,6 +31,9 @@ EXAMPLE_CONFIG = REPO_ROOT / "contract" / "example.config.json"
 OPEN_TRIPS_LIMIT = 512  # passengers assigned and not arrived yet (BUILD_SPEC 8.4, LIMIT_OPEN_TRIPS)
 REQUEST_TIME_S = 4.0  # every request comes at this one moment, so no trip can have ended
 C_SOURCES = ("allocator/core/*.c", "allocator/core/*.h", "allocator/host/standin.c")  # checked for style
+MATH_LIBS: tuple[str, ...] = (
+    () if c_build.IS_WINDOWS else ("m",)
+)  # machine.c calls sqrt: libm with gcc and clang
 DEFINITION_HEAD = re.compile(r"^[A-Za-z_].*\)$")  # the first line of a function definition, at column 0
 BRACE_ON_SAME_LINE = re.compile(r"^\s*(typedef\s+)?(enum|struct)\b[^;]*\{")  # not Allman (CLAUDE.md)
 
@@ -49,7 +50,7 @@ def run_c_test(name: str) -> str:
     Fails the calling test, showing the program's output, when the program reports a failed check.
     """
     sources = [C_TESTS_DIR / f"{name}.c", *sorted(CORE_DIR.glob("*.c"))]
-    built = c_build.build(sources, name, include_dirs=[CORE_DIR, C_TESTS_DIR])
+    built = c_build.build(sources, name, include_dirs=[CORE_DIR, C_TESTS_DIR], libs=MATH_LIBS)
     done = subprocess.run(
         [str(built.output)],
         capture_output=True,
@@ -98,17 +99,12 @@ def test_tc_alc_5_allocator_object_fits_its_memory_budget() -> None:
     assert 0 < int(found.group(1)) <= ALLOCATOR_BUDGET_BYTES
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="M1 stores no trips: the open-trips part of rule V12 starts in M2a (see alloc.h, TripRecord)",
-)
 def test_tc_alc_6_one_open_trip_more_than_the_limit_is_an_error() -> None:
-    """TC-ALC-6: 512 open trips are answered; the 513th request gets an error and changes nothing (V12).
-
-    Expected to fail until M2a: strict, so the day it passes the mark must go.
-    """
+    """TC-ALC-6: 512 open trips are answered; the 513th request gets an error and changes nothing (V12)."""
     sources = [STANDIN_SOURCE, *sorted(CORE_DIR.glob("*.c"))]
-    built = c_build.build(sources, "standin", include_dirs=[CORE_DIR], libs=c_build.SOCKET_LIBS)
+    built = c_build.build(
+        sources, "standin", include_dirs=[CORE_DIR], libs=(*c_build.SOCKET_LIBS, *MATH_LIBS)
+    )
     config = json.loads(EXAMPLE_CONFIG.read_text(encoding="utf-8"))
     lines = [json.dumps({"type": "config", "body": config})]
     for number in range(OPEN_TRIPS_LIMIT + 2):
@@ -124,6 +120,12 @@ def test_tc_alc_6_one_open_trip_more_than_the_limit_is_an_error() -> None:
     )
     kinds = [json.loads(reply)["type"] for reply in done.stdout.splitlines()]
     assert kinds == ["ack"] + ["response"] * OPEN_TRIPS_LIMIT + ["error", "error"]
+
+
+def test_tc_alc_8_tracked_model_tests_pass() -> None:
+    """TC-ALC-8: allocator/tests/test_model.c (TC-ALC-601 to 627): the tracked model and `predict`."""
+    output = run_c_test("test_model")
+    assert "sizeof(Allocator) = " in output
 
 
 def test_tc_alc_7_every_function_has_a_comment_and_braces_are_allman() -> None:

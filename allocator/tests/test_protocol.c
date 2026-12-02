@@ -121,10 +121,10 @@ static bool reply_is_error(void)
            && strcmp(reply + length - end, ERROR_END) == 0;
 }
 
-/* Tells whether the allocator's state equals the copy in `before`; the config draft is not state. */
+/* Tells whether the allocator's state equals the copy in `before`; the work space (machine, draft) is not state. */
 static bool state_unchanged(void)
 {
-    return memcmp(&before, &alloc, offsetof(Allocator, draft)) == 0;
+    return memcmp(&before, &alloc, offsetof(Allocator, machine)) == 0;
 }
 
 /*
@@ -343,11 +343,10 @@ static void test_tc_alc_404_info(void)
     CHECK_TEXT(send(" { \"body\" : { } , \"type\" : \"info\" } \r"), expected);
 }
 
-/* TC-ALC-405: predict and explain answer with an error that says "not supported yet"; least_added_time too. */
+/* TC-ALC-405: explain answers with an error that says "not supported yet"; least_added_time too (M2b). */
 static void test_tc_alc_405_parts_not_built_yet(void)
 {
     start_building();
-    CHECK(refused_saying("{\"type\":\"predict\",\"body\":{\"from\":0}}", "not supported yet"));
     CHECK(refused_saying("{\"type\":\"explain\",\"body\":{}}", "not supported yet"));
     CHECK(refused_saying("{\"type\":\"method\",\"body\":{\"name\":\"least_added_time\"}}", "not supported yet"));
     CHECK(refused_saying("{\"type\":\"method\",\"body\":{\"name\":\"fastest\"}}", "unknown method"));
@@ -1046,6 +1045,7 @@ static void test_tc_alc_422_bad_lines_never_change_the_state(void)
         "{\"type\":\"service\",\"body\":{\"elevator_id\":\"E2\",\"time_s\":3.0,\"in_service\":true}}",
         "{\"type\":\"state\",\"body\":{\"elevator_id\":\"E2\",\"time_s\":3.5,\"floor\":19,\"queue\":[20]}}",
         "{\"type\":\"request\",\"body\":{\"request_id\":\"C\",\"time_s\":4.0,\"src\":12,\"dst\":0}}",
+        "{\"type\":\"predict\",\"body\":{\"from\":0}}",
         "{\"type\":\"info\",\"body\":{}}",
         NULL};
     static const char *const BAD[] = {
@@ -1057,7 +1057,8 @@ static void test_tc_alc_422_bad_lines_never_change_the_state(void)
         "{\"type\":\"request\",\"body\":{\"request_id\":\"Z\",\"time_s\":99.0,\"src\":3,\"dst\":3}}",
         "{\"type\":\"request\",\"body\":{\"request_id\":\"Z\",\"time_s\":99.0,\"src\":3,\"dst\":4}",
         "{\"type\":\"method\",\"body\":{\"name\":\"least_added_time\"}}",
-        "{\"type\":\"predict\",\"body\":{\"from\":0}}",
+        "{\"type\":\"predict\",\"body\":{\"from\":-1}}",
+        "{\"type\":\"predict\",\"body\":{\"from\":0,\"x\":1}}",
         "{\"type\":\"config\",\"body\":{\"seed\":1,\"building\":{\"name\":\"x\",\"floors\":[0,1],\"elevators\":[]}}}",
         "{\"type\":\"config\",\"body\":{\"seed\":1,\"building\":{\"name\":\"x\",\"floors\":[0,1],\"elevators\":[{}]}}}",
         "garbage",
@@ -1082,7 +1083,7 @@ static void test_tc_alc_422_bad_lines_never_change_the_state(void)
         CHECK(refused(swap(CONFIG, "\"max_persons\":20", "\"max_persons\":-20")));  /* a config that fails late */
         exchange(&other, GOOD[g], strlen(GOOD[g]), other_reply);
         CHECK_TEXT(send(GOOD[g]), other_reply);
-        CHECK(memcmp(&alloc, &other, offsetof(Allocator, draft)) == 0);
+        CHECK(memcmp(&alloc, &other, offsetof(Allocator, machine)) == 0);
     }
     CHECK(strstr(other_reply, "\"type\":\"info\"") != NULL);
     CHECK_INT(other.requests, 3);

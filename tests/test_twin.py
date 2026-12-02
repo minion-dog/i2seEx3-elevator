@@ -54,6 +54,18 @@ ACK: dict[str, Any] = {"type": "ack", "body": {}}
 # ---------------------------------------------------------------------------
 
 
+def state_view(item: object) -> object:
+    """Returns a plain picture of an allocator's state, to compare two of them field by field: records
+    (dataclasses, legs) become their fields by name, lists stay lists, numbers and words stay as they are.
+    A Leg has no equality of its own, and the rules files keep none (TC-TOOL-21). item: what to picture."""
+    if isinstance(item, (list, tuple)):
+        return [state_view(inner) for inner in item]
+    if hasattr(item, "__dict__"):
+        fields = vars(item)
+        return (type(item).__name__, {name: state_view(fields[name]) for name in fields})
+    return item
+
+
 def message(kind: str, body: object) -> str:
     """Returns one message line as the simulator writes it, without its newline.
 
@@ -170,7 +182,7 @@ def test_tc_twn_1_limits_and_ranges_equal_the_c_header() -> None:
 
 
 def test_tc_twn_2_error_codes_methods_and_weight_equal_alloc_h() -> None:
-    """TC-TWN-2: the error codes, the method numbers, the core version and the passenger weight equal alloc.h."""
+    """TC-TWN-2: error codes, method numbers, core version and passenger weight are those of alloc.h."""
     codes = header_numbers(ALLOC_HEADER, ENUM_VALUE)
     assert len(codes) >= 17, codes
     for name, value in codes.items():
@@ -190,15 +202,14 @@ def test_tc_twn_3_the_twin_imports_only_the_allowed_parts_of_the_simulator() -> 
             names: list[str] = []
             if isinstance(node, ast.Import):
                 names = [alias.name for alias in node.names]
-            elif isinstance(node, ast.ImportFrom) and node.module is not None:
-                names = [node.module + "." + alias.name for alias in node.names]
-                names.append(node.module)
+            elif isinstance(node, ast.ImportFrom) and node.module == "sim":  # from sim import contract_io
+                names = ["sim." + alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module is not None:  # from sim.model import ...
+                names = [node.module]
             for name in names:
                 if name == "sim" or name.startswith("sim."):
                     found.append(name)
-                    assert name in ALLOWED_SIM_IMPORTS or name.rsplit(".", 1)[0] in ALLOWED_SIM_IMPORTS, (
-                        f"{path.name} imports {name}"
-                    )
+                    assert name in ALLOWED_SIM_IMPORTS, f"{path.name} imports {name}"
                 assert not name.startswith("tools"), f"{path.name} imports {name}"
     assert "sim.contract_io" in found  # the scan sees the imports that are there
 
@@ -236,17 +247,18 @@ def test_tc_twn_4_config_request_info_on_the_contract_example() -> None:
 
 
 def test_tc_twn_5_method_service_and_the_messages_not_built_yet() -> None:
-    """TC-TWN-5: method nearest acks, least_added_time and unknown names are refused; predict and explain
-    are "not supported yet"; service takes an elevator out and puts it back."""
+    """TC-TWN-5: method nearest acks, least_added_time and unknown names are refused; predict answers with
+    a prediction (M2a) and explain is "not supported yet" (M2b); service takes an elevator out and puts it
+    back."""
     twin = TwinAllocator()
     assert kind_of(twin, message("method", {"name": "nearest_elevator"})) == "error"  # before a config
     twin = configured()
     assert ask(twin, message("method", {"name": "nearest_elevator"})) == ACK
     assert kind_of(twin, message("method", {"name": "least_added_time"})) == "error"
     assert kind_of(twin, message("method", {"name": "fastest"})) == "error"
-    for kind, body in (("predict", {"from": 0}), ("explain", {})):
-        reply = ask(twin, message(kind, body))
-        assert reply == {"type": "error", "body": {"message": "not supported yet"}}
+    assert kind_of(twin, message("predict", {"from": 0})) == "prediction"
+    reply = ask(twin, message("explain", {}))
+    assert reply == {"type": "error", "body": {"message": "not supported yet"}}
     assert chosen(twin, request_line("A", 1.0, 12, 0)) == "E2"
     assert ask(twin, service_line("E2", 1.5, False)) == ACK
     assert chosen(twin, request_line("B", 2.0, 12, 0)) == "E1"
@@ -304,7 +316,7 @@ def test_tc_twn_8_time_and_unknown_elevators_are_checked() -> None:
 
 
 def test_tc_twn_9_every_bad_line_gets_one_error_and_changes_nothing() -> None:
-    """TC-TWN-9: each stored bad line gets one error; the state is the same after it (TC-NET-7 for the twin)."""
+    """TC-TWN-9: each stored bad line gets one error, and the state is the same after it (as TC-NET-7)."""
     clean = configured()
     expected_r1 = clean.handle_line(R1_LINE)
     expected_probe = clean.handle_line(PROBE_LINE)
@@ -321,7 +333,7 @@ def test_tc_twn_9_every_bad_line_gets_one_error_and_changes_nothing() -> None:
             before = copy.deepcopy(twin.a)
             reply = twin.handle_line(row["line"])
             assert is_error(reply), f"{row['rule']} {row['why']}: {reply!r}"
-            assert twin.a == before, f"{row['rule']} {row['why']} changed the state"
+            assert state_view(twin.a) == state_view(before), f"{row['rule']} {row['why']} changed the state"
             assert twin.handle_line(PROBE_LINE) == expected_probe, f"after {row['rule']} {row['why']}"
 
 
@@ -339,14 +351,21 @@ def test_tc_twn_10_bytes_that_are_not_utf8_and_lines_that_are_too_long() -> None
     padded = CONFIG_LINE + " " * (LINE_LIMIT_BYTES - 1 - len(CONFIG_LINE.encode("utf-8")))
     assert ask(twin, padded) == ACK
     for extra in (0, 1, 5000):
-        reply = ask(twin, padded + " " * (1 + extra))
-        assert reply == {"type": "error", "body": {"message": "line too long"}}
+        too_long = ask(twin, padded + " " * (1 + extra))
+        assert too_long == {"type": "error", "body": {"message": "line too long"}}
 
 
 def test_tc_twn_11_escapes_only_in_the_texts_that_are_dropped() -> None:
     """TC-TWN-11: V7: name, address, timezone and notes may hold any JSON escape; an id, a key, the type,
     a method name and a building type with an escape are refused, as the C reader does."""
-    texts = ['Migdal "Ariel"', "line1\nline2", "C:\\x", "Asia/Jerusalem\t", "\u05de\u05d2\u05d3\u05dc", "a/b\x00"]
+    texts = [
+        'Migdal "Ariel"',
+        "line1\nline2",
+        "C:\\x",
+        "Asia/Jerusalem\t",
+        "\u05de\u05d2\u05d3\u05dc",
+        "a/b\x00",
+    ]
     config = json.loads(EXAMPLE_CONFIG.read_text(encoding="utf-8"))
     twin = TwinAllocator()
     for text in texts:
@@ -384,9 +403,9 @@ def test_tc_twn_12_numbers_ranges_and_limits() -> None:
         assert kind_of(twin, R1_LINE.replace("3.1", text)) == "error", text
     assert kind_of(twin, R1_LINE.replace("3.1", "3." + "1" * 62)) == "error"  # a number of 64 bytes
     assert chosen(twin, R1_LINE.replace("3.1", "3." + "1" * 61)) == "E1"  # 63 bytes are read
-    for value in ("1000000000", "1000000001"):
-        line = state_line("E1", 4.0, 0).replace('"persons":0', '"persons":' + value)
-        assert kind_of(twin, line) == ("ack" if value == "1000000000" else "error"), value
+    for persons, expected_kind in (("1000000000", "ack"), ("1000000001", "error")):
+        line = state_line("E1", 4.0, 0).replace('"persons":0', '"persons":' + persons)
+        assert kind_of(twin, line) == expected_kind, persons
     config = json.loads(EXAMPLE_CONFIG.read_text(encoding="utf-8"))
     for path, value, expected in (
         (("seed",), 9007199254740991, "ack"),
@@ -412,10 +431,10 @@ def test_tc_twn_12_numbers_ranges_and_limits() -> None:
         ("max_weight_kg", 1e-6, 1e9),
         ("max_persons", 1, 1000000000),
     ):
-        for value, expected in ((low, "ack"), (high, "ack"), (high * 2, "error")):
+        for number, expected_kind in ((low, "ack"), (high, "ack"), (high * 2, "error")):
             changed = copy.deepcopy(config)
-            changed["building"]["elevators"][1][key] = value
-            assert kind_of(TwinAllocator(), message("config", changed)) == expected, (key, value)
+            changed["building"]["elevators"][1][key] = number
+            assert kind_of(TwinAllocator(), message("config", changed)) == expected_kind, (key, number)
     changed = copy.deepcopy(config)
     changed["building"]["elevators"][1]["boarding_time_s"] = {"mean": 1e6, "std": 1e6, "min": 1e6}
     assert kind_of(TwinAllocator(), message("config", changed)) == "ack"
@@ -435,14 +454,15 @@ def test_tc_twn_13_contract_io_reads_the_bodies_of_our_own_messages() -> None:
         1.0,
         False,
     )
-    for bad in (
+    bad_bodies: list[object] = [
         {"elevator_id": "E2", "time_s": 1.0},
         {"elevator_id": "E2", "time_s": 1.0, "in_service": 1},
         {"elevator_id": "", "time_s": 1.0, "in_service": True},
         {"elevator_id": "E2", "time_s": -1.0, "in_service": True},
         {"elevator_id": "E2", "time_s": 1.0, "in_service": True, "why": "fire"},
         [],
-    ):
+    ]
+    for bad in bad_bodies:
         with pytest.raises(contract_io.ContractError):
             contract_io.body_to_service(bad)
     assert contract_io.body_to_method({"name": "nearest_elevator"}) == "nearest_elevator"
@@ -498,7 +518,7 @@ def test_tc_twn_15_stdio_mode_answers_every_line_and_ends_with_code_0() -> None:
     replies = done.stdout.decode("utf-8").split("\n")
     assert replies[-1] == ""
     kinds = [json.loads(reply)["type"] for reply in replies[:-1]]
-    assert kinds == ["info", "error", "ack", "ack", "ack", "response", "error", "error", "info"]
+    assert kinds == ["info", "error", "ack", "ack", "ack", "response", "error", "prediction", "info"]
     assert json.loads(replies[5])["body"] == {"request_id": "A", "elevator_id": "E1"}
     empty = run_twin(["--stdio"], b"")
     assert empty.returncode == 0 and empty.stdout == b""
@@ -544,7 +564,14 @@ def test_tc_twn_16_tcp_mode_prints_its_port_and_serves_one_client() -> None:
 
 def test_tc_twn_17_wrong_arguments_give_a_usage_line_and_code_2() -> None:
     """TC-TWN-17: wrong arguments: nothing on stdout, a usage line on stderr, code 2 (as the stand-in)."""
-    for arguments in ([], ["--port"], ["--port", "abc"], ["--port", "70000"], ["--port", "-1"], ["--stdio", "x"]):
+    for arguments in (
+        [],
+        ["--port"],
+        ["--port", "abc"],
+        ["--port", "70000"],
+        ["--port", "-1"],
+        ["--stdio", "x"],
+    ):
         done = run_twin(arguments)
         assert done.returncode == USAGE_EXIT_CODE, arguments
         assert done.stdout == b"", arguments

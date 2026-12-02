@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -171,13 +172,20 @@ def render_readme(history: list[Run]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def run_python_tests() -> SuiteResult:
-    """Runs pytest on tests/ and returns its counts."""
+def run_python_tests(quick: bool = False) -> SuiteResult:
+    """Runs pytest on tests/ and returns its counts.
+
+    quick: True leaves out the tests marked slow (BUILD_SPEC 12); the note says how many.
+    """
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="test_report_") as temp_dir:
         result_file = Path(temp_dir) / "pytest.xml"
+        command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+        command.append(f"--junitxml={result_file}")
+        if quick:
+            command += ["-m", "not slow"]
         done = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={result_file}"],
+            command,
             capture_output=True,
             encoding="utf-8",
             errors="replace",
@@ -196,6 +204,9 @@ def run_python_tests() -> SuiteResult:
     skipped = int(suite.get("skipped", "0"))
     passed = int(suite.get("tests", "0")) - failed - skipped
     note = "" if failed == 0 else _first_failure(done.stdout)
+    left_out = re.search(r"(\d+) deselected", done.stdout)
+    if quick and left_out is not None and note == "":
+        note = f"{left_out.group(1)} slow tests left out (--quick)"
     return SuiteResult("python tests", done.returncode == 0, passed, failed, skipped, seconds, note)
 
 
@@ -272,12 +283,12 @@ def main(argv: list[str] | None = None) -> int:
     Returns 0 when every suite passed, 1 otherwise.
     """
     parser = argparse.ArgumentParser(description="Run every check and write the test report.")
-    parser.add_argument("--quick", action="store_true", help="skip the planted bugs")
+    parser.add_argument("--quick", action="store_true", help="skip the slow tests and the planted bugs")
     parser.add_argument("--no-save", action="store_true", help="print only; do not write the report files")
     args = parser.parse_args(argv)
 
     suites = [
-        run_python_tests(),
+        run_python_tests(quick=args.quick),
         run_command_suite(
             "lint (ruff)", [sys.executable, "-m", "ruff", "check", "tools", "tests", "sim", "allocator"]
         ),

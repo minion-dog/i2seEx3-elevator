@@ -9,6 +9,7 @@ Run: python -m pytest tests/test_link.py
      EX3_SANITIZE=1 python -m pytest tests/test_link.py
 """
 
+import ast
 import json
 import socket
 import subprocess
@@ -24,6 +25,7 @@ import pytest
 
 from sim import contract_io, link
 from sim.model import Request, StateReport
+from tools import c_build
 
 # ---------------------------------------------------------------------------
 # CONSTANTS
@@ -571,3 +573,169 @@ def test_tc_net_27_a_program_that_does_not_start_right_is_ended(monkeypatch: pyt
     with pytest.raises(link.LinkError, match="tcp or stdio"):
         link.start_allocator([sys.executable, "-c", "pass"], "serial")
     assert len(started) == 3
+
+
+# ---------------------------------------------------------------------------
+# TESTS: the twin as a process, and the replay of a stored wire log (milestone M2a)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("mode", link.MODES)
+def test_tc_net_28_launch_twin_starts_the_python_twin_and_stops_it(mode: str, tmp_path: Path) -> None:
+    """TC-NET-28: launch_twin starts `python -m allocator.twin` with this Python, from any folder, talks to
+    it in both modes, and it ends by itself with exit code 0 on close."""
+    monkeypatch = pytest.MonkeyPatch()
+    monkeypatch.chdir(tmp_path)  # the twin must start also when the current folder is not the project's
+    try:
+        twin = link.launch_twin(mode)
+    finally:
+        monkeypatch.undo()
+    try:
+        assert twin.mode == mode and twin.build is None
+        command = twin.process.args
+        assert isinstance(command, list) and command[:3] == [sys.executable, "-m", "allocator.twin"]
+        allocator = link.WireAllocator(twin.transport)
+        allocator.configure(helpers.example_config())
+        allocator.set_method("nearest_elevator")
+        allocator.report_state(StateReport("E1", 3.1, 0, (), 0, 0.0))
+        allocator.report_state(StateReport("E2", 3.1, 10, (), 0, 0.0))
+        assert allocator.allocate(Request("R1", 3.1, 0, 7)) == "E1"
+        assert allocator.info()["build"] == "twin"
+    finally:
+        twin.close()
+    assert twin.exit_code == 0
+
+
+def test_tc_net_29_the_simulator_imports_nothing_from_the_allocator() -> None:
+    """TC-NET-29: no file of sim/ imports allocator/ (BUILD_SPEC 2): the twin is only ever a child process
+    or a test fixture. Read in the source, and seen in a fresh process that loads the command line."""
+    imported: list[str] = []
+    for path in sorted(link.REPO_ROOT.joinpath("sim").rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            names: list[str] = []
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            if isinstance(node, ast.ImportFrom) and node.module is not None:
+                names = [node.module]
+            for name in names:
+                if name.split(".")[0] == "allocator":
+                    imported.append(f"{path.name}: {name}")
+    assert imported == []
+    probe = (
+        "import sys, sim.__main__; print(sorted(m for m in sys.modules if m.split('.')[0] == 'allocator'))"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", probe], cwd=link.REPO_ROOT, capture_output=True, encoding="utf-8", check=True
+    )
+    assert done.stdout.strip() == "[]"
+
+
+def test_tc_net_30_a_wire_log_is_read_back_as_pairs(tmp_path: Path) -> None:
+    """TC-NET-30: read_session gives (line sent, reply) pairs of a session.jsonl; a log that is not whole
+    or not a wire log is refused, naming its row."""
+    log = tmp_path / link.SESSION_FILE
+    fake = FakeAllocator()
+    allocator = wired(fake, log)
+    talk_everything(allocator)
+    allocator.close()
+    pairs = link.read_session(log)
+    rows = [json.loads(row) for row in log.read_text(encoding="utf-8").splitlines()]
+    assert len(pairs) * 2 == len(rows) and len(pairs) >= 5
+    assert pairs[0] == (rows[0]["text"], rows[1]["text"])
+    assert json.loads(pairs[0][0])["type"] == "config"
+    cases = {
+        "half": rows[:3],  # a line sent and never answered: the run stopped there
+        "turned": [rows[1], rows[0]],
+        "other": [{"direction": "sent", "text": "x", "extra": 1}, rows[1]],
+    }
+    for name, broken in cases.items():
+        path = tmp_path / f"{name}.jsonl"
+        path.write_text("".join(json.dumps(row) + "\n" for row in broken), encoding="utf-8")
+        with pytest.raises(link.SessionError, match=r"row \d"):
+            link.read_session(path)
+    path = tmp_path / "text.jsonl"
+    path.write_text("not json\n", encoding="utf-8")
+    with pytest.raises(link.SessionError, match="row 1"):
+        link.read_session(path)
+    path.write_text("", encoding="utf-8")
+    with pytest.raises(link.SessionError, match="no line"):
+        link.read_session(path)
+
+
+def test_tc_net_31_two_replies_are_compared_by_the_rules_of_p6() -> None:
+    """TC-NET-31: reply_difference: an error by its type only, `info` by method, limits and counters,
+    everything else by keys, texts, whole numbers and the bits of every float; 5 and 5.0 differ."""
+    assert link.reply_difference(ACK, ACK) is None
+    assert (
+        link.reply_difference('{"type":"error","body":{"message":"a"}}', '{"type":"error","body":{}}') is None
+    )
+    info = '{"type":"info","body":{"build":"pc","method":"m","limits":{},"counters":{"events":0}}}'
+    other_build = info.replace('"pc"', '"twin"')
+    assert link.reply_difference(info, other_build) is None
+    found = link.reply_difference(info, info.replace('"events":0', '"events":1'))
+    assert found is not None and "events" in found
+    assert link.reply_difference(ACK, '{"type":"error","body":{}}') == "the types differ: 'ack' and 'error'"
+    first = '{"type":"prediction","body":{"time_s":5.1,"trips":[{"pickup_s":0.30000000000000004}]}}'
+    assert link.reply_difference(first, first.replace("5.1", "5.10000000000000000000")) is None
+    found = link.reply_difference(first, first.replace("0.30000000000000004", "0.3"))
+    assert found is not None and ".body.trips[0].pickup_s" in found and "bits" in found
+    found = link.reply_difference(first, first.replace("5.1", "5"))
+    assert found is not None and "kinds" in found
+    found = link.reply_difference(first, "{")
+    assert found is not None and "not JSON" in found
+
+
+def test_tc_net_32_a_stored_session_replays_against_the_twin(tmp_path: Path) -> None:
+    """TC-NET-32: replay_session sends the stored lines one by one; the twin gives every stored reply,
+    and a session with one changed number fails at that line with its first difference."""
+    log = tmp_path / link.SESSION_FILE
+    twin = link.launch_twin(link.STDIO)
+    try:
+        allocator = link.WireAllocator(twin.transport, wire_log=log)
+        allocator.configure(helpers.example_config())
+        allocator.set_method("nearest_elevator")
+        allocator.report_state(StateReport("E1", 3.1, 0, (), 0, 0.0))
+        allocator.report_state(StateReport("E2", 3.1, 10, (), 0, 0.0))
+        allocator.allocate(Request("R1", 3.1, 0, 7))
+        assert allocator.predict() is not None
+        allocator.info()
+        if allocator.log is not None:
+            allocator.log.close()
+            allocator.log = None
+        pairs = link.read_session(log)
+        result = link.replay_session(twin.transport, pairs)
+        assert (result.lines, result.answered, result.line, result.difference) == (
+            len(pairs),
+            len(pairs),
+            None,
+            None,
+        )
+        changed = list(pairs)
+        sent, stored = changed[5]
+        assert json.loads(sent)["type"] == "predict"
+        changed[5] = (sent, stored.replace('"pickup_s":5.1', '"pickup_s":5.2'))
+        assert changed[5] != pairs[5]
+        result = link.replay_session(twin.transport, changed)
+        assert result.line == 6 and result.answered == 6 and result.lines == len(pairs)
+        assert result.difference is not None and "pickup_s" in result.difference
+        assert (result.sent, result.stored) == changed[5] and result.got == pairs[5][1]
+    finally:
+        twin.close()
+    assert twin.exit_code == 0
+
+
+def test_tc_net_33_the_stand_in_links_the_math_library() -> None:
+    """TC-NET-33: launch_standin links libm where sqrt lives (gcc needs it named), so every compiler of this
+    PC can build it; tried with each compiler found."""
+    assert link.MATH_LIBS == (() if c_build.IS_WINDOWS else ("m",))
+    for compiler in c_build.find_compilers():
+        monkeypatch = pytest.MonkeyPatch()
+        monkeypatch.setenv(c_build.COMPILER_ENV, compiler.name)
+        monkeypatch.delenv(
+            c_build.SANITIZE_ENV, raising=False
+        )  # about libm; not every clang has the sanitizers
+        try:
+            with link.launch_standin(link.STDIO) as standin:
+                assert standin.build is not None and standin.build.compiler.name == compiler.name
+        finally:
+            monkeypatch.undo()
