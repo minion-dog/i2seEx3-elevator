@@ -1,0 +1,19 @@
+{
+ "images": {
+  "esp32": {
+   "bytes": 850672,
+   "file": "ex3-esp32.bin",
+   "sha256": "b79a7a76e1931c46baeb8de6202b1a8999cdc729ca0d71032e916e7764256510"
+  },
+  "esp32c3": {
+   "bytes": 866256,
+   "file": "ex3-esp32c3.bin",
+   "sha256": "fa3b97500722616535f21e96805b05e470d2645e6a246cd9ad569da4d65ff1c0"
+  },
+  "esp32s3": {
+   "bytes": 813392,
+   "file": "ex3-esp32s3.bin",
+   "sha256": "403ed7f140db6dc676c75d69d3b7c18981f87be4dc285658efe758d412b346ef"
+  }
+ }
+}
