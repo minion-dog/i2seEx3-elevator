@@ -23,7 +23,7 @@ from test_model import stretched_length
 
 from allocator.twin import methods, model, state
 from allocator.twin.protocol import TwinAllocator
-from sim import contract_io, engine
+from sim import contract_io, elevator_machine, engine
 from sim.elevator_machine import PlayOverrun
 from sim.link import CallableTransport, WireAllocator
 from sim.model import Request, SimConfig
@@ -46,15 +46,25 @@ STRESS_GAP_S = 3.0  # their mean gap, seconds: the small elevators overload, pas
 STRESS_SEED = 9  # the seed of the stress run
 TICKS_PER_SECOND = 100  # request times have 2 decimals, as in requests.csv
 LOBBY_SHARE = 0.5  # share of seeded requests from the lobby, so that lines form there
-# Work budget per request (check P9), the machine events and trip copies of all look-ahead copies for
-# one request. Least added time plays each candidate twice; one play of an elevator with k open trips
-# runs at most 8 * k + 64 events (BUILD_SPEC 4.3) and copies k trips. The stress run below (4 elevators
-# for 6 persons, 300 requests 3 s apart) measured at most 680 events and 69 copies; the budgets leave
-# room for about twice that, and stay far under what a look-ahead that copies every open trip of the
-# building (the planted bug) does there.
-WORK_EVENTS_BUDGET = 1500  # machine events played for one request
-WORK_VISITS_BUDGET = 150  # trip records copied into the scratch for one request
-CANDIDATE_KEYS = ["elevator_id", "has_room", "cost_s", "own_s", "added_s", "pickup_s", "arrival_s", "new_left"]
+# Work budget per request (check P9): the machine events and trip copies of all look-ahead copies for
+# one request. Least added time plays each candidate twice, and one play of an elevator with k open
+# trips copies k trips and runs at most 8 * k + 64 events (BUILD_SPEC 4.3), so the work follows the
+# trips of the candidates, not of the building. The stress run below (4 elevators for 6 persons, 300
+# requests 1 to 5 s apart, 20 left behind) measured at most 530 events and 124 copies for one request;
+# a look-ahead that copies every open trip of the building (the planted bug) copied 491 there. The
+# budgets leave about 60 percent of room above the measured work and stay far under the planted bug.
+WORK_EVENTS_BUDGET = 900  # machine events played for one request
+WORK_VISITS_BUDGET = 200  # trip records copied into the scratch for one request
+CANDIDATE_KEYS = [
+    "elevator_id",
+    "has_room",
+    "cost_s",
+    "own_s",
+    "added_s",
+    "pickup_s",
+    "arrival_s",
+    "new_left",
+]
 EXPLAIN_KEYS = ["number", "method", "chosen", "candidates", "next"]
 
 # ---------------------------------------------------------------------------
@@ -362,7 +372,7 @@ def test_tc_lat_6_a_copy_that_overruns_counts_as_no_room(monkeypatch: pytest.Mon
     """TC-LAT-6: a look-ahead copy of E2 that hits MAX_PLAY_EVENTS makes E2 an elevator with no room and
     a very large new_left (NEW_LEFT_OVERRUN), so E1 gets R2 although E2 is the cheaper one (TC-LAT-2);
     play_overruns counts the copies."""
-    real = model.play_to_end
+    real = elevator_machine.play_to_end
 
     def overrun_e2(machine: Any) -> int:
         """Runs a copy as play_to_end does, but a copy of E2 overruns. machine: the copy."""
@@ -537,7 +547,9 @@ def test_tc_lat_12_the_work_per_request_stays_under_its_budget() -> None:
     work, left, counters = stress_work()
     most_events = max(events for events, _ in work)
     most_visits = max(visits for _, visits in work)
-    print(f"stress: {len(work)} requests, {left} left behind, most events {most_events}, visits {most_visits}")
+    print(
+        f"stress: {len(work)} requests, {left} left behind, most events {most_events}, visits {most_visits}"
+    )
     assert len(work) >= STRESS_REQUESTS and left >= 1
     assert most_events <= WORK_EVENTS_BUDGET, most_events
     assert most_visits <= WORK_VISITS_BUDGET, most_visits

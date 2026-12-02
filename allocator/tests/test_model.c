@@ -739,7 +739,7 @@ static void test_tc_alc_622_predict_comes_in_pages(void)
 {
     static const char *const BAD[] = {"{\"from\":-1}", "{\"from\":0.5}", "{\"from\":true}", "{}",
                                       "{\"from\":0,\"x\":1}", "{\"from\":513}", "{\"from\":1e1}", NULL};
-    static char line[LINE_BYTES];   /* static: clang inlines every test into main, whose frame must stay under 512 bytes */
+    static char line[LINE_BYTES];   /* static: a test's stack frame stays under the 512-byte limit too */
     int i;
 
     alloc_init(&alloc);
@@ -806,7 +806,7 @@ static void test_tc_alc_623_a_predict_that_does_not_fit_and_the_memory_budget(vo
 static void test_tc_alc_628_the_largest_predict_page_fits_the_reply_limit(void)
 {
     ElevatorModel shape;
-    static char id[LINE_BYTES];     /* static, for the same reason */
+    static char id[LINE_BYTES];     /* static: this test's frame was close to the 512-byte limit */
     size_t longest;
     int floor;
     int k;
@@ -980,35 +980,47 @@ static void test_tc_alc_627_a_new_passenger_beyond_the_open_trips_limit_fits_the
 /* ENTRY                                                                     */
 /* ------------------------------------------------------------------------- */
 
+/*
+ * The tests run through this table, not by direct calls: called directly, clang and zig inline every
+ * test into main, whose stack frame then passes the 512-byte limit of -Wframe-larger-than (BUILD_SPEC 8.4).
+ */
+static void (*const TESTS[])(void) = {
+    test_tc_alc_601_idle_assigned_at_its_own_floor_opens_there,
+    test_tc_alc_602_idle_assigned_at_another_floor_starts_a_leg,
+    test_tc_alc_603_a_moving_elevator_is_retargeted_as_the_machine_does,
+    test_tc_alc_604_catch_up_puts_the_elevator_on_its_stop,
+    test_tc_alc_605_a_departure_boards_the_first_n_of_the_line,
+    test_tc_alc_606_passengers_who_want_the_other_way_stay,
+    test_tc_alc_607_a_report_without_persons_uses_the_replay,
+    test_tc_alc_608_a_boarder_after_a_reopening_keeps_its_own_pickup,
+    test_tc_alc_609_an_idle_departure_ends_the_trips_that_got_off,
+    test_tc_alc_610_reports_that_agree_change_nothing,
+    test_tc_alc_611_a_report_at_another_stop_resets_the_model,
+    test_tc_alc_612_a_report_of_another_leg_resets_the_leg,
+    test_tc_alc_613_more_riders_than_reported_drops_the_last_boarded,
+    test_tc_alc_614_an_idle_model_and_another_report,
+    test_tc_alc_615_idle_somewhere_else_closes_every_trip,
+    test_tc_alc_616_a_departure_the_line_cannot_explain,
+    test_tc_alc_617_a_stop_that_should_have_ended_stays_open_until_now,
+    test_tc_alc_618_a_passenger_left_behind_arrives_when_the_doors_opened,
+    test_tc_alc_619_the_passenger_weight_is_80_until_a_report_measures_it,
+    test_tc_alc_620_one_open_trip_more_than_the_limit_is_refused,
+    test_tc_alc_621_the_example_answer_is_forecast,
+    test_tc_alc_622_predict_comes_in_pages,
+    test_tc_alc_623_a_predict_that_does_not_fit_and_the_memory_budget,
+    test_tc_alc_624_doors_that_open_in_no_time_are_replayed_after_the_passenger,
+    test_tc_alc_625_a_measured_passenger_weight_is_kept_after_the_elevator_empties,
+    test_tc_alc_626_a_request_within_eps_before_the_departure_stood_in_its_line,
+    test_tc_alc_627_a_new_passenger_beyond_the_open_trips_limit_fits_the_scratch,
+    test_tc_alc_628_the_largest_predict_page_fits_the_reply_limit,
+};
+
 int main(void)
 {
-    test_tc_alc_601_idle_assigned_at_its_own_floor_opens_there();
-    test_tc_alc_602_idle_assigned_at_another_floor_starts_a_leg();
-    test_tc_alc_603_a_moving_elevator_is_retargeted_as_the_machine_does();
-    test_tc_alc_604_catch_up_puts_the_elevator_on_its_stop();
-    test_tc_alc_605_a_departure_boards_the_first_n_of_the_line();
-    test_tc_alc_606_passengers_who_want_the_other_way_stay();
-    test_tc_alc_607_a_report_without_persons_uses_the_replay();
-    test_tc_alc_608_a_boarder_after_a_reopening_keeps_its_own_pickup();
-    test_tc_alc_609_an_idle_departure_ends_the_trips_that_got_off();
-    test_tc_alc_610_reports_that_agree_change_nothing();
-    test_tc_alc_611_a_report_at_another_stop_resets_the_model();
-    test_tc_alc_612_a_report_of_another_leg_resets_the_leg();
-    test_tc_alc_613_more_riders_than_reported_drops_the_last_boarded();
-    test_tc_alc_614_an_idle_model_and_another_report();
-    test_tc_alc_615_idle_somewhere_else_closes_every_trip();
-    test_tc_alc_616_a_departure_the_line_cannot_explain();
-    test_tc_alc_617_a_stop_that_should_have_ended_stays_open_until_now();
-    test_tc_alc_618_a_passenger_left_behind_arrives_when_the_doors_opened();
-    test_tc_alc_619_the_passenger_weight_is_80_until_a_report_measures_it();
-    test_tc_alc_620_one_open_trip_more_than_the_limit_is_refused();
-    test_tc_alc_621_the_example_answer_is_forecast();
-    test_tc_alc_622_predict_comes_in_pages();
-    test_tc_alc_623_a_predict_that_does_not_fit_and_the_memory_budget();
-    test_tc_alc_624_doors_that_open_in_no_time_are_replayed_after_the_passenger();
-    test_tc_alc_625_a_measured_passenger_weight_is_kept_after_the_elevator_empties();
-    test_tc_alc_626_a_request_within_eps_before_the_departure_stood_in_its_line();
-    test_tc_alc_627_a_new_passenger_beyond_the_open_trips_limit_fits_the_scratch();
-    test_tc_alc_628_the_largest_predict_page_fits_the_reply_limit();
+    size_t index;
+    for (index = 0; index < sizeof(TESTS) / sizeof(TESTS[0]); index++)
+    {
+        TESTS[index]();
+    }
     return ctest_result();
 }

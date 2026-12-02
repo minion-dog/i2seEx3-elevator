@@ -1202,32 +1202,44 @@ static void test_tc_alc_425_a_reply_that_does_not_fit_changes_nothing(void)
 /* ENTRY                                                                     */
 /* ------------------------------------------------------------------------- */
 
+/*
+ * The tests run through this table, not by direct calls: called directly, clang and zig inline every
+ * test into main, whose stack frame then passes the 512-byte limit of -Wframe-larger-than (BUILD_SPEC 8.4).
+ */
+static void (*const TESTS[])(void) = {
+    test_tc_alc_401_config_then_request,
+    test_tc_alc_402_method_service_state,
+    test_tc_alc_403_state_without_optional_keys,
+    test_tc_alc_404_info,
+    test_tc_alc_405_parts_not_built_yet,
+    test_tc_alc_406_nearest_elevator_through_messages,
+    test_tc_alc_407_config_resets_and_bad_config_keeps,
+    test_tc_alc_408_v1_one_json_object_per_line,
+    test_tc_alc_409_v2_type_and_body,
+    test_tc_alc_410_v3_keys_of_every_body,
+    test_tc_alc_411_v4_whole_numbers,
+    test_tc_alc_412_v5_numbers_in_their_ranges,
+    test_tc_alc_413_v6_true_false_null,
+    test_tc_alc_414_v7_ids,
+    test_tc_alc_415_v8_longest_line,
+    test_tc_alc_416_v9_config_first_and_unknown_elevator,
+    test_tc_alc_417_v10_time_never_goes_back,
+    test_tc_alc_418_v11_contract_rules,
+    test_tc_alc_419_v12_one_more_than_each_limit,
+    test_tc_alc_420_largest_replies,
+    test_tc_alc_421_writer_never_passes_the_buffer,
+    test_tc_alc_422_bad_lines_never_change_the_state,
+    test_tc_alc_423_dropped_strings_take_escapes,
+    test_tc_alc_424_strings_must_be_utf8,
+    test_tc_alc_425_a_reply_that_does_not_fit_changes_nothing,
+};
+
 int main(void)
 {
-    test_tc_alc_401_config_then_request();
-    test_tc_alc_402_method_service_state();
-    test_tc_alc_403_state_without_optional_keys();
-    test_tc_alc_404_info();
-    test_tc_alc_405_parts_not_built_yet();
-    test_tc_alc_406_nearest_elevator_through_messages();
-    test_tc_alc_407_config_resets_and_bad_config_keeps();
-    test_tc_alc_408_v1_one_json_object_per_line();
-    test_tc_alc_409_v2_type_and_body();
-    test_tc_alc_410_v3_keys_of_every_body();
-    test_tc_alc_411_v4_whole_numbers();
-    test_tc_alc_412_v5_numbers_in_their_ranges();
-    test_tc_alc_413_v6_true_false_null();
-    test_tc_alc_414_v7_ids();
-    test_tc_alc_415_v8_longest_line();
-    test_tc_alc_416_v9_config_first_and_unknown_elevator();
-    test_tc_alc_417_v10_time_never_goes_back();
-    test_tc_alc_418_v11_contract_rules();
-    test_tc_alc_419_v12_one_more_than_each_limit();
-    test_tc_alc_420_largest_replies();
-    test_tc_alc_421_writer_never_passes_the_buffer();
-    test_tc_alc_422_bad_lines_never_change_the_state();
-    test_tc_alc_423_dropped_strings_take_escapes();
-    test_tc_alc_424_strings_must_be_utf8();
-    test_tc_alc_425_a_reply_that_does_not_fit_changes_nothing();
+    size_t index;
+    for (index = 0; index < sizeof(TESTS) / sizeof(TESTS[0]); index++)
+    {
+        TESTS[index]();
+    }
     return ctest_result();
 }

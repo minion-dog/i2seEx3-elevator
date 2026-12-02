@@ -444,7 +444,7 @@ def test_tc_twn_36_the_example_answer_is_forecast_right_after_the_response() -> 
 
 STORED_FORECASTS = [
     # (case, elevators kept, requests, the request whose forecast is read, pickup, drop-off or None)
-    ("R2 after E1 left", None, [("R1", 3.1, 0, 7), ("R2", 9.85, 0, 12)], 2, 39.33, 62.70),
+    ("R2 on E2 (Least added time)", None, [("R1", 3.1, 0, 7), ("R2", 9.85, 0, 12)], 2, 22.98, 40.98),
     ("R2 from 2", ("E1",), [("R1", 3.1, 0, 12), ("R2", 11.5, 2, 9)], 2, 49.33, None),
     ("R2 from 3", ("E1",), [("R1", 3.1, 0, 12), ("R2", 11.5, 3, 9)], 2, 17.22, None),
     ("doors open", ("E1",), [("R1", 3.1, 0, 7), ("R2", 5.5, 0, 9)], 2, 5.50, None),

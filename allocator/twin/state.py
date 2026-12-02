@@ -4,7 +4,8 @@ alloc_limits.h gives the limits and the range of every number that is read; allo
 codes, the methods, the core version and the passenger weight. tests/test_twin.py (TC-TWN-1, TC-TWN-2)
 reads both headers and proves that every number here equals its C twin.
 The records mirror alloc.h: Allocator, ElevatorState (an elevator's latest report and its service
-flag), Counters, and Candidate and Explanation (the numbers `explain` tells). The tracked model of BUILD_SPEC section 7 adds its fields to ElevatorState.
+flag), Counters, and Candidate and Explanation (the numbers `explain` tells). The tracked model of
+BUILD_SPEC section 7 adds its fields to ElevatorState.
 
 Not run on its own. Its tests: python -m pytest tests/test_twin.py
 """

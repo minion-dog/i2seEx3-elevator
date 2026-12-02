@@ -39,6 +39,7 @@ from sim.motion import TIE_BAND_S
 # ---------------------------------------------------------------------------
 
 NO_ELEVATOR = -1  # no candidate was found yet
+NO_TRIP = -1  # no open trip was found yet
 NEW_LEFT_OVERRUN = 1000000000  # new_left of a copy that hit MAX_PLAY_EVENTS: more than any real count
 # (at most LIMIT_OPEN_TRIPS + 1), and it still fits a 32-bit int (BUILD_SPEC 8.2)
 
@@ -156,12 +157,16 @@ def measure(a: Allocator, e: int, p: Trip) -> None:
     added = 0.0
     last = 0  # the number of the passenger added last
     while True:  # the passengers of this elevator in order of number: a sum in a stated order
-        k = NO_ELEVATOR  # the index of the next one, if any
+        k = NO_TRIP  # the index of the next one in a.trips
         for i in range(n):
             number = a.trips[i].trip.number
-            if a.trips[i].elevator == e and number > last and (k < 0 or number < a.trips[k].trip.number):
+            if (
+                a.trips[i].elevator == e
+                and number > last
+                and (k == NO_TRIP or number < a.trips[k].trip.number)
+            ):
                 k = i
-        if k < 0:
+        if k == NO_TRIP:
             break
         last = a.trips[k].trip.number
         after_s = a.scratch[k].dropoff_s

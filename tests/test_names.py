@@ -6,7 +6,11 @@ allocator/core/machine.c, allocator/twin/model.py against model.c, allocator/twi
 methods.c. Python is read with ast, C with a simple pattern for a function definition at column 0.
 Then the named constants (EPS, BRAKE_SLACK, TIE_BAND_S, the event guard and its formula, every limit
 of alloc_limits.h, MAX_QUEUE_REPORT) are compared. Every check names the file and the name that
-drifted; the last test proves that on patched copies of the files.
+drifted; TC-X-45 proves that on patched copies of the files.
+M2b adds Least added time and `explain` to the twin first; TC-X-46 holds the C port to their function
+names (M2B_NOT_IN_C_YET) and constants (M2B_CONSTANTS). Until the port it is an expected failure, and
+strict: the port makes it pass, and then it moves them into METHODS_PAIR and SHARED_CONSTANTS and removes
+the mark (see TC-X-46).
 
 Run: python -m pytest tests/test_names.py
 """
@@ -14,8 +18,10 @@ Run: python -m pytest tests/test_names.py
 import ast
 import re
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+
+import pytest
 
 # ---------------------------------------------------------------------------
 # CONSTANTS
@@ -42,6 +48,7 @@ C_DEFINITION = re.compile(
     r"^(?:static\s+)?[A-Za-z_][\w\s\*]*?\b(\w+)\("
 )  # a definition's first line, column 0
 C_DEFINE = re.compile(r"^#define\s+(\w+)\s+(\S+)")  # a named constant of a C header
+C_ENUM_VALUE = re.compile(r"^\s+(ALLOC_\w+)\s*=\s*(\(?-?[0-9]+\)?),?")  # a numbered enum value of a header
 SPEC_QUEUE = re.compile(r"MAX_QUEUE_REPORT = (\d+)")  # where BUILD_SPEC section 6 gives the number
 LIMITS_C_ONLY = (  # limits that are about the C object's memory: the twin has no memory budget to keep
     "LIMIT_TRIP_BYTES",
@@ -60,6 +67,21 @@ SHARED_CONSTANTS = (  # (name, the Python file, the C header): each must hold th
     ("STATUS_AT_STOP", TWIN_MODEL_PY, MODEL_H),
     ("ALLOC_ERR_OPEN_TRIPS", TWIN_MODEL_PY, MODEL_H),  # model.h keeps it until alloc.h has its slot
     ("LIMIT_ID_BYTES", ENGINE_PY, LIMITS_H),  # the engine refuses a longer retry id before the run (D42)
+    ("ALLOC_METHOD_NEAREST_ELEVATOR", TWIN_STATE_PY, ALLOC_H),  # an enum value of alloc.h
+    ("ALLOC_METHOD_LEAST_ADDED_TIME", TWIN_STATE_PY, ALLOC_H),
+)
+M2B_CONSTANTS = (  # the constants of Least added time and `explain` (M2b), compared like SHARED_CONSTANTS
+    ("LIMIT_EXPLAIN_PAGE", TWIN_STATE_PY, LIMITS_H),  # candidates in one `explain` reply (D49)
+    ("ALLOC_ERR_NO_REQUEST", TWIN_STATE_PY, ALLOC_H),  # `explain` before any request: an enum value
+    ("NEW_LEFT_OVERRUN", TWIN_METHODS_PY, ALLOC_H),  # new_left of a copy that hit MAX_PLAY_EVENTS
+)
+M2B_NOT_IN_C_YET = (  # the functions of methods.py that the C port of M2b adds to methods.c, in this order
+    "is_candidate",  # after nearest_elevator
+    "explain_nearest",
+    "measure",
+    "choose_least",
+    "when_of",
+    "least_added_time",  # then alloc_set_method, alloc_on_request, alloc_explain, as today
 )
 
 
@@ -122,8 +144,8 @@ METHODS_PAIR = NamePair(
     python=(TWIN_METHODS_PY,),
     c=METHODS_C,
     prefixes=(),
-    python_only=(),
-    c_only=("alloc_explain",),  # the twin answers `explain` in protocol.py until M2b builds it here
+    python_only=M2B_NOT_IN_C_YET,  # until the C port of M2b; then ()
+    c_only=(),
 )
 
 # ---------------------------------------------------------------------------
@@ -205,10 +227,11 @@ def c_numbers(path: Path) -> dict[str, float]:
     """Returns the #define constants of a C header whose value is one number, by name.
 
     path: the header. "(-256)" counts as -256; a value that names other constants is not read.
+    A numbered value of an enum ("    ALLOC_ERR_NO_CONFIG = -1,") counts as a constant too.
     """
     found: dict[str, float] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
-        match = C_DEFINE.match(line)
+        match = C_DEFINE.match(line) or C_ENUM_VALUE.match(line)
         if match is None:
             continue
         text = match.group(2)
@@ -293,11 +316,13 @@ def name_differences(pair: NamePair, files: dict[str, Path]) -> list[str]:
     return []
 
 
-def constant_differences(files: dict[str, Path]) -> list[str]:
+def constant_differences(
+    files: dict[str, Path], shared: tuple[tuple[str, str, str], ...] = SHARED_CONSTANTS
+) -> list[str]:
     """Returns every shared constant whose number differs, or that one side lacks, and a guard formula
-    that differs. files: repo-relative name -> the file to read."""
+    that differs. files: repo-relative name -> the file to read. shared: the constants to compare."""
     found: list[str] = []
-    for name, python_file, header in SHARED_CONSTANTS:
+    for name, python_file, header in shared:
         found += _one_constant(name, python_file, header, files)
     python_formula = no_space(python_return(files[MACHINE_PY], GUARD_FUNCTION))
     c_formula = no_space(c_function_body(files[MACHINE_C], GUARD_FUNCTION))
@@ -471,3 +496,18 @@ def test_tc_x_45_a_side_that_drifts_is_named_with_its_file_and_name(tmp_path: Pa
         tmp_path / "h", MODEL_H, "#define STATUS_IDLE 0", "#define MAX_QUEUE_REPORT 31\n#define STATUS_IDLE 0"
     )
     assert queue_differences(queue) == [f"{MODEL_H}: MAX_QUEUE_REPORT is 31; {ENGINE_PY} has 32"]
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="M2b: the twin has Least added time and explain; the C port adds them next. Then: move "
+    "M2B_CONSTANTS into SHARED_CONSTANTS, set METHODS_PAIR.python_only to (), remove this mark.",
+)
+def test_tc_x_46_methods_c_has_least_added_time_and_explain_as_the_twin_does() -> None:
+    """TC-X-46: methods.c defines every function of methods.py, the M2b ones of M2B_NOT_IN_C_YET
+    included, under the same names and in the same order; LIMIT_EXPLAIN_PAGE, ALLOC_ERR_NO_REQUEST and
+    NEW_LEFT_OVERRUN hold the same numbers in the C headers as in the twin."""
+    files = repo_files()
+    full = replace(METHODS_PAIR, python_only=())
+    assert python_functions(files[TWIN_METHODS_PY], full)[2:4] == ["is_candidate", "explain_nearest"]
+    assert name_differences(full, files) + constant_differences(files, M2B_CONSTANTS) == []

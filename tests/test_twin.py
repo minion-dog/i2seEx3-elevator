@@ -1,9 +1,10 @@
 """Tests of the twin: the allocator written again in Python (allocator/twin/), behind the same lines as C.
 
-The twin is the test oracle for the C core and the fallback when a PC has no C compiler (PLAN D25).
-These tests check its protocol (every message the C core answers today, rules V1 to V12), Nearest
-elevator (BUILD_SPEC 8.2), its limits against the C header, the readers it added to sim/contract_io.py,
-and its process in both modes. The comparison with the C stand-in itself is in tests/test_parity.py.
+The twin is the test oracle for the C core and the fallback when a PC has no C compiler (PLAN D25). These
+tests check its protocol (every message the C core answers today, rules V1 to V12), Nearest elevator
+(BUILD_SPEC 8.2; Least added time and `explain` are in tests/test_lat.py), its limits against the C header,
+the readers it added to sim/contract_io.py, and its process in both modes. The comparison with the C stand-in
+itself is in tests/test_parity.py.
 
 Run: python -m pytest tests/test_twin.py
 """
@@ -128,10 +129,15 @@ def chosen(twin: TwinAllocator, line: str) -> str:
     return elevator_id
 
 
-def configured() -> TwinAllocator:
-    """Returns a twin that took the contract's example building."""
+def configured(method: str | None = None) -> TwinAllocator:
+    """Returns a twin that took the contract's example building.
+
+    method: the method to choose after the config; None keeps the default (least_added_time).
+    """
     twin = TwinAllocator()
     assert ask(twin, CONFIG_LINE) == ACK
+    if method is not None:
+        assert ask(twin, message("method", {"name": method})) == ACK
     return twin
 
 
@@ -220,7 +226,8 @@ def test_tc_twn_3_the_twin_imports_only_the_allowed_parts_of_the_simulator() -> 
 
 
 def test_tc_twn_4_config_request_info_on_the_contract_example() -> None:
-    """TC-TWN-4: info works before a config; config acks; R1 goes to E1; info names the method and limits."""
+    """TC-TWN-4: info works before a config; config acks; R1 goes to E1; info names the method, the
+    limits and the counters."""
     twin = TwinAllocator()
     before = ask(twin, INFO_LINE)
     assert before["type"] == "info"
@@ -239,26 +246,31 @@ def test_tc_twn_4_config_request_info_on_the_contract_example() -> None:
         "reply_bytes": 4096,
         "id_bytes": 31,
         "predict_page": 8,
+        "explain_page": 8,
     }
-    assert info["counters"] == dict.fromkeys(
-        ("contradictions", "early_replays", "play_overruns", "events", "visits"), 0
-    )
+    assert info["counters"] == {  # the work of R1: one play of E1, its only candidate (TC-LAT-11)
+        "contradictions": 0,
+        "early_replays": 0,
+        "play_overruns": 0,
+        "events": 7,
+        "visits": 2,
+    }
     assert info["memory"] == {"allocator_bytes": None, "free_heap": None, "min_free_stack": None}
 
 
-def test_tc_twn_5_method_service_and_the_messages_not_built_yet() -> None:
-    """TC-TWN-5: method nearest acks, least_added_time and unknown names are refused; predict answers with
-    a prediction (M2a) and explain is "not supported yet" (M2b); service takes an elevator out and puts it
-    back."""
+def test_tc_twn_5_method_service_predict_and_explain_before_a_request() -> None:
+    """TC-TWN-5: both method names ack, unknown names are refused; predict answers with a prediction;
+    explain before a request is an error in plain words; service takes an elevator out and puts it back
+    (here under Nearest elevator, whose answers read only the reports)."""
     twin = TwinAllocator()
     assert kind_of(twin, message("method", {"name": "nearest_elevator"})) == "error"  # before a config
     twin = configured()
+    assert ask(twin, message("method", {"name": "least_added_time"})) == ACK
     assert ask(twin, message("method", {"name": "nearest_elevator"})) == ACK
-    assert kind_of(twin, message("method", {"name": "least_added_time"})) == "error"
     assert kind_of(twin, message("method", {"name": "fastest"})) == "error"
     assert kind_of(twin, message("predict", {"from": 0})) == "prediction"
-    reply = ask(twin, message("explain", {}))
-    assert reply == {"type": "error", "body": {"message": "not supported yet"}}
+    reply = ask(twin, message("explain", {"from": 0}))
+    assert reply == {"type": "error", "body": {"message": "no request was answered since the config"}}
     assert chosen(twin, request_line("A", 1.0, 12, 0)) == "E2"
     assert ask(twin, service_line("E2", 1.5, False)) == ACK
     assert chosen(twin, request_line("B", 2.0, 12, 0)) == "E1"
@@ -271,7 +283,7 @@ def test_tc_twn_5_method_service_and_the_messages_not_built_yet() -> None:
 def test_tc_twn_6_nearest_elevator_by_the_latest_reports() -> None:
     """TC-TWN-6: Nearest elevator: the smallest distance from the reported floor; ties to the first in
     the config; only elevators that stop at both floors count (BUILD_SPEC 8.2)."""
-    twin = configured()
+    twin = configured("nearest_elevator")
     assert chosen(twin, request_line("A", 1.0, 0, 12)) == "E1"  # E1 stands at 0, E2 at 10
     assert ask(twin, state_line("E1", 2.0, 5)) == ACK
     assert chosen(twin, request_line("B", 2.0, 12, 0)) == "E2"  # 7 floors against 2
@@ -286,7 +298,7 @@ def test_tc_twn_6_nearest_elevator_by_the_latest_reports() -> None:
 def test_tc_twn_7_reported_full_elevators_lose_to_any_that_is_not_full() -> None:
     """TC-TWN-7: full by persons or by load_kg + 80 > max_weight_kg; skipped while another is not full;
     when all are full the nearest of them; a report without the numbers is never full."""
-    twin = configured()
+    twin = configured("nearest_elevator")
     assert ask(twin, state_line("E2", 1.0, 12, 0, 0.0)) == ACK
     assert ask(twin, state_line("E1", 1.0, 12, 13, 0.0)) == ACK  # 13 persons: full
     assert chosen(twin, request_line("A", 1.0, 12, 0)) == "E2"
@@ -316,7 +328,8 @@ def test_tc_twn_8_time_and_unknown_elevators_are_checked() -> None:
 
 
 def test_tc_twn_9_every_bad_line_gets_one_error_and_changes_nothing() -> None:
-    """TC-TWN-9: each stored bad line gets one error, and the state is the same after it (as TC-NET-7)."""
+    """TC-TWN-9: each stored bad line gets one error, and the state is the same after it (as TC-NET-7):
+    a probe request sent to a copy of the twin after each bad line gets the same answer as on a clean twin."""
     clean = configured()
     expected_r1 = clean.handle_line(R1_LINE)
     expected_probe = clean.handle_line(PROBE_LINE)
@@ -334,7 +347,8 @@ def test_tc_twn_9_every_bad_line_gets_one_error_and_changes_nothing() -> None:
             reply = twin.handle_line(row["line"])
             assert is_error(reply), f"{row['rule']} {row['why']}: {reply!r}"
             assert state_view(twin.a) == state_view(before), f"{row['rule']} {row['why']} changed the state"
-            assert twin.handle_line(PROBE_LINE) == expected_probe, f"after {row['rule']} {row['why']}"
+            probe = copy.deepcopy(twin)  # the probe is a new request: it must not pile up in the twin
+            assert probe.handle_line(PROBE_LINE) == expected_probe, f"after {row['rule']} {row['why']}"
 
 
 def test_tc_twn_10_bytes_that_are_not_utf8_and_lines_that_are_too_long() -> None:

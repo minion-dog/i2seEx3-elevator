@@ -1,12 +1,12 @@
 """One message line in, exactly one reply line out: the twin of allocator/core/protocol.c (BUILD_SPEC 8.3).
 
-TwinAllocator.handle_line(line) answers every line with one reply line of the same type as the C core:
-`ack`, `response`, `prediction`, `explanation`, `info` or `error`, with the same ids. Every reading of a contract body
-goes through sim/contract_io.py (decision D4); this file adds what the C reader checks on top of the
-contract: the ranges and limits of alloc_limits.h (rules V4, V5, V7, V12), the length of a number's text,
-and that the strings whose text is kept (keys, the type, ids, a method name, a building type) hold no
-escape. A bad line changes nothing: the allocator's record is only touched by an alloc_ function after
-every check passed. Replies are written with json.dumps, so floats are written with repr.
+TwinAllocator.handle_line(line) answers every line with one reply line of the same type as the C core: `ack`,
+`response`, `prediction`, `explanation`, `info` or `error`, with the same ids. Every reading of a contract
+body goes through sim/contract_io.py (decision D4); this file adds what the C reader checks on top of the
+contract: the ranges and limits of alloc_limits.h (rules V4, V5, V7, V12), the length of a number's text, and
+that the strings whose text is kept (keys, the type, ids, a method name, a building type) hold no escape. A
+bad line changes nothing: the allocator's record is only touched by an alloc_ function after every check
+passed. Replies are written with json.dumps, so floats are written with repr.
 
 The part of model.c that takes the config and the messages about one elevator lives here too:
 alloc_set_config, alloc_on_state, alloc_on_service, alloc_predict; they hand every report to the tracked
