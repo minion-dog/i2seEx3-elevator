@@ -28,21 +28,25 @@ class Budget:
 
     label: the name shown in the report. folders: paths under the repo root.
     suffixes: which files count. limit: the budget, in code lines.
+    skip: folders under those paths that have a budget of their own.
     """
 
     label: str
     folders: tuple[str, ...]
     suffixes: tuple[str, ...]
     limit: int
+    skip: tuple[str, ...] = ()
 
 
 BUDGETS: tuple[Budget, ...] = (
     Budget("sim/", ("sim",), (".py",), 3500),
     Budget("allocator/core + host", ("allocator/core", "allocator/host"), (".c", ".h"), 4200),
     Budget("allocator/twin/", ("allocator/twin",), (".py",), 1100),
-    Budget("web/", ("web",), (".js", ".css"), 1700),
+    Budget("web/ (the race page)", ("web",), (".js", ".css"), 1700, ("web/live",)),
+    Budget("web/live/ (the live page, D60)", ("web/live",), (".js", ".css"), 4200),
+    Budget("allocator/wasm/ (D60)", ("allocator/wasm",), (".c", ".h"), 300),
     Budget("allocator/esp32/", ("allocator/esp32",), (".c", ".h", ".cpp", ".ino"), 200),
-    Budget("tools/", ("tools",), (".py",), 2900),
+    Budget("tools/", ("tools",), (".py", ".mjs"), 3400),
 )
 
 
@@ -69,7 +73,8 @@ def count_budget(budget: Budget, repo_root: Path = REPO_ROOT) -> int:
     total = 0
     for folder in budget.folders:
         for path in sorted((repo_root / folder).rglob("*")):
-            if path.is_file() and path.suffix in budget.suffixes:
+            skipped = any(path.is_relative_to(repo_root / other) for other in budget.skip)
+            if path.is_file() and path.suffix in budget.suffixes and not skipped:
                 total += count_code_lines(path.read_text(encoding="utf-8"), path.suffix)
     return total
 

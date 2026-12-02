@@ -223,7 +223,8 @@ class Standin:
 def standin_binary() -> Path:
     """Returns the path of the stand-in, built once for this file from standin.c and the whole core."""
     sources = [STANDIN_SOURCE, *sorted(CORE_DIR.glob("*.c"))]
-    return c_build.build(sources, "standin", include_dirs=[CORE_DIR], libs=c_build.SOCKET_LIBS).output
+    libs = (*c_build.SOCKET_LIBS, *(() if c_build.IS_WINDOWS else ("m",)))  # sqrt lives in libm (sim/link.py)
+    return c_build.build(sources, "standin", include_dirs=[CORE_DIR], libs=libs).output
 
 
 @contextmanager
