@@ -18,6 +18,7 @@
     - A float sum is always a plain loop in a stated order.
     - Nothing may depend on the order of a `dict` or a `set` anywhere in the project.
     - A time is never rounded before it is used in a calculation. Only the CSV writers round.
+    - Allowed as the Python spelling of a C construct, in this form only: `copy.copy` (a struct assignment) and `try`/`except MachineError` or `PlayOverrun` (a returned error code). Banned: a list or generator comprehension that computes (`+ - * /`), and every special method but `__init__` and `__post_init__` (D48).
 8. **Size.** Simple enough beats clever. Each folder has a code-line budget (section 15). If your part does not fit, cut a feature and say so; do not squeeze the code.
 9. **Unsure?** Take the simplest option that fits this spec and PLAN section 6, and list it under "decisions" in your report. Do not stop to ask.
 10. **Report honestly.** The commands you ran and their real output, what is not done, what you are unsure about. Never "works" without the output that shows it.
@@ -227,8 +228,10 @@ Tie cases, E1 alone, std 0 (the "same instant" rule decides; the prototype gets 
 The simulator always handles the earliest pending item.
 Two times are the same instant when they differ by at most EPS.
 At the same instant: an elevator event comes before a request.
-    Elevator events of one instant go in config order; an event that creates another event of the same
-    elevator at the same instant is followed by it before any request.
+    Elevator events go by their own times; only exactly equal times go in config order (D46). An event that
+    creates another event of the same elevator at the same instant is followed by it before any request.
+    A request is handled at the later of its own time and the clock; an elevator event within EPS of that
+    time comes before it (D46).
     Requests of one instant: first those of requests.csv in file order, then retries in the order they were created.
 The clock never goes back: an item is handled at the later of its own time and the clock.
 
@@ -312,7 +315,8 @@ departure(e, r):                                 # decision D20
                      line = waiting passengers with src == f, want == d, t_req <= td + EPS, in boarding order
     n = r.persons - len(stayed)                  # r.persons missing: the model's own guess (the replay of this stop)
     n < 0 or n > len(line):   contradiction(e, r);  return
-    the first n of line boarded: pickup_s = max(T, t_req); they join riders after `stayed`
+    the first n of line boarded: pickup_s = the pickup of the replay of this stop (look_ahead at td) when the
+        replay boarded the passenger by td, else max(T, t_req) (D47); they join riders after `stayed`
     the rest of line is removed from the model (they ask again with new ids)
     passengers at f who want the other way stay in waiting
     r.queue empty:   riders or waiting not empty: contradiction;  status = idle
@@ -332,6 +336,8 @@ look_ahead(e, now, extra=None):                  # the copy that cost, predict a
     at_stop:  replay the stop from T: phase = opening until T, then the machine's own events up to `now`
               if the copy would leave the stop before `now`: it does not; its doors are taken as open at `now`
                   (phase = open, next_time = now), and early_replays += 1
+              a stop begun by assigning a passenger to an idle elevator at its own floor (from_idle) is
+              replayed from idle: that assignment makes the opening, as in the engine (D48)
     moving:   the copy continues the same leg;   idle: the copy is idle
     extra given:  copy.assign(extra, now)
     run the copy's events until next_time is infinity (at most MAX_PLAY_EVENTS)
@@ -339,8 +345,8 @@ look_ahead(e, now, extra=None):                  # the copy that cost, predict a
         arrival_s = max(t_doors, t_req) of the first stop where the passenger stood in the boarding line (D19)
 ```
 
-- Passenger weight in the allocator: 80, or the last report's `load_kg / persons` when that is higher (a heavy load must not break the method).
-- Counters, all returned by `info` and `predict`: `contradictions` (0 at every std), `early_replays` (0 at std 0), `play_overruns` (0 always), `events` and `visits` of the last request (work done, the same on PC and chip).
+- Passenger weight in the allocator (D47): 80 until a state report with `persons` above 0 and a `load_kg` measures it; then the latest measured `load_kg / persons`, for every elevator, lighter or heavier, until the next `config`. Before the first measurement the allocator cannot know another weight: the contract's config carries none.
+- Counters, all returned by `info` and `predict`: `contradictions` (0 at every std), `early_replays` (0 at std 0), `play_overruns` (0 whenever `contradictions` is 0, D52), `events` and `visits` of the last request (work done, the same on PC and chip; counted from M2b with check P9, 0 until then).
 - `machine.c` holds the whole machine, because the copy needs it. What does not exist is a second way of ending a stop.
 
 ## 8. The allocator: interface, methods, messages
@@ -363,7 +369,7 @@ Candidates of a request: elevators that serve `src` and `dst` and are in service
     - Room: `own = after.dropoff[new] - t_req`. `added` = the sum, with its sign, of `after.dropoff[k] - before.dropoff[k]` over the passengers who arrive in both, added in order of `number`. `cost = own + added`.
     - Choice among elevators with room: the lowest cost; costs within `TIE_BAND_S` of the lowest count as equal; then the earliest pickup of the new passenger, pickups within `TIE_BAND_S` of the earliest count as equal; then the first in the config.
     - No elevator has room: the fewest newly left behind; then the earliest `arrival_s` of the new passenger (within `TIE_BAND_S`); then the first in the config.
-    - A copy that hit `MAX_PLAY_EVENTS` counts as an elevator with no room and `new_left` = a very large number.
+    - A copy that hit `MAX_PLAY_EVENTS`, or met a rule it cannot follow (a leg with no stop at its target, which only a contradiction can cause), counts as an elevator with no room and `new_left` = a very large number; both add 1 to `play_overruns` (D52).
 - After the choice: `assign(e, p, t)` in the tracked model. The numbers of every candidate are stored for `explain`.
 
 ### 8.3 Messages (PLAN I1): one JSON object per line, `{"type": ..., "body": ...}`, UTF-8, ended by `\n`, lock-step
@@ -375,9 +381,11 @@ Candidates of a request: elevators that serve `src` and `dst` and are in service
 | `service` (ours) | `{"elevator_id":"E2","time_s":0.0,"in_service":false}` | `ack` |
 | `state` | contract `ElevatorState` | `ack` |
 | `request` | contract `Request` | `{"type":"response","body":{"request_id":"R1","elevator_id":"E1"}}` |
-| `explain` (ours) | `{}` | `{"type":"explanation","body":{"number":7,"method":"least_added_time","chosen":"E2","candidates":[{"elevator_id":"E1","has_room":true,"cost_s":..,"own_s":..,"added_s":..,"pickup_s":..,"arrival_s":..,"new_left":0}]}}`: the numbers stored when request 7 was answered |
-| `predict` (ours, tests) | `{"from":0}` | `{"type":"prediction","body":{"time_s":..,"trips":[{"number":7,"elevator_id":"E2","riding":false,"pickup_s":..,"dropoff_s":..}],"next":64,"elevators":[{"elevator_id":"E1","status":"moving","next_open_s":..,"next_open_floor":5}]}}`; at most 64 trips per reply, `next` is `null` on the last page; `elevators` only on the first page; a time that will not happen is `null` |
+| `explain` (ours) | `{"from":0}` | `{"type":"explanation","body":{"number":7,"method":"least_added_time","chosen":"E2","candidates":[{"elevator_id":"E1","has_room":true,"cost_s":..,"own_s":..,"added_s":..,"pickup_s":..,"arrival_s":..,"new_left":0}],"next":8}}`: the numbers stored when request 7 was answered; at most 8 candidates per reply, in config order, `next` is `null` on the last page (D49: 16 candidates with 31-byte ids do not fit one 4,096-byte reply) |
+| `predict` (ours, tests) | `{"from":0}` | `{"type":"prediction","body":{"time_s":..,"trips":[{"number":7,"elevator_id":"E2","riding":false,"pickup_s":..,"dropoff_s":..}],"next":64,"elevators":[{"elevator_id":"E1","status":"moving","next_open_s":..,"next_open_floor":5}]}}`; at most 8 trips per reply (D45), `next` is `null` on the last page; `elevators` only on the first page; a time that will not happen is `null` |
 | `info` (ours) | `{}` | `{"type":"info","body":{"core":1,"build":"pc","method":"..","limits":{..},"counters":{"contradictions":0,"early_replays":0,"play_overruns":0,"events":0,"visits":0},"memory":{"allocator_bytes":..,"free_heap":null,"min_free_stack":null},"timing":{"last_request_us":null,"worst_request_us":null}}}` |
+| `wifi` (board only, answered by the wrapper, over the USB cable only) | `{"name":"..","password":".."}`, or `{}` to ask | `{"type":"wifi","body":{"connected":true,"ip":"192.168.1.50","port":3333}}`; the password is stored on the board, never sent back or printed (D15, D54) |
+| `board` (board only, answered by the wrapper) | `{}` | `{"type":"board","body":{"chip":"ESP32-S3","free_heap":..,"min_free_stack":..,"lines":..}}`; the time per answer is measured on the PC by `board-check` (D54) |
 | anything bad | | `{"type":"error","body":{"message":"plain words"}}` |
 
 Numbers on the wire: Python writes floats with `repr`. C writes them with `%.17g`. Both read with a strict reader. Replies are compared as parsed numbers, never as text.
@@ -403,7 +411,7 @@ A bad line never changes the state: after an `error`, a valid request gets the s
 
 ### 8.4 Limits and memory (`allocator/core/alloc_limits.h`, D18)
 
-One set of limits for PC and chip: 16 elevators, 128 floors (span of the building), 512 open trips, 16,384 bytes per line, 4,096 bytes per reply, ids up to 31 bytes, 64 trips per `predict` page.
+One set of limits for PC and chip: 16 elevators, 128 floors (span of the building), 512 open trips, 16,384 bytes per line, 4,096 bytes per reply (the same reply buffer on PC and chip), ids up to 31 bytes, 8 trips per `predict` page (D45). Every reply fits 4,096 bytes in the worst case (16 elevators, 31-byte ids, longest numbers); a test proves it for each message type.
 
 Memory budget of the whole `Allocator` object: at most 72 KB (trips 512 x 32 bytes; one scratch of the same size plus the "before" times; elevators; the line and reply buffers live in the host or the firmware). A C test and the firmware build print `sizeof(Allocator)` and fail above the budget. No large array on the stack: `-Wframe-larger-than=512`.
 
@@ -422,7 +430,7 @@ Memory budget of the whole `Allocator` object: at most 72 KB (trips 512 x 32 byt
 ```
 
 - `config` is a class-contract file, untouched. Exactly one of `requests` (a stored list) and `traffic` (generated) is given.
-- Profiles: `morning_up` (most trips start at the entry floors: the lobby and every floor below it), `lunch`, `afternoon_down`, `mixed`. The generator never writes two requests with the same time, and only pairs that some in-service elevator serves.
+- Profiles: `morning_up` (most trips start at the entry floors: the lobby and every floor below it; the lobby, the main entry floor of the contract, takes 70% of those trips, D50), `lunch`, `afternoon_down` (the mirror image), `mixed`. Limits of the generator and the rules of the comparison table: D51. The generator never writes two requests with the same time, and only pairs that some in-service elevator serves.
 - The demo set: `byhand_4_floors` (3 requests, the by-hand sheet), `video_4_floors`, `check_7_floors`, `office_morning`, `office_lunch`, `office_afternoon`, `office_mixed`, `tower_outage`, `tower_overload`.
 - The comparison set (4 profiles x 5 seeds on two buildings) is committed before Least added time exists and is not tuned afterwards.
 
@@ -449,7 +457,7 @@ Memory budget of the whole `Allocator` object: at most 72 KB (trips 512 x 32 byt
 - `kind` of a track segment: `idle`, `opening`, `open`, `closing` (with `floor`) or `move` (with `x0`, `v0`, `target`). The page computes positions from `move` segments with the formulas of section 3. A test compares the page's positions with `motion.py`.
 - `out/run-info.json`: which Python ran, which allocator answered and why, the compiler and build time, seconds from start to page. The page prints one line from it.
 - `metrics` of one run, inside `recording.json` (filled by `sim/metrics.py` from M2b on; `{}` before): `{"arrived": 200, "mean_total_s": 58.9, "median_total_s": 51.2, "p90_total_s": 101.7, "max_total_s": 160.3, "mean_wait_s": 22.4, "max_wait_s": 71.3, "left_behind": 1, "retries": 1, "stops": 310, "end_time_s": 850.0}`. Total time and waiting time count from the passenger's first request (PLAN section 7). `left_behind` counts passengers, `retries` counts new requests.
-- `out/comparison.json` (format 1), written by `compare` and read by the page. One row per building and profile. Each number is the mean over the seeds, except `max_total_s` (the worst single passenger of all seeds) and `left_behind` (the sum over the seeds):
+- `out/comparison.json` (format 1), written by `compare` and read by the page. One row per building and profile. Each number is the mean over the seeds, except `max_total_s` (the worst single passenger of all seeds), `worst_mean_total_s` (the worst seed's mean, so a bad seed is not averaged away) and `left_behind` and `retries` (sums over the seeds). Each row also has `p90_total_s` and `best_not_worse` (the best method's `mean_total_s` is at or below every other method's); the verdict is `{"best", "profiles", "best_not_worse_on"}`. A cell is `null` unless every seed of its row gave a number (D51). The code's list of columns is `COLUMNS` in `sim/metrics.py`; the example below shows the first four:
 
 ```json
 {"format": 1, "methods": ["nearest_elevator", "least_added_time"],
@@ -466,14 +474,14 @@ Memory budget of the whole `Allocator` object: at most 72 KB (trips 512 x 32 byt
 | Id | Property | When |
 |---|---|---|
 | P1 | Model truth, at boarding std 0, 0.3 and 1.0, also with small elevators: after every departure report the model's riders (as a set of ids) and its waiting passengers equal the simulator's; the predicted next door-open (time and floor) is right within 1e-6 s when no request comes before it; `contradictions` is 0 | M2a gate, again in M2b |
-| P2 | Forecast = simulation, std 0: for every request i, `predict` after response i equals a second simulation that gets only requests 1 to i with the same answers: the same PICKUP and DROPOFF for every open trip, within 1e-6 s | M2a gate, again in M2b |
+| P2 | Forecast = simulation, std 0: for every request i, `predict` after response i equals a second simulation that gets only requests 1 to i with the same answers: the same PICKUP and DROPOFF for every open trip, within 1e-6 s, for passengers of 80 kg, or of any weight once a report has measured it (D47); forecasts made before that are counted and skipped | M2a gate, again in M2b |
 | P3 | Cost = replay, std 0, no full elevator: for every request i and candidate e, `explain`'s cost equals `(D1[i] - t_i) +` the sum over earlier passengers of `(D1[k] - D0[k])`, where D0 are the drop-offs of the simulation of requests 1 to i-1 and D1 the same with request i forced onto e; and the answer is the winner by the tie rules | M2b |
 | P4 | Read from the output files of every test run, no model code: stop length = door open + each passenger's own time + door close; next arrival - departure is at least the travel time for that distance, and equal when nothing was assigned to that elevator during the leg; after a PICKUP the elevator's next stop is on the passenger's side; persons and load inside the limits at every departure; nobody left behind unless the next in line did not fit; every stop has at least one exit, boarding or left-behind passenger, unless a request was assigned to that elevator between the stop's arrival and its doors-open time (that request can turn the next leg away from the caller it stopped for); every passenger has exactly one DROPOFF across their chain of ids | M1 on |
 | P5 | About 20 stored std-0 scenarios with numbers from the prototype, both methods, none of them touching the differences of 4.4 | M1 (Nearest), M2b (both) |
 | P6 | C equals twin: the same lines to both; every reply equal: type, ids and whole numbers equal, every float equal bit for bit after parsing. Streams: std 0, 0.3 and 1.0, small elevators in overload, an elevator out of service, the tie cases, the bad lines, a seeded mutation of all of them | M2a on |
 | P7 | Same seed, same bytes: two separate processes with `PYTHONHASHSEED` 1 and 2 write identical `requests.csv`, `output.csv`, `stops.csv` | M2b |
 | P8 | Heavy passengers: weight 120 kg in the scenario: nobody lost, P1 holds | M2b |
-| P9 | Work budget: `events` and `visits` per request stay under a named budget on the stress scenarios; a planted "scan every trip" bug trips it | M2b |
+| P9 | Work budget: `events` and `visits` per request stay under a budget tied to the open trips when the request came (the copy of each candidate's own trips is work that cannot be avoided; the rule and its numbers are in `tests/helpers.py`, D53) on the stress scenarios, also on the 1,000-request run; a planted "scan every trip" bug trips it | M2b |
 
 ## 12. Test ids
 
@@ -491,8 +499,12 @@ Memory budget of the whole `Allocator` object: at most 72 KB (trips 512 x 32 byt
 | TC-GEN | generator and scenario file | `tests/test_generator.py`, `test_scenario.py` |
 | TC-MET | metrics | `tests/test_metrics.py` |
 | TC-E2E | end to end | `tests/test_e2e.py` |
+| TC-CLI | the command line | `tests/test_cli.py` |
+| TC-LAT | Least added time and `explain` in the twin (P3, P5, P9) | `tests/test_lat.py` |
+| TC-STR | stress: 1,000 requests, heavy passengers, work budget | `tests/test_stress.py` |
+| TC-CHK | the other checks of PLAN M2b (P7, out of service, limits, `compare`) | `tests/test_m2b_checks.py` |
 | TC-WEB | the page | `tests/test_page.py` |
-| TC-BRD | board script and chip checks | `tests/test_board.py` |
+| TC-BRD | the firmware wrapper on a fake board (10 to 29, 90 to 96), the flash tool (30 to 66), firmware size | `tests/test_board_firmware.py`, `test_flash_board.py`, `test_firmware_size.py` |
 | TC-BAT | the starters and the file tree | `tests/test_starters.py` |
 | TC-DOC, TC-TOOL | document tools, report, planted bugs | existing |
 
@@ -517,6 +529,7 @@ The demo ladder (decision D30). The aim: a first picture within about 30 seconds
 3. No Python, or any error at all: the `.bat` opens the recorded page `docs/demo/index.html`, which says on top that it is a recorded run and why.
 4. `Setup.bat` is the only starter that downloads: the test packages, Zig's C compiler when the PC has none, and a private Python (python.org's NuGet package, pinned by hash) when the PC has none. Everything goes into the project folder.
 5. One `try/except` at the top of `sim/__main__.py`: a run ends with the page open, or with three plain lines and `out/run-log.txt`.
+6. The setting `EX3_OUT` names the default output folder when `--out` names none (the tests use it, so a test never writes into the project's own `out/`).
 
 ## 14. Rules for `.bat` files (a test enforces them)
 
@@ -532,11 +545,11 @@ The demo ladder (decision D30). The aim: a first picture within about 30 seconds
 
 | Folder | Budget |
 |---|---|
-| `sim/` | 2,400 |
-| `allocator/core/` + `allocator/host/` | 3,000 (raised from 1,900 on 2 Dec: C in the house style is about twice as long as the first estimate; M1 alone used 1,895) |
-| `allocator/twin/` | 600 |
-| `web/` (JavaScript and CSS) | 1,300 |
+| `sim/` | 3,500 (raised from 2,400 to 3,200 after M2a, D44, and to 3,500 after M2b, D53: the command line of M2b took about 450 lines, and the page maker of M3 needs about 150) |
+| `allocator/core/` + `allocator/host/` | 4,200 (raised from 1,900 to 3,000 on 2 Dec, D39, and to 4,200 after M2a, D44: the machine port and the tracked model used about 1,400 lines; room is left for Least added time and `explain`) |
+| `allocator/twin/` | 1,100 (raised from 600 after M2a, D44: the twin mirrors the C model line for line, so it grows with it) |
+| `web/` (JavaScript and CSS) | 1,700 (raised from 1,300 after M3, D55: the reviewed page needed about 1,470 lines; at 1,300 the tour player, the motion cues and the phone layout had been cut) |
 | `allocator/esp32/` (our wrapper) | 200 |
-| `tools/` | 1,900 |
+| `tools/` | 2,600 (raised from 1,900 after M2b and M4, D54: the planted bugs, the report's stress line and the flash tool of M4, about 500 lines; and for M5's conclusion, sheet, video and RISC-V tools) |
 
 The test report prints the count next to each budget and fails above it. Raising a budget needs a decision-log row.

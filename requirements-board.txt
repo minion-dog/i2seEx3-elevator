@@ -1,0 +1,27 @@
+# Packages for "Flash Board.bat": the tool that writes the firmware to the board, and the serial port.
+# Installed by Setup.bat / setup.sh into this folder only, as its last step. The demo and the tests
+# do not need them. esptool is published only as a source package, so Setup allows a source build for
+# that one package (tools/setup_env.py); every other package comes as a ready wheel.
+# Every package is pinned, also the ones esptool pulls in, so every PC gets the same tools. Taken from a
+# clean environment on 2 Dec 2026 (pip freeze), with two changes so one list fits Python 3.10 to 3.14:
+# pycparser 3.11 and websockets 16.1.1 (the newest ones need 3.11). colorama is needed on Windows only
+# and typing-extensions on Python 3.10 only; both are small and installed everywhere, to keep one list.
+# Wheels checked for Windows (win_amd64) and Linux (manylinux x86_64) on Python 3.10 to 3.14.
+esptool==5.7.0
+pyserial==3.5
+cffi==2.1.1
+click==8.5.1
+colorama==0.4.6
+cryptography==51.0.0
+esp-pylib==1.2.1
+intelhex==2.3.0
+markdown-it-py==4.3.0
+mdurl==0.1.2
+pycparser==3.11
+Pygments==2.21.0
+PyYAML==6.0.4
+reedsolo==1.7.0
+rich==15.0.0
+rich-click==1.9.9
+typing-extensions==4.16.0
+websockets==16.1.1

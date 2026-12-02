@@ -1,0 +1,6 @@
+{
+  "name": "office_mixed",
+  "title": {"he": "מגדל משרדים, תנועה לכל הכיוונים", "en": "Office tower, traffic in every direction"},
+  "config": "ariel_tower.config.json",
+  "traffic": {"profile": "mixed", "requests": 200, "mean_gap_s": 15.0, "seed": 1}
+}

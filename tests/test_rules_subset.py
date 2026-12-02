@@ -4,8 +4,12 @@ Why: the same rules exist in C, ported line for line. A construct that C does no
 a sum with its own rounding) would make the two sides drift apart without anybody seeing it.
 The checker reads the syntax tree of each file in RULES_FILES; a builder who adds a rules file adds it there.
 It cannot see types, so it bans `%` everywhere (floors are whole numbers; no rule needs it) and allows
-only math.sqrt, math.floor, math.ceil and math.inf from math. A comprehension that adds floats is left to
-review.
+only math.sqrt, math.floor, math.ceil and math.inf from math. For the same reason it bans every list or
+generator comprehension that computes (+ - * / in what it yields): one that adds floats cannot be told
+from one that adds whole numbers. Two Python spellings stand for a C construct and are allowed in their
+plainest form only: copy.copy (a C struct assignment; no deepcopy, no other name) and a try whose every
+handler names MachineError or PlayOverrun (C returns a negative code; no bare except, else or finally).
+A rules file defines no special method but __init__ and __post_init__: C has no operator overloading.
 
 Run: python -m pytest tests/test_rules_subset.py
 """
@@ -23,6 +27,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 RULES_FILES = (
     "sim/motion.py",
     "sim/elevator_machine.py",
+    "allocator/twin/model.py",
+    "allocator/twin/methods.py",
 )  # every Python rules file, by its path under the repo root
 BANNED_CALLS = (
     "sum",
@@ -33,6 +39,10 @@ BANNED_CALLS = (
 )  # C has no such thing with the same rounding or order
 KEYED_CALLS = ("min", "max")  # fine on plain numbers, banned with a key= argument
 MATH_ALLOWED = ("sqrt", "floor", "ceil", "inf")  # the only names of math that C has with the same result
+COPY_ALLOWED = ("copy",)  # copy.copy is a C struct assignment; nothing else of the copy module
+CAUGHT_ALLOWED = ("MachineError", "PlayOverrun")  # the errors a try may catch: C returns a negative code
+SPECIAL_ALLOWED = ("__init__", "__post_init__")  # special methods a record may have: C has no overloading
+ARITHMETIC = (ast.Add, ast.Sub, ast.Mult, ast.Div)  # what a comprehension may not compute
 
 GOOD_SNIPPETS = (
     "total = 0.0\nfor value in values:\n    total = total + value\n",
@@ -44,6 +54,10 @@ GOOD_SNIPPETS = (
     "summary = 1\nrounded = 2\nsettings = [summary, rounded]\n",
     "import math\n\nx = math.sqrt(d) + math.floor(y) + math.ceil(z)\nnext_time = math.inf\n",
     "from math import ceil, floor, inf, sqrt\n",
+    "import copy\n\np = copy.copy(trip)\n",
+    "try:\n    play_to_end(machine)\nexcept MachineError:\n    overruns = overruns + 1\n",
+    "out = [p for p in riders if p.dst == floor]\n",
+    "class Leg:\n    def __post_init__(self) -> None:\n        self.dir = 1\n",
 )
 
 # (the snippet, the line the finding must name, a word of the construct the finding must name)
@@ -74,6 +88,16 @@ BAD_SNIPPETS = (
     ("floors = {p.dst for p in riders}\n", 1, "set"),
     ("seen = dict()\n", 1, "dict"),
     ("x = 0\n\n\nseen = set(floors)\n", 4, "set"),
+    ("ends = [p.t_req + 1.0 for p in waiting]\n", 1, "comprehension"),
+    ("x = 1\nlate = max(p.t_req - t for p in waiting)\n", 2, "comprehension"),
+    ("import copy\n\np = copy.deepcopy(trip)\n", 3, "copy.deepcopy"),
+    ("import copy as c\n", 1, "copy"),
+    ("from copy import copy\n", 1, "copy"),
+    ("try:\n    go()\nexcept Exception:\n    pass\n", 1, "try"),
+    ("try:\n    go()\nexcept:\n    pass\n", 1, "try"),
+    ("try:\n    go()\nfinally:\n    stop()\n", 1, "try"),
+    ("try:\n    go()\nexcept MachineError:\n    pass\nelse:\n    stop()\n", 1, "try"),
+    ("class Tracked:\n    def __eq__(self, other: object) -> bool:\n        return True\n", 2, "__eq__"),
 )
 
 # ---------------------------------------------------------------------------
@@ -112,6 +136,16 @@ def _forbidden_construct(node: ast.AST) -> str:
     if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "math":
         if node.attr not in MATH_ALLOWED:
             return f"math.{node.attr} (only {', '.join(MATH_ALLOWED)} of math)"
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "copy":
+        if node.attr not in COPY_ALLOWED:
+            return f"copy.{node.attr} (only copy.copy, a C struct assignment)"
+    if isinstance(node, (ast.ListComp, ast.GeneratorExp)) and _computes(node.elt):
+        return "a comprehension that computes (a float sum is a plain loop in a stated order)"
+    if isinstance(node, ast.Try):
+        return _forbidden_try(node)
+    if isinstance(node, ast.FunctionDef) and node.name.startswith("__") and node.name.endswith("__"):
+        if node.name not in SPECIAL_ALLOWED:
+            return f"the special method {node.name} (C has no operator overloading; compare in the tests)"
     if isinstance(node, (ast.Import, ast.ImportFrom)):
         return _forbidden_import(node)
     if isinstance(node, ast.Dict):
@@ -151,18 +185,43 @@ def _forbidden_call(node: ast.Call) -> str:
     return ""
 
 
+def _computes(node: ast.AST) -> bool:
+    """Checks whether an expression holds + - * or / anywhere. node: the expression."""
+    for inner in ast.walk(node):
+        if isinstance(inner, ast.BinOp) and isinstance(inner.op, ARITHMETIC):
+            return True
+    return False
+
+
+def _forbidden_try(node: ast.Try) -> str:
+    """Returns the plain name of a forbidden try, or "" when it is allowed.
+
+    node: one try in the syntax tree. Allowed: handlers that each name one error of CAUGHT_ALLOWED, and
+    no else and no finally block.
+    """
+    if len(node.orelse) > 0 or len(node.finalbody) > 0:
+        return "a try with else or finally (C checks a returned code)"
+    for handler in node.handlers:
+        caught = handler.type
+        if not isinstance(caught, ast.Name) or caught.id not in CAUGHT_ALLOWED:
+            return f"a try that catches more than {' or '.join(CAUGHT_ALLOWED)} (C checks a returned code)"
+    return ""
+
+
 def _forbidden_import(node: ast.Import | ast.ImportFrom) -> str:
     """Returns the plain name of a forbidden import, or "" when it is allowed.
 
     node: one import in the syntax tree. Banned: a name of math outside MATH_ALLOWED, also under another
-    name, a banned builtin imported by name, and math itself under another name (the other checks could
-    not see through the new name).
+    name, a banned builtin imported by name, any name imported from copy, and math or copy itself under
+    another name (the other checks could not see through the new name).
     """
     if isinstance(node, ast.Import):
         for alias in node.names:
-            if alias.name == "math" and alias.asname is not None:
-                return f"import math as {alias.asname} (write math.)"
+            if alias.name in ("math", "copy") and alias.asname is not None:
+                return f"import {alias.name} as {alias.asname} (write {alias.name}.)"
         return ""
+    if node.module == "copy":
+        return "from copy import ... (write copy.copy)"
     if node.module == "builtins":
         for alias in node.names:
             if alias.name in BANNED_CALLS:
@@ -182,30 +241,31 @@ def _forbidden_import(node: ast.Import | ast.ImportFrom) -> str:
 
 
 @pytest.mark.parametrize("snippet", GOOD_SNIPPETS)
-def test_tc_tool_14_the_checker_accepts_code_inside_the_subset(snippet: str) -> None:
-    """TC-TOOL-14: plain loops, plain min and max, math.sqrt, list building and ** in arguments are fine."""
+def test_tc_tool_20_the_checker_accepts_code_inside_the_subset(snippet: str) -> None:
+    """TC-TOOL-20: plain loops, plain min and max, math.sqrt, list building and ** in arguments are fine;
+    so are copy.copy, a try that catches MachineError, a comprehension that only filters, __post_init__."""
     assert find_forbidden(snippet, "good.py") == []
 
 
 @pytest.mark.parametrize(("snippet", "line", "word"), BAD_SNIPPETS)
-def test_tc_tool_15_the_checker_names_file_line_and_construct(snippet: str, line: int, word: str) -> None:
-    """TC-TOOL-15: every banned construct is found once, with the file, the line and the construct."""
+def test_tc_tool_21_the_checker_names_file_line_and_construct(snippet: str, line: int, word: str) -> None:
+    """TC-TOOL-21: every banned construct is found once, with the file, the line and the construct."""
     findings = find_forbidden(snippet, "bad.py")
     assert len(findings) == 1, findings
     assert findings[0].startswith(f"bad.py:{line}: "), findings
     assert word in findings[0], findings
 
 
-def test_tc_tool_16_the_checker_reports_every_finding_in_line_order() -> None:
-    """TC-TOOL-16: a file with several banned constructs gets one finding for each, sorted by line."""
+def test_tc_tool_22_the_checker_reports_every_finding_in_line_order() -> None:
+    """TC-TOOL-22: a file with several banned constructs gets one finding for each, sorted by line."""
     source = "a = sorted(x)\nb = y**2\nc = {}\nd = sum(z)\n"
     findings = find_forbidden(source, "many.py")
     assert [finding.split(":")[1] for finding in findings] == ["1", "2", "3", "4"]
 
 
 @pytest.mark.parametrize("path", RULES_FILES)
-def test_tc_tool_17_every_rules_file_keeps_to_the_c_shaped_subset(path: str) -> None:
-    """TC-TOOL-17: no rules file holds a construct that its C port could not copy line for line."""
+def test_tc_tool_23_every_rules_file_keeps_to_the_c_shaped_subset(path: str) -> None:
+    """TC-TOOL-23: no rules file holds a construct that its C port could not copy line for line."""
     file = REPO_ROOT / path
     assert file.is_file(), f"{path} is listed in RULES_FILES but does not exist"
     findings = find_forbidden(file.read_text(encoding="utf-8"), path)

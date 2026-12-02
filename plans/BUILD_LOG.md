@@ -12,10 +12,108 @@ What is done, what is next, and what was decided on the way. Newest entry first.
 | Hebrew spec synced to plan v1.3; stored prototype answers; firmware size check | pushed (`8889d18`), green |
 | M1 Thin slice | built, reviewed, integrated (entry 4) |
 | M3, first step: three looks as stills | done: look A, the section drawing, picked by the panel (`docs/looks/`) |
-| M2a One set of rules | next |
-| M2a, M2b, hand-in skeleton, the rest of M3, M4, M5, stand-outs | not started |
+| M2a One set of rules | built, reviewed, integrated (entry 5) |
+| M2b Best method and stress | built, reviewed, integrated with M3 and M4 (entry 6) |
+| M3 The race page | built, reviewed twice, integrated (entry 8) |
+| Stand-out: a chip-like CPU (RISC-V, doubles in software) | built, passing (entry 8) |
+| M4 Board-ready, first part | built and reviewed (entry 7); the run on a real board waits for Maor |
+| M5 Wrap-up (README, conclusion, by-hand sheet, final docs, video, slides) | next |
 
 Open for Maor at the end (never claimed before he did them): a real double-click of `Run Demo.bat` on his PC; his read of the Hebrew files; the by-hand sheet; the board; the 3 clicks for the live link; the defence questions with Noam.
+
+## 2 Dec 2026, entry 8: M3, the race page, and the chip-like CPU
+
+**The race page.** One offline HTML file (`out/demo.html`, made by `python -m sim demo`; the recorded copy `docs/demo/index.html`) that replays the two methods on the same requests side by side, in look A, "the section drawing". Each method has a cross-section of the building: elevators move by the motion formula of BUILD_SPEC 3 (the same as `sim/motion.py`, checked at 100 times per elevator), doors open and close, waiting passengers stand on their floor tagged with the elevator they were given, left-behind passengers are marked. Live numbers per panel with the leader. Speeds x1, x10, x100, pause, a scrubber, the space key, Hebrew and English, a phone layout. The side column: the decision list (each request, the elevator each method chose, its state in each run), "Why this elevator?" (every candidate's own time + added time = cost, from `explain`), and the comparison of the 40 scenarios. `?tour=1` plays a scripted tour for the video.
+
+**How it was built.** Two builders, two reviewers (the look against the chosen mock; the truth of every number against `recording.json`), a fixer, a recheck, and a second fix round: the first round had fitted the page into 1,300 lines by cutting the tour player, the motion cues and the phone layout, so the budget was raised (D55) and they came back.
+
+**Checks:** 34 page tests (Python, Node and a headless browser): positions equal `motion.py`; every waiting group equals the data at 1280x720, 1100x700 and 390x844 in both languages; every request's row names the elevator of `output.csv` for both methods; no console error and no outside request; the recorded copy equals a fresh run. A 6-elevator, 300-passenger race plays at x10 with a mean frame of 16.7 ms (the screen's own rate); the page's work is 0.6 ms per frame.
+
+**The chip-like CPU (stand-out 3).** `tools/riscv_check.py` builds the C core and the stand-in for a 32-bit RISC-V CPU with no floating-point unit (every `double` in software), runs them under an emulator, and compares every reply with the PC build: 375 replies in 4 stored streams, equal byte for byte except the allocator's own size in `info` (D56). Its own CI workflow, `riscv`. A portability check: it does not show that the board works.
+
+## 2 Dec 2026, entry 7: M4, first part: the board is ready to be written
+
+**What it is.** The firmware wrapper (`allocator/esp32/src/main.cpp`, 199 of 200 lines) puts the same C core on an ESP32 and answers the same lines over the USB cable and over Wi-Fi (TCP port 3333), with one allocator, one line reader and one 4,096-byte reply buffer for both. It answers two messages of its own: `wifi` (over the cable only; the password is stored on the board and never sent back) and `board` (the chip, free memory, the smallest free stack, lines answered). `Flash Board.bat` finds the board, reads its chip, downloads the image CI built for that chip, checks its SHA-256, writes it, checks that the board answers, and sends the Wi-Fi details from `wifi.local.txt`. CI builds one image per family (ESP32, S3, C3) and, after a push to `main`, puts them on the branch `firmware` (D54).
+
+**How it was checked without a board.** A fake board on this PC (fake Arduino, Wi-Fi and storage headers that model arduino-esp32 2.0.17): the wrapper and the core are built with g++, clang++ and Zig, also for 32-bit RISC-V, and every reply is compared with the PC stand-in's (TC-BRD-10 to 29, 90 to 96). Every bug planted in `main.cpp` was caught. The flash tool is tested with fake ports, a fake `esptool` and fake downloads (TC-BRD-30 to 66).
+
+**What the embedded reviewer found, and what was done:**
+
+| Finding | Done |
+|---|---|
+| Nothing built or published the images the flash tool downloads | CI merges the parts into one image per chip and publishes them on `firmware` after a push to `main` |
+| A malformed `wifi` line made the board write through a NULL pointer | Refused; four new cases |
+| S3 and C3 boards plugged in by the chip's own USB port would never answer | One image per family answers on both ports |
+| The S3 image was built for 8 MB of flash and would not start on 4 MB boards | Built for 4 MB |
+| A half line on one channel blocked the other with no limit | Dropped after 2 s of silence |
+| Wi-Fi power saving delayed every answer over TCP | Off |
+
+**Firmware CI on the trial branch** (run `46908940492`): all three families build with the strict warnings on the core's six files, and each gives one image to write at address 0. Static memory: ESP32 117,476, S3 117,588, C3 111,804 of the 118,000-byte budget. Little room is left: the hard limit of a classic ESP32 is about 124,500 bytes.
+
+**Not checked here, and why:** the firmware is built only in CI (no PlatformIO here); nothing ran on a real board. The real run, the time per answer on the board, and Wi-Fi on Maor's network wait for his board (PLAN M4, D35).
+
+## 2 Dec 2026, entry 6: M2b is built and reviewed
+
+**What M2b is.** The pair's own method, Least added time, in the twin and in C, giving the same replies bit for bit: for each candidate elevator the copy is played twice, without and with the new passenger, and the cost is the new passenger's own time plus the time added to everyone already assigned. `explain` gives every candidate's numbers, in pages of 8 (D49). Our scenario file with its schema, the request generator (morning, lunch, afternoon, mixed; the lobby is the main entry floor, D50), the metrics, the demo set of 9 scenarios, the fixed comparison set of 40 scenarios, and the command line: `run --scenario`, `compare`, `generate`, `demo`.
+
+**How it was built.** Three workflows: the simulator side (one builder, one reviewer, one fixer); the method (twin, then C, two reviewers, two fixers, a recheck); the join (command line, stress and safety checks, planted bugs, then 10 bugs planted blind by a fresh agent, one reviewer, one fixer). Two small agents between them: the lobby rule and the closing points.
+
+**The comparison, as it came out** (both methods through the wire, the C stand-in, the comparison set fixed before the method existed; mean total time over 5 seeds, seconds):
+
+| Building | Traffic | Nearest elevator | Least added time |
+|---|---|---|---|
+| ariel_tower | morning_up | 117.6 | 73.7 |
+| ariel_tower | lunch | 101.9 | 50.9 |
+| ariel_tower | afternoon_down | 130.4 | 76.7 |
+| ariel_tower | mixed | 115.4 | 90.8 |
+| tower_20_floors | morning_up | 89.2 | 42.4 |
+| tower_20_floors | lunch | 70.7 | 37.8 |
+| tower_20_floors | afternoon_down | 99.8 | 43.5 |
+| tower_20_floors | mixed | 63.1 | 37.6 |
+
+Least added time is at or below Nearest elevator on 4 of 4 kinds of traffic, in every row, and nobody was left behind with it on the comparison set (Nearest elevator: 116 passengers over the 40 scenarios). The twin gives the same `comparison.json`, byte for byte.
+
+**What was found, and what was done:**
+
+| Finding | Done |
+|---|---|
+| The work budget P9 was a fixed number that correct code passes under heavy load | Tied to the open trips (D53); the "scan every trip" bug still trips it |
+| `play_overruns` also counts a rule a copy cannot follow after a contradiction | Spec and decision row D52; it is 0 whenever `contradictions` is 0 |
+| Parking floors outweighed the lobby 2 to 1 in morning traffic | The lobby takes 70% of the entry trips (D50 amended), before any method was compared |
+| A loader that ignored the seed, or a verdict counted on "any" row, would pass | The 40 comparison lists are pinned by a SHA-256 (D51); new tests for the verdict and the seeds |
+| The Windows demo check still looked for the M1 demo folder | It looks for the M2b files and the page |
+| A failing test could write its log into the project's `out/` | Every end-to-end test writes into a temporary folder |
+
+**Planted bugs.** The builders planted 27 (2 of them from M0), at least 2 in each of motion, the engine, the elevator rules, the contract adapter and the C cost code: 27 of 27 caught, each by the test it names. A fresh agent that never saw the tests planted 10 more over 9 files, 3 of them in C: 10 of 10 caught; 7 were located by the first failing test, and the other 3 by their own module's tests (checked one by one).
+
+**Checks, as run by the integrator on the exact tree of the commit:** `python tools/test_report.py --no-save`: 1,001 tests passed and 1 failed (TC-CON-27: `sim/page.py` named the contract key `lobby_floor`; now read through `sim/recording.py`, which owns recording.json, and the affected 96 tests pass again), 27 of 27 planted bugs caught, the 1,000-request stress run 9.5 s, the page's mean frame 16.7 ms; the same with `EX3_SANITIZE=1` and `--quick`: 893 passed, the same one failure, now fixed; ruff and mypy clean (65 files); code lines sim/ 3,233 of 3,500, C core and host 3,819 of 4,200, twin 1,057 of 1,100, web/ 1,679 of 1,700, esp32 199 of 200, tools/ 2,270 of 2,600; contract files unchanged; 0 right-to-left problems; `./run_demo.sh` exits 0 with the C stand-in and writes the page (3.0 s); `python tools/riscv_check.py` PASS. M2b, M3 and the first part of M4 went to `main` in one commit, because the command line of M2b and the page of M3 share `sim/__main__.py`. The first CI run failed in two tests: TC-BRD-85 assumed that Zig is installed (now it does not), and on Windows clang measured the board wrapper's `serve()` at 536 bytes of stack, over the host test's 512; the wrapper now has its own limit of 768 bytes in that test (the loop task has 8 KB; the chip build applies 512 to the core only).
+
+## 2 Dec 2026, entry 5: M2a is built, reviewed and integrated
+
+**What M2a is.** One set of rules on both sides of the wire. The allocator's Python twin (`allocator/twin/`) answers the same lines as the C core, bit for bit. Both keep the tracked model of BUILD_SPEC §7: who rides, who waits, the leg, the doors, and a throwaway copy of the elevator (`look_ahead`) that plays the same state machine as the simulator. `predict` gives every open trip's pickup and drop-off. The C state machine (`allocator/core/machine.c`) is a line-for-line port of `sim/elevator_machine.py`. When no C compiler proves itself, the demo ladder runs the twin.
+
+**How it was built.** Five builders (the twin's shell; the twin's model; the C machine; the C model; the join), three reviewers (the model; the port; the tests: 21 findings, 4 high), one fix agent per lane, and a fresh recheck. The integrator settled the points left open (decisions D44 to D49) and one more fix agent closed the last three code points.
+
+**What was found, and what was done:**
+
+| Finding | Done |
+|---|---|
+| With a door time of 0, the copy of a stop begun from idle opened its doors before the passenger was assigned | The copy replays such a stop from idle, as the engine does (`from_idle`, D48) |
+| The allocator assumed 80 kg, or a heavier measured weight only | The latest measured weight, lighter or heavier, for every elevator (D47) |
+| Elevator events of one instant in config order put a later elevator up to EPS after its own time | Events go by their own times; only exactly equal times by config order (D46) |
+| A full `predict` page did not fit the board's 4,096-byte reply; the PC used 16,384 | One buffer of 4,096 on both; pages of 8 trips; a worst-case page measures 3,728 bytes (D45). `explain` will be paged the same way (D49) |
+| The copy could write one record past its scratch area | Room for the extra passenger (`MACHINE_TRIPS`) |
+| A reordered division in C (`1000 * (1/9)`) survived every test | New tests where the last bit decides who fits (TC-ALC-619, TC-NET-44) |
+| The P1 check counted an early replay when another elevator left 1e-14 s after a `predict` | The check asks `predict` only after the last event of an instant; the case is stored |
+| The P2 check passed at 120 kg only by the chosen seeds | Forecasts made before the first weight measurement are counted and skipped (D47); 30 seeds pass |
+| The code-line budgets were over: C 3,497 of 3,000, the twin 863 of 600 | Raised to 4,200, 1,100 and the simulator to 3,200 (D44) |
+| The firmware built the core without the strict warnings | `allocator/esp32/strict_core.py` adds the PC's strict flags to the core's files; the CI checks that all six got them |
+| `--quick` still ran the slow tests | It leaves them out and says how many |
+| The first CI run on Windows failed twice: clang put every C test of the model into `main`, whose stack frame grew to 744 bytes; and a new test asked MinGW's gcc to build in a folder with Hebrew letters, which it cannot | The C test programs call their tests through a table, so no compiler inlines them into `main` (its frame is now 24 bytes); the test asks that no compiler fails for a missing math function and that one builds. The Linux CI now runs the C tests with clang too |
+
+**Checks, as run by the integrator on the exact tree of the commit:** `python tools/test_report.py --no-save` GREEN (652 tests pass, 2 of 2 planted bugs caught); the same with `EX3_SANITIZE=1` and `--quick` GREEN (594 pass, 58 slow tests left out; the last fix agent's full sanitizer run passed every test of M2a); ruff and mypy clean; contract files unchanged; 0 right-to-left problems; code lines sim/ 2,069 of 3,200, C core and host 3,496 of 4,200, the twin 863 of 1,100 (D44); `./run_demo.sh` exits 0 with the C stand-in, which proved itself on the stored answers; `sizeof(Allocator)` is 50,392 bytes on the PC (budget 73,728). The simulator side of M2b was left out of this commit: it was still being built.
+
+**Not done in M2a, on purpose:** `explain` and the work counters `events` and `visits` (M2b, check P9).
 
 ## 2 Dec 2026, entry 4: M1 is built, reviewed and integrated
 
@@ -39,6 +137,8 @@ Open for Maor at the end (never claimed before he did them): a real double-click
 | Two test runs building the same C program at once could run a half-written file | `tools/c_build.py` writes a private file and renames it |
 
 **Checks, as run by the integrator before the push:** `python tools/test_report.py --no-save` GREEN (450 tests pass, 1 expected failure); the same with `EX3_SANITIZE=1` GREEN; ruff and mypy clean; contract hashes equal; 0 right-to-left problems; code lines sim/ 1,837 of 2,400, C core and host 2,105 of 3,000 (D39); `./run_demo.sh` exits 0 and writes `run-info.json`. The firmware links for ESP32, S3 and C3 with 107,664 bytes of static memory on the classic ESP32 (run `46764925718`, budget 118,000).
+
+**Workflows from here on (to resume after a cut-off):** M2a run `wf_1a316835-d54`, script in the session's scratchpad folder `wf/ex3-m2a.js`. Drafted and not started: M2b traffic (`wf/ex3-m2b-traffic.js`), M3 page (`wf/ex3-m3-page.js`, with the panel's must-fix list for look A in `briefs/m3_args.json`), M4 board (`wf/ex3-m4-board.js`).
 
 **Not done in M1, on purpose:** the demo ladder's twin fallback and its known-answer self-check (they need the twin, M2a); the page (M3); the second method (M2b).
 

@@ -1,0 +1,714 @@
+/* The race page's look (milestone M3): look A, "the section drawing" (docs/looks/look-a.html), built for
+   real data. Blueprint blue, chalk lines, one signal orange. sim/page.py puts this file and its fonts
+   (web/fonts/, OFL) into the page. Only logical properties, so dir="rtl" mirrors the drawing by itself.
+   What changes while playing: each elevator box's transform and --o (doors), the scrubber's fill.
+   From 1,100 px wide the panels stand side by side in a fixed sheet; below that (a phone) they stand one
+   under the other and the page scrolls (the last section). */
+
+@font-face { font-family: "IBM Plex Sans Hebrew"; font-weight: 400; src: url("fonts/ibm-plex-sans-hebrew-hebrew-400-normal.woff2") format("woff2"); unicode-range: U+0307-0308, U+0590-05FF, U+200C-2010, U+20AA, U+25CC, U+FB1D-FB4F; }
+@font-face { font-family: "IBM Plex Sans Hebrew"; font-weight: 400; src: url("fonts/ibm-plex-sans-hebrew-latin-400-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "IBM Plex Sans Hebrew"; font-weight: 600; src: url("fonts/ibm-plex-sans-hebrew-hebrew-600-normal.woff2") format("woff2"); unicode-range: U+0307-0308, U+0590-05FF, U+200C-2010, U+20AA, U+25CC, U+FB1D-FB4F; }
+@font-face { font-family: "IBM Plex Sans Hebrew"; font-weight: 600; src: url("fonts/ibm-plex-sans-hebrew-latin-600-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Playpen Sans Hebrew"; font-weight: 500; src: url("fonts/playpen-sans-hebrew-hebrew-500-subset.woff2") format("woff2"); unicode-range: U+05BE, U+05D0-05EA, U+05F3-05F4; }
+@font-face { font-family: "Playpen Sans Hebrew"; font-weight: 500; src: url("fonts/playpen-sans-hebrew-latin-500-subset.woff2") format("woff2"); unicode-range: U+0020, U+0025, U+0028-0029, U+002B-003A, U+0061-007A; }
+
+:root {
+  --ground: #133a68;  /* the sheet */
+  --deep: #0a2545;  /* shaft void, text on orange */
+  --ink: #eaf1fa;  /* chalk lines and text */
+  --dim: #a6c2e3;  /* faded lines, quiet text */
+  --hair: rgba(234, 241, 250, .26);  /* floor lines, dividers */
+  --signal: #ff9353;  /* elevators, the leader, hand notes: the one accent */
+  --lamp: #fff3df;  /* the light inside an open elevator */
+  --hatch: repeating-linear-gradient(135deg, var(--dim) 0 1px, transparent 1px 4px);  /* not a stop */
+  --earth: repeating-linear-gradient(135deg, var(--hair) 0 1px, transparent 1px 5px);  /* below ground */
+  --pitch: 2.6rem;  /* the tallest a floor is drawn: a low building keeps flat elevator boxes */
+}
+html {
+  font: 400 clamp(15px, 1.14vw, 22px)/1.35 "IBM Plex Sans Hebrew", sans-serif;  /* 12 px is .8rem at 1280 */
+  background: var(--ground);
+  color: var(--ink);
+}
+body, h1, h2, h3, ul, p {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+button, select {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+button:hover, select:hover {
+  background-color: rgba(234, 241, 250, .12);
+}
+:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+[hidden] {
+  display: none !important;  /* also over a display that a rule below gives */
+}
+.n {
+  direction: ltr;
+  unicode-bidi: isolate;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.q, .lvl > span, .more, .rest, small {
+  font-size: .8rem;
+  color: var(--dim);
+}
+.hand {
+  font: 500 .8rem/1.15 "Playpen Sans Hebrew", "IBM Plex Sans Hebrew", cursive;
+  color: var(--signal);
+}
+.i {
+  width: .8rem;
+  height: .8rem;
+  fill: currentColor;
+  vertical-align: -.1em;
+}
+.bub {
+  display: inline-grid;
+  place-items: center;
+  width: 1.7em;
+  height: 1.7em;
+  border: 1.5px solid;
+  border-radius: 50%;
+}
+
+/* the sheet: a fixed shell, so nothing inside it can stretch the drawing; a static vignette, painted once */
+.sheet {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 23.5rem;  /* room for a scroll bar beside the list */
+  box-sizing: border-box;
+  height: calc(100vh - 1.1rem);
+  margin: .55rem;
+  border: 1.5px solid var(--ink);
+  box-shadow: inset 0 0 9rem rgba(4, 18, 40, .55);
+}
+.head {
+  display: flex;
+  grid-column: 1 / -1;
+  border-bottom: 1.5px solid var(--ink);
+  white-space: nowrap;
+}
+.head > * {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  min-width: 0;
+  padding: .3rem .9rem;
+}
+.head > * + * {
+  border-inline-start: 1px solid var(--hair);
+}
+.head h1 {
+  font-size: 1.4rem;
+}
+.head > :first-child, .lang {
+  flex: none;  /* the title and the language switch never shrink: the picker and the lines give way */
+}
+.head h1, .ph h2, .nums b, .hero b, .clock b, .tag, .el, .lang [aria-pressed="true"], select {
+  font-weight: 600;
+}
+select {
+  min-width: 0;
+  max-width: 24rem;
+  padding: .1rem .3rem;
+  border-bottom: 1.5px solid var(--ink);
+  background-color: var(--ground);
+}
+.alloc {
+  flex: 1 1 10rem;
+}
+.rec {  /* a block, so a long line ends in an ellipsis where a narrow head has no room */
+  display: block;
+  align-self: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lang [aria-pressed="true"] {
+  box-shadow: inset 0 -2px var(--signal);
+}
+
+/* the race: a panel per method, then the legend and the controls across both */
+.race {
+  display: grid;
+  grid-template: minmax(0, 1fr) auto auto / repeat(var(--pans, 2), minmax(0, 1fr));
+  gap: .45rem 1.6rem;
+  padding: .45rem .9rem .5rem;
+}
+.pan {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
+}
+.pan + .pan {
+  margin-inline-start: -.8rem;
+  padding-inline-start: .8rem;
+  border-inline-start: 1px solid var(--hair);
+}
+.ph {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+  white-space: nowrap;
+}
+.ph h2, .nums b {
+  font-size: 1.12rem;
+  line-height: 1.15;
+}
+.ph h2 {
+  padding-inline-end: 1.2rem;
+  border-bottom: 1px solid var(--dim);
+}
+.mk {
+  border-style: dashed;  /* the simple method: outlined, ours: solid (one code for the two methods) */
+}
+.mk.m1, .tag.m1 {
+  border-style: solid;
+  background: var(--ink);
+  color: var(--deep);
+}
+.stamp {
+  margin-inline-start: auto;
+}
+.stamp.lead {
+  padding: .2rem .5rem;
+  border: 1.5px solid;
+  font-size: .95rem;
+  color: var(--signal);
+  transform: rotate(-3deg);
+}
+.hero {
+  text-align: end;
+}
+.hero b, .clock b {
+  font-size: 1.75rem;
+  line-height: 1.1;
+}
+.v.none {  /* a number that does not exist yet: a quiet dash, no unit */
+  font-size: 1rem;
+  font-weight: 400;
+  color: var(--dim);
+}
+.pan.lead .hero b, .best, .why li.on, .ok {
+  color: var(--signal);
+}
+
+/* one building: level labels, the core (landing, then one shaft per elevator), the floor count */
+.bld {
+  display: grid;
+  grid-template: minmax(0, calc(var(--n) * var(--pitch))) / 3.4rem minmax(0, 1fr) 1.7rem;
+  align-content: end;  /* a low building stands on the sheet with paper above its roof */
+  padding-block: 1.9rem 2.45rem;
+}
+.lvl, .land {
+  display: grid;
+  grid-template-rows: repeat(var(--n), minmax(0, 1fr));
+}
+.lvl {
+  padding-block: 2px 3px;  /* the core's borders, so the labels meet the floor lines */
+}
+.lvl > span {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: .25rem;
+  padding-inline-end: .35rem;
+  overflow: hidden;
+  border-bottom: 1px solid var(--hair);
+  line-height: 1;
+}
+.lvl > .lobby {
+  border-bottom: 2px solid var(--ink);  /* the ground line */
+  color: var(--ink);
+}
+.lvl > .under {
+  background: var(--earth);
+}
+.core {  /* the landing never under 5.5rem, so it always holds a chip; the shafts give way first */
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(5.5rem, 1fr) repeat(var(--e), minmax(2.8rem, 4.2rem));
+  border: 2px solid var(--ink);
+  border-bottom-width: 3px;
+  background: linear-gradient(to top, var(--hair) 1px, transparent 1px) 0 100% / 100% calc(100% / var(--n));
+  contain: size layout;  /* no waiting crowd can stretch the building (panel must-fix) */
+}
+.narrow .core {
+  grid-template-columns: minmax(5.5rem, 1fr) repeat(var(--e), minmax(1.9rem, 2.8rem));
+}
+.dim {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-inline-start: .45rem;
+  border: 1px solid var(--dim);
+  border-inline-end: 0;
+  writing-mode: vertical-rl;
+}
+
+/* the landing: one row per floor; groups go from the shafts outward, E1's group nearest the shafts.
+   The script fits them: full groups, else compact chips, else "+n"; nothing is ever wrapped away */
+.row {
+  display: flex;
+  flex-direction: row-reverse;
+  align-items: center;
+  column-gap: .45rem;
+  padding-inline: .3rem;
+  overflow: hidden;
+}
+.grp {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: .15rem;
+  padding-inline-end: .2rem;
+  font-size: .82rem;
+  line-height: 1;  /* as low as the tag: a 30-floor row is 14 px at 1280x720 */
+  box-shadow: inset 0 0 0 1px var(--hair);  /* one frame per group, so "+n" stays with its elevator */
+}
+.tag {
+  padding: 0 .25em;
+  font-size: .82rem;
+  line-height: 1;
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.rest, .tally {
+  padding-inline-start: .2rem;
+}
+.grp.lb {
+  padding-inline-start: .15rem;
+  box-shadow: inset 0 0 0 1px var(--signal);
+  color: var(--signal);
+}
+.p {
+  width: .55rem;
+  height: .7rem;
+  fill: currentColor;
+}
+.p.lb {
+  width: .9rem;
+  height: .9rem;
+  color: var(--signal);
+}
+.p.sel, .grp.sel .tag, .sh.sel > .bub {
+  border-color: var(--signal);
+  background: var(--signal);
+  color: var(--deep);
+}
+
+/* one shaft: the rope is a fixed line; the box is one floor high and moves only by its transform */
+.sh {
+  position: relative;
+  border-inline-start: 1px solid var(--dim);
+  background: rgba(5, 20, 42, .62);
+}
+.sh::before {
+  content: "";
+  position: absolute;
+  inset-block: -.5rem 0;
+  inset-inline-start: 50%;
+  border-inline-start: 1px solid var(--dim);
+}
+.sh.out {  /* out of service: crossed out, not the hatch of a floor it skips */
+  --x: transparent calc(50% - 1px), var(--dim) 50%, transparent calc(50% + 1px);
+  background: linear-gradient(to top right, var(--x)), linear-gradient(to top left, var(--x)), rgba(5, 20, 42, .62);
+  opacity: .6;
+}
+.sh > .bub, .st, .skip, .el, .load, .nx, .dir {
+  position: absolute;
+  inset-inline: 0;
+}
+.sh > .bub {
+  bottom: calc(100% + .35rem);
+  margin-inline: auto;
+  font-size: .8rem;
+  background: var(--ground);
+}
+.st {
+  top: calc(100% + .25rem);
+  height: 2.3em;
+  overflow: hidden;
+  text-align: center;
+}
+.skip, .skipkey {
+  height: calc(100% / var(--n));
+  background: var(--hatch);
+}
+.nx {  /* the next stop: a mark on the rope, one floor high, moved to its floor when a flight starts */
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  height: calc(100% / var(--n));
+}
+.nx::before, .nxkey {
+  content: "";
+  width: .42rem;
+  height: .42rem;
+  border: 1.5px solid var(--signal);
+  background: var(--deep);
+  rotate: 45deg;
+}
+.el {
+  --a: calc(50% - var(--o, 0) * 44%);
+  --b: calc(50% + var(--o, 0) * 44%);
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .3rem;
+  height: calc(100% / var(--n));
+  margin-inline: 2px;
+  box-shadow: inset 0 -2px color-mix(in srgb, currentColor 30%, transparent);  /* the load bar's track */
+  background: var(--signal);
+  color: var(--deep);
+  font-size: .82rem;
+  line-height: 1;
+  will-change: transform;
+}
+.el.stop {  /* two leaves part from the middle and show the lamp; no seam line ever crosses the text */
+  background: linear-gradient(90deg, var(--signal) var(--a), var(--lamp) 0 var(--b), var(--signal) 0);
+}
+.el.idle, .el.out {
+  background: var(--deep);
+  box-shadow: inset 0 0 0 1.5px;
+  color: var(--signal);
+}
+.dir {  /* the direction of a flight: one floor high, moved with the box, its arrow on the leading edge */
+  bottom: 0;
+  height: calc(100% / var(--n));
+}
+.dir::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  width: 0;
+  margin-inline: auto;
+  border: .28rem solid transparent;
+}
+.dir.up::before {
+  bottom: 100%;
+  border-bottom-color: var(--signal);
+}
+.dir.down::before {
+  top: 100%;
+  border-top-color: var(--signal);
+}
+.sh.sel .el {
+  outline: 2px solid var(--ink);
+}
+.el small, .elkey small {
+  font-weight: 400;
+  color: inherit;
+  opacity: .72;
+}
+.load {  /* the riders, on the track of the most it takes (the box's bottom edge) */
+  bottom: 0;
+  width: calc(var(--r, 0) * 100%);
+  height: 2px;
+  background: currentColor;
+}
+
+/* the numbers under each building */
+.nums {
+  display: flex;
+  border-top: 1px solid var(--dim);
+}
+.nums li {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  padding: .3rem .5rem 0;
+  white-space: nowrap;
+}
+.nums li + li {
+  border-inline-start: 1px solid var(--hair);
+}
+
+/* legend and controls */
+.key, .ctl {
+  display: flex;
+  flex-wrap: wrap;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: .2rem 1.1rem;
+}
+.skipkey, .wkey, .swatch, .nxkey {
+  display: inline-block;
+  width: .8rem;
+  height: .7rem;
+  vertical-align: -.1em;
+}
+.swatch {
+  width: 1.2rem;
+}
+.swatch.open {  /* the doors open: the lamp between the two leaves */
+  background: linear-gradient(90deg, var(--signal) 18%, var(--lamp) 0 82%, var(--signal) 0);
+}
+.swatch.idle {
+  background: var(--deep);
+  box-shadow: inset 0 0 0 1.5px var(--signal);
+}
+.nxkey {
+  width: .42rem;
+  height: .42rem;
+  margin-inline: .2rem;
+}
+.elkey {  /* built as a box is (the id, then the count), so it mirrors with the page as the boxes do */
+  display: inline-flex;
+  gap: .3rem;
+  padding: 0 .35rem;
+  background: var(--signal);
+  color: var(--deep);
+}
+.ctl {
+  padding-top: .45rem;
+  border-top: 1.5px solid var(--ink);
+}
+.btn {
+  min-width: 2.2rem;
+  margin-inline-end: -1.5px;
+  padding-inline: .4rem;
+  border: 1.5px solid var(--ink);
+  font-weight: 600;
+  line-height: 1.9rem;
+}
+.btn[aria-pressed="true"] {
+  background: var(--ink);
+  color: var(--deep);
+}
+#play.on use[href="#s-play"], #play:not(.on) use[href="#s-pause"] {
+  display: none;  /* the play button shows what a click does */
+}
+.v:not(.best) .ok, .v.none .q {
+  display: none;  /* a check mark only beside the better number; no unit beside a dash */
+}
+.slim .eid, .flat .eid, .slim .el small, .flat .el small {
+  display: none;  /* a slim shaft or a flat floor (measured by the script): the rider count only */
+}
+.thin .st {
+  display: none;  /* a thin shaft (measured by the script) has no room for a word; the box shows its state */
+}
+.scrub {  /* left to right in both languages, like every media player */
+  position: relative;
+  flex: 1;
+  min-width: 8rem;
+  height: 1.9rem;
+  direction: ltr;
+}
+.ruler, .fill, #scrub {
+  position: absolute;
+  inset: 0 .45rem;  /* half the thumb, so the thumb's line meets the ticks */
+}
+.ruler {
+  border-bottom: 1px solid var(--dim);
+  background: repeating-linear-gradient(90deg, var(--dim) 0 1px, transparent 1px var(--minor, 10%)) 0 100% / 100% .45rem no-repeat;
+}
+.ruler span {
+  position: absolute;
+  inset-block: 0 .6rem;
+  padding-left: .25rem;
+  border-left: 1px solid var(--dim);
+}
+.fill {
+  top: auto;
+  height: 4px;
+  background: var(--signal);
+  transform-origin: 0 0;
+}
+#scrub {
+  inset-inline: 0;
+  margin: 0;
+  appearance: none;
+  background: none;
+}
+#scrub::-webkit-slider-thumb {
+  width: .9rem;
+  height: 1.9rem;
+  appearance: none;
+  background: linear-gradient(var(--signal), var(--signal)) 50% / 2px 100% no-repeat;
+}
+
+/* the side column: the decision list, with "Why this elevator?" under the selected row; the comparison */
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+  padding: .45rem .9rem .5rem;
+  border-inline-start: 1.5px solid var(--ink);
+  font-size: .82rem;
+}
+.cap {
+  display: flex;
+  justify-content: space-between;
+  gap: .5rem;
+  border-bottom: 1.5px solid var(--ink);
+  font-size: .95rem;
+}
+.tcap {  /* the tour's caption: two lines kept free, so a caption never moves the list */
+  min-height: 2.7em;
+  padding: .25rem .6rem;
+  border-inline-start: 3px solid var(--signal);
+  font-size: .95rem;
+}
+.dec {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.list {
+  position: relative;  /* the rows' offsets count from the list, to scroll the selected row into view */
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-width: thin;  /* a classic scroll bar would take the method columns' last pixels */
+}
+.dr, .why li, .cmp li {  /* one grid per row: the decision list's five columns, changed below */
+  display: grid;
+  grid-template-columns: 4.1rem 2.6rem 3.2rem minmax(0, 1fr) minmax(0, 1fr);  /* the id column holds R1360~2 */
+  gap: .3rem;
+  align-items: center;
+  width: 100%;
+  padding: .15rem;
+  border-bottom: 1px solid var(--hair);
+  white-space: nowrap;
+  text-align: start;
+}
+.dr > *, .cmp li > *, .alloc span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dr.on {
+  background: rgba(255, 147, 83, .17);
+  box-shadow: inset 0 0 0 1px var(--signal);
+}
+.why {
+  margin-block: .2rem .45rem;
+  padding: 0 .6rem .35rem;
+  border: 1px solid var(--signal);
+}
+.why li {
+  grid-template-columns: 2rem 8.6rem minmax(0, 1fr) .8rem;
+}
+.why .wide {
+  grid-column: span 2;
+}
+.wb {  /* own time solid, time added to others hatched, as in the legend line above */
+  display: flex;
+  height: .45rem;
+}
+.wb i, .wkey {
+  width: var(--w, .8rem);
+  background: var(--ink);
+}
+.wb .h, .wkey.h, .bar:not(.m1) {
+  background: var(--hatch);
+  box-shadow: inset 0 0 0 1px var(--dim);
+}
+.cmp li {
+  grid-template-columns: minmax(0, 1fr) 5.4rem 5.4rem 2.6rem;
+}
+.gain {
+  color: var(--signal);
+  text-align: end;
+}
+.bar {
+  display: block;
+  width: var(--w);
+  height: .3rem;
+  background: currentColor;
+}
+
+/* under 1,280 px the type stops shrinking with the window (15 px, the html rule), and a panel head has no
+   room for name, stamp and number side by side: the stamp takes the place of the method's subtitle (the
+   bubble still says which method), both heads alike, so a 30-floor building keeps rows a group fits in */
+@media (max-width: 1279px) {
+  .ph {
+    display: grid;
+    grid-template: "mk name hero" auto "mk stamp hero" auto / auto minmax(0, 1fr) auto;
+    column-gap: .6rem;
+  }
+  .ph > div:not(.hero) {
+    display: contents;  /* the method's name and subtitle take their own places in the head's grid */
+  }
+  .ph > .mk {
+    grid-area: mk;
+  }
+  .mname {
+    grid-area: name;
+    justify-self: start;
+  }
+  .msub {
+    display: none;
+  }
+  .stamp {
+    grid-area: stamp;
+    justify-self: start;
+    margin: .15rem 0 0;
+  }
+  .hero {
+    grid-area: hero;
+  }
+}
+
+/* narrower than 1,100 px, a phone: the panels stand one under the other, the side column under them, and
+   the page scrolls down; the controls come first, so the clock and play are in reach */
+@media (max-width: 1099px) {
+  .sheet {
+    grid-template: none / minmax(0, 1fr);
+    height: auto;
+  }
+  .head {
+    flex-wrap: wrap;
+  }
+  .head > * + * {
+    border-inline-start: 0;  /* the head wraps: a divider would stand at the end of a line */
+  }
+  .race {
+    grid-template: none / minmax(0, 1fr);
+  }
+  .ctl {
+    order: -1;
+    padding: 0 0 .45rem;
+    border-top: 0;
+    border-bottom: 1.5px solid var(--ink);
+  }
+  .scrub {
+    flex-basis: 100%;
+    order: 1;
+  }
+  .pan {
+    grid-template-rows: auto 34rem auto;
+  }
+  .ph {  /* a phone has the height: the subtitle comes back */
+    grid-template-areas: "mk name hero" "mk sub hero" "mk stamp hero";
+  }
+  .msub {
+    display: block;
+    grid-area: sub;
+  }
+  .pan + .pan {
+    margin: 0;
+    padding: .6rem 0 0;
+    border-inline-start: 0;
+    border-top: 1px solid var(--hair);
+  }
+  .nums {
+    flex-wrap: wrap;
+  }
+  .nums li {
+    flex-basis: 40%;
+  }
+  .side {
+    border-inline-start: 0;
+    border-top: 1.5px solid var(--ink);
+  }
+  .list {
+    max-height: 24rem;
+  }
+}

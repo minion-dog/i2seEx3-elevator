@@ -186,7 +186,7 @@ Both choose among the elevators that serve the source and the destination and ar
 ### 6.6 Same instant
 
 - The simulator always handles the earliest pending item. Two times are the same instant when they differ by at most 0.000000001 s.
-- At the same instant an elevator event comes before a request. Elevator events of one instant go in config order; an event that creates another event of the same elevator at the same instant is followed by it before any request.
+- At the same instant an elevator event comes before a request. Elevator events go by their own times; only exactly equal times go in config order (D46). An event that creates another event of the same elevator at the same instant is followed by it before any request. A request is handled at the later of its own time and the clock, and an elevator event within EPS of that time comes before it.
 - Requests of one instant: first those of `requests.csv` in file order, then retries in the order they were created.
 - The clock never goes back: an item is handled at the later of its own time and the clock.
 

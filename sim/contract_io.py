@@ -281,6 +281,39 @@ def body_to_response(body: object) -> tuple[str, str]:
     return _text(obj["request_id"], "response.request_id"), _text(obj["elevator_id"], "response.elevator_id")
 
 
+def body_to_service(body: object) -> tuple[str, float, bool]:
+    """Returns (elevator_id, time_s, in_service) from the body of our own service message (BUILD_SPEC 8.3).
+
+    body: the parsed JSON body.
+    Raises ContractError for an unknown, missing or wrong-typed key; 1 is not true here (rule V6).
+    """
+    obj = _object(body, "service", ("elevator_id", "time_s", "in_service"))
+    if not isinstance(obj["in_service"], bool):
+        raise ContractError("service.in_service must be true or false")
+    elevator_id = _text(obj["elevator_id"], "service.elevator_id", non_empty=True)
+    return elevator_id, _number(obj["time_s"], "service.time_s"), obj["in_service"]
+
+
+def body_to_method(body: object) -> str:
+    """Returns the method's name from the body of our own method message (BUILD_SPEC 8.3).
+
+    body: the parsed JSON body. Raises ContractError for an unknown, missing or wrong-typed key.
+    """
+    obj = _object(body, "method", ("name",))
+    return _text(obj["name"], "method.name")
+
+
+def config_occupants(config: SimConfig) -> int | None:
+    """Returns how many people the config's metadata says the building holds, or None when it says nothing.
+
+    config: a config made by parse_config, so the value was already checked to be a whole number.
+    The allocator checks its range (rule V5) although it keeps nothing of it.
+    """
+    metadata = config.raw["building"].get("metadata", {})
+    occupants: int | None = metadata.get("occupants")
+    return occupants
+
+
 # ---------------------------------------------------------------------------
 # HELPERS: one value
 # ---------------------------------------------------------------------------
