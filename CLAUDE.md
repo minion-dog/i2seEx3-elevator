@@ -7,7 +7,7 @@ Read this file first in every session. Then read `CONSTITUTION.md` (Maor's rules
 - Assignment 3 of Intro to Software Engineering, Ariel University, fall 2026: an end-to-end smart elevator system.
 - Pair work: Maor (GitHub `minion-dog`) does the build with the assistant; Noam is his partner.
 - What gets built: a Python simulator on the PC, one allocation method in C that also runs on a real ESP32, a browser replay page as the GUI, tests, short Hebrew documents, a video under one minute.
-- State: M0 and M1 are built. On 1 Dec 2026 Maor asked for the whole build in one go (`CONSTITUTION.md` §9). `plans/BUILD_LOG.md` says what is done and what is next.
+- State: M0 to M3 and the first part of M4 are built; M5 (the hand-in) is next. The run on a real board waits for Maor. On 1 Dec 2026 Maor asked for the whole build in one go (`CONSTITUTION.md` §9). `plans/BUILD_LOG.md` says what is done and what is next.
 
 ## Where things are
 
@@ -74,12 +74,16 @@ def travel_time(distance_floors: float, v_max: float, accel: float) -> float:
 
 - For Maor, on Windows (double-click): `Run Demo.bat` (needs nothing installed but Python), `Setup.bat` once for the tests, then `Run Tests.bat`.
 - Linux twins: `./run_demo.sh`, `./setup.sh`, `./run_tests.sh` (`--quick` skips the slow tests and the planted bugs, `--no-save` only prints; `EX3_SANITIZE=1` builds the C code with the sanitizers; `EX3_OUT=DIR` is where a run writes when `--out` names no folder).
-- The simulator's command line: `python -m sim demo [--no-browser]`, `python -m sim run --config FILE --requests FILE --method nearest_elevator --allocator standin|tcp://HOST:PORT --out DIR`.
+- The simulator's command line (BUILD_SPEC §13):
+    - `python -m sim demo [--no-browser] [--out DIR]`: the demo set with both methods, then the race page `out/demo.html`
+    - `python -m sim run --scenario NAME --method nearest_elevator|least_added_time --allocator standin|twin|tcp://HOST:PORT|serial:PORT [--explain] [--wire-log] --out DIR` (the older `--config FILE --requests FILE` still works)
+    - `python -m sim compare [--quick]`: both methods on the comparison set, `out/comparison.json`
+    - `python -m sim generate ...`, `python -m sim replay ...`, `python -m sim page [--publish]`
 - One tool at a time: `python tools/word_count.py`, `python tools/rtl_check.py`, `python tools/planted_bugs.py`, `python tools/tool_check.py`.
 - The two reference checks, from the repo root:
     - `python3 reference/contract_checks.py contract/elevator-contract.schema.json contract/example.config.json` (needs `jsonschema`)
     - `python3 reference/rules_prototype.py contract/example.config.json`
-- M4 adds `Flash Board.bat`. List each starter here, with its Linux twin, when it exists. Keep every `.bat` working at all times: they are the only way Maor runs anything.
+- `Flash Board.bat` (Linux: `./flash_board.sh`): writes the CI-built firmware to a board on USB and sends the Wi-Fi details of `wifi.local.txt` (untracked; line 1 the name, line 2 the password). Setup installs its packages. `--dry-run` touches no port. Keep every `.bat` working at all times: they are the only way Maor runs anything.
 
 ## Talking with Maor
 

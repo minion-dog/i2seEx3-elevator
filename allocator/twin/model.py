@@ -3,8 +3,9 @@
 The model commits only what has no randomness in it: the leg, the arrival and the door-open time, all by
 formula. Who got in and how long a stop took are settled by the departure report: a stop ends only there.
 It never closes its doors and never boards anyone on its own. To look ahead (predict, and the cost of
-Least added time in M2b) it builds ONE throwaway copy: the real machine of sim/elevator_machine.py, with
-mean boarding times, on a copy of the trips in the one scratch area.
+Least added time) it builds ONE throwaway copy: the real machine of sim/elevator_machine.py, with mean
+boarding times, on a copy of that elevator's own trips in the one scratch area. The work of the copies
+(machine events played, trip records copied) goes into the counters `events` and `visits` (check P9).
 This is rules code: it keeps to the C-shaped subset of BUILD_SPEC section 1 rule 7, and
 allocator/core/model.c holds the same functions, in the same order, under the same names.
 The open trips live in ONE list in the Allocator (at most LIMIT_OPEN_TRIPS), each with its elevator and
@@ -74,15 +75,20 @@ class Allocator(state.Allocator):
     """The allocator of state.py with the tracked model (in C these fields are in alloc.h's Allocator).
 
     tracked: one record per elevator, in config order. trips: the open trips, at most LIMIT_OPEN_TRIPS.
-    scratch: the ONE scratch area of the look-ahead copy: scratch[i] is the copy of trips[i]; a new
+    scratch: the ONE scratch area of the look-ahead copy: scratch[i] is the copy of trips[i] when that
+    trip is the copied elevator's (other places are not read; here they hold the trip itself); a new
     passenger of look_ahead() comes last. passenger_kg: the weight of one passenger the copies use, in kg:
-    PASSENGER_KG until a state report measures it (see on_state).
+    PASSENGER_KG until a state report measures it (see on_state). before_s, before_left: per open trip,
+    the drop-off (seconds, or None) and whether it was left behind in the plan of one elevator without
+    the new passenger (Least added time, BUILD_SPEC 8.2); only the places of that elevator's trips count.
     """
 
     tracked: list[Tracked] = field(default_factory=list)
     trips: list[OpenTrip] = field(default_factory=list)
     scratch: list[Trip] = field(default_factory=list)
     passenger_kg: float = state.PASSENGER_KG
+    before_s: list[float | None] = field(default_factory=list)
+    before_left: list[bool] = field(default_factory=list)
 
 
 # ---------------------------------------------------------------------------
@@ -207,8 +213,12 @@ def departure(a: Allocator, e: int, r: StateReport) -> None:
         if in_line(item, e, f, d, td):
             line += 1
     early = a.counters.early_replays
+    events = a.counters.events
+    visits = a.counters.visits
     look_ahead(a, e, td)  # the replay of this stop; at std 0 it boards exactly who boarded, and when
     a.counters.early_replays = early  # a copy that leaves at the departure itself did not leave early
+    a.counters.events = events  # the counters of work belong to the last request
+    a.counters.visits = visits
     replayed = 0
     for i in range(len(a.trips)):
         pickup = a.scratch[i].pickup_s
@@ -309,7 +319,8 @@ def look_ahead(a: Allocator, e: int, now: float, extra: Trip | None = None) -> E
     matters when door_open_s is 0 and the opening falls on that same instant); the copy never leaves
     the stop before `now` (its doors are taken as open at `now`, early_replays + 1). Moving: the copy
     continues the leg. Idle: the copy is idle. A copy that does not end within MAX_PLAY_EVENTS, or meets
-    a rule it cannot follow, counts in play_overruns.
+    a rule it cannot follow, counts in play_overruns. The events of the replay and of a play that ended,
+    and the copy of the new passenger, go into the counters events and visits (check P9).
     Returns the copy; the result of each trip is in a.scratch: pickup_s, dropoff_s, left_s (left behind)
     and arrival_s (D19). Nothing of the model changes but the counters and the scratch.
     """
@@ -326,8 +337,9 @@ def look_ahead(a: Allocator, e: int, now: float, extra: Trip | None = None) -> E
         if extra is not None:
             p = copy.copy(extra)
             a.scratch.append(p)
+            a.counters.visits += 1
             machine.assign(p, now)
-        play_to_end(machine)
+        a.counters.events += play_to_end(machine)
     except MachineError:
         a.counters.play_overruns += 1
     return machine
@@ -381,7 +393,8 @@ def load_machine(a: Allocator, e: int, with_waiting: bool) -> ElevatorMachine:
     """Builds the look-ahead machine of one elevator on the scratch area, as the model has it now.
 
     a: the allocator. e: the elevator's index. with_waiting: False leaves the waiting passengers out
-    (look_ahead() replays them one by one). Every open trip is copied to a.scratch at its own index.
+    (look_ahead() replays them one by one). Every open trip of this elevator is copied to a.scratch at
+    its own index, and counted in visits; the trips of the other elevators are not copied (check P9).
     The passenger weight is a.passenger_kg, the one measured by the reports (on_state).
     Moving: the machine is on the model's leg. At a stop: its doors open at T, or it is idle when the
     stop was begun from idle (look_ahead() assigns its first passenger, which opens the doors). Idle: idle.
@@ -394,7 +407,10 @@ def load_machine(a: Allocator, e: int, with_waiting: bool) -> ElevatorMachine:
     machine.dir = tracked.dir
     a.scratch = []
     for item in a.trips:
-        p = copy.copy(item.trip)
+        p = item.trip  # a place that is not read: in C the old record stays there
+        if item.elevator == e:
+            p = copy.copy(item.trip)
+            a.counters.visits += 1
         a.scratch.append(p)
         if item.elevator == e and item.riding:
             machine.riders.append(p)
@@ -415,7 +431,7 @@ def load_machine(a: Allocator, e: int, with_waiting: bool) -> ElevatorMachine:
 def replay_until(a: Allocator, machine: ElevatorMachine, t: float) -> None:
     """Replays a copy's events at its stop up to a time; it never leaves the stop before that time.
 
-    a: the allocator (its early_replays counter). machine: the copy, at a stop. t: the time, in seconds.
+    a: the allocator (its counters early_replays and events). machine: the copy, at a stop. t: seconds.
     An event of the same instant (within EPS) comes first, as in the engine (PLAN 6.6). When the doors
     would finish closing and the copy would leave (decide() would neither reopen nor stay), the doors
     are taken as open at t instead: the real elevator has not left yet.
@@ -429,3 +445,4 @@ def replay_until(a: Allocator, machine: ElevatorMachine, t: float) -> None:
                 a.counters.early_replays += 1
                 return
         machine.on_event(machine.next_time)
+        a.counters.events += 1

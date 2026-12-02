@@ -725,8 +725,9 @@ static void test_tc_alc_621_the_example_answer_is_forecast(void)
                       "\"next\":null,\"elevators\":[{\"elevator_id\":\"E1\",\"status\":\"at_stop\","
                       "\"next_open_s\":%.17g,\"next_open_floor\":0},{\"elevator_id\":\"E2\",\"status\":\"idle\","
                       "\"next_open_s\":null,\"next_open_floor\":null}],\"counters\":{\"contradictions\":0,"
-                      "\"early_replays\":0,\"play_overruns\":0,\"events\":0,\"visits\":0}}}",
-            3.1, 3.1 + OPEN_S, ride_s(3.1 + OPEN_S + BOARD_S + CLOSE_S, 0.0, 7) + OPEN_S, 3.1 + OPEN_S);
+                      "\"early_replays\":0,\"play_overruns\":0,\"events\":%ld,\"visits\":%ld}}}",
+            3.1, 3.1 + OPEN_S, ride_s(3.1 + OPEN_S + BOARD_S + CLOSE_S, 0.0, 7) + OPEN_S, 3.1 + OPEN_S,
+            alloc.counters.events, alloc.counters.visits);   /* the work of R1, kept by predict (test_lat.c) */
     CHECK_TEXT(reply, expected);
 }
 

@@ -2,6 +2,8 @@
 
 The stand-in is built here with every warning as an error (EX3_SANITIZE=1 adds the sanitizers), started
 as its own process, and talked to exactly as the simulator will: one line out, one line back.
+Least added time is checked here against the simulator and the prototype too (checks P3 and P5, M2b):
+the cases of tests/test_lat.py, with the C core choosing and explaining in place of the twin.
 The bad lines come from tests/vectors/bad_lines.jsonl (tests/vectors/README.md explains the file).
 
 Run: python -m pytest tests/test_standin.py
@@ -22,8 +24,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import test_lat
 
 from allocator.twin.protocol import TwinAllocator
+from sim import contract_io
+from sim.model import Request
 from tools import c_build
 
 # ---------------------------------------------------------------------------
@@ -279,14 +284,14 @@ def test_tc_net_4_standin_answers_config_state_request_over_tcp(standin_binary: 
         assert info["type"] == "info"
         assert info["body"]["core"] == 1
         assert info["body"]["build"] == "pc"
-        assert info["body"]["method"] == "nearest_elevator"
+        assert info["body"]["method"] == "least_added_time"  # the default after a config (M2b)
         assert 0 < info["body"]["memory"]["allocator_bytes"] <= ALLOCATOR_BUDGET_BYTES
         assert info["body"]["limits"]["line_bytes"] == LINE_LIMIT_BYTES
 
 
 def test_tc_net_5_stdio_mode_gives_the_same_replies_as_tcp(standin_binary: Path) -> None:
     """TC-NET-5: the same lines get the same reply bytes over stdio and over TCP; `predict` answers (M2a),
-    `explain` is not supported yet (M2b)."""
+    `explain` answers with its first page, and an `explain` without "from" is an error (M2b)."""
     lines = [
         INFO_LINE,
         R1_LINE,  # before the config: an error
@@ -300,6 +305,7 @@ def test_tc_net_5_stdio_mode_gives_the_same_replies_as_tcp(standin_binary: Path)
         b"not json at all",
         request_line("C", 3.0, 7, 7),
         message("predict", {"from": 0}),
+        message("explain", {"from": 0}),
         message("explain", {}),
         INFO_LINE + b"\r",
     ]
@@ -322,12 +328,14 @@ def test_tc_net_5_stdio_mode_gives_the_same_replies_as_tcp(standin_binary: Path)
         "error",
         "error",
         "prediction",
+        "explanation",
         "error",
         "info",
     ]
     assert json.loads(replies["tcp"][6])["body"] == {"request_id": "A", "elevator_id": "E1"}
     assert json.loads(replies["tcp"][8])["body"] == {"request_id": "B", "elevator_id": "E2"}
-    assert "not supported yet" in json.loads(replies["tcp"][12])["body"]["message"]  # explain: M2b
+    assert json.loads(replies["tcp"][12])["body"]["chosen"] == "E2"  # B, under Nearest elevator
+    assert "lacks a key" in json.loads(replies["tcp"][13])["body"]["message"]
 
 
 def test_tc_net_6_bad_lines_file_is_well_formed() -> None:
@@ -353,14 +361,17 @@ def test_tc_net_6_bad_lines_file_is_well_formed() -> None:
 
 @pytest.mark.parametrize("mode", MODES)
 def test_tc_net_7_every_bad_line_gets_one_error_and_changes_nothing(standin_binary: Path, mode: str) -> None:
-    """TC-NET-7: each stored bad line gets one error; a valid request after it is answered as before."""
+    """TC-NET-7: each stored bad line gets one error; a valid request after it is answered as by a stand-in
+    that got the same valid lines and no bad line. Under Least added time each probe is a real new request
+    that changes the plan, so the clean stand-in gets a probe for every probe of the other."""
     rows = load_bad_lines()
+    with_config = [row for row in rows if row["needs_config"]]
     with running(standin_binary, mode) as clean:  # a stand-in that never sees a bad line
         assert clean.ask_json(CONFIG_LINE) == ACK
         expected_r1 = clean.ask(R1_LINE)
-        expected_probe = clean.ask(PROBE_LINE)
+        expected_probes = [clean.ask(PROBE_LINE) for _ in with_config]
         expected_info = clean.ask(INFO_LINE)
-    assert json.loads(expected_probe)["body"] == {"request_id": "P", "elevator_id": "E2"}
+    assert json.loads(expected_probes[0])["body"] == {"request_id": "P", "elevator_id": "E2"}
     with running(standin_binary, mode) as standin:
         for row in rows:
             if not row["needs_config"]:
@@ -368,11 +379,10 @@ def test_tc_net_7_every_bad_line_gets_one_error_and_changes_nothing(standin_bina
                 assert is_error(reply), f"{row['rule']} {row['why']}: {reply!r}"
         assert standin.ask_json(CONFIG_LINE) == ACK
         assert standin.ask(R1_LINE) == expected_r1
-        for row in rows:
-            if row["needs_config"]:
-                reply = standin.ask(row["line"].encode("utf-8"))
-                assert is_error(reply), f"{row['rule']} {row['why']}: {reply!r}"
-                assert standin.ask(PROBE_LINE) == expected_probe, f"after {row['rule']} {row['why']}"
+        for row, expected_probe in zip(with_config, expected_probes, strict=True):
+            reply = standin.ask(row["line"].encode("utf-8"))
+            assert is_error(reply), f"{row['rule']} {row['why']}: {reply!r}"
+            assert standin.ask(PROBE_LINE) == expected_probe, f"after {row['rule']} {row['why']}"
         assert standin.ask(INFO_LINE) == expected_info
 
 
@@ -633,3 +643,80 @@ def test_tc_net_45_doors_that_open_in_no_time_give_no_early_replay(
     for index in (2, 4):
         assert got[index]["body"]["trips"][0]["pickup_s"] == 3.1
         assert got[index]["body"]["counters"]["early_replays"] == 0
+
+
+# ---------------------------------------------------------------------------
+# TESTS: Least added time in the C core, against the simulator and the prototype (P3, P5)
+# ---------------------------------------------------------------------------
+
+
+class StandinLines(TwinAllocator):
+    """Answers every line by a running stand-in instead of the twin: the twin's shell, the C core's replies.
+
+    standin: the running stand-in; set before the first line.
+    """
+
+    def __init__(self) -> None:
+        """Makes the shell; its stand-in is set by the class that uses it."""
+        super().__init__()
+        self.standin: Standin | None = None
+
+    def handle_line(self, line: str) -> str:
+        """Returns the stand-in's reply to one line, without its newline. line: the message line."""
+        assert self.standin is not None
+        return self.standin.ask(line.encode("utf-8")).decode("utf-8")
+
+
+class ExplainingStandin(test_lat.ExplainingTwin, StandinLines):
+    """test_lat.ExplainingTwin with the stand-in behind it: the class order puts StandinLines right under
+    ExplainingTwin, so its notes (every `explain` page and `info` after every response) come from C."""
+
+    def __init__(self, standin: Standin) -> None:
+        """Makes the explaining shell around a running stand-in. standin: the stand-in."""
+        super().__init__()
+        self.standin = standin
+
+
+@pytest.mark.parametrize("kind", test_lat.P3_KINDS)
+def test_tc_net_46_every_cost_of_the_c_core_equals_a_replay(standin_binary: Path, kind: str) -> None:
+    """TC-NET-46: check P3 with the C core choosing (TC-LAT-13 on the stand-in, by test_lat.check_p3): std 0,
+    nobody left behind; for every request i, explain lists exactly the elevators that stop at both floors,
+    in config order; for each, its own_s, added_s and pickup_s equal a replay of the simulator (requests 1
+    to i-1, then the same with request i forced onto it), its cost_s is own_s + added_s, and the answer is
+    the winner by the tie rules on the replayed numbers. The same five buildings and request lists as
+    TC-LAT-13; in the first four every elevator wins at least once."""
+    config = test_lat.p3_building(kind)
+    requests = test_lat.p3_requests(config, kind)
+    with running(standin_binary, "stdio") as standin:
+        recording, explaining = test_lat.run(config, requests, twin=ExplainingStandin(standin))
+        assert standin.ask_json(INFO_LINE)["body"]["build"] == "pc"  # the C core answered, not the twin
+    assert all(p.left_s is None for p in recording.passengers)
+    facts = test_lat.check_p3(config, requests, recording, explaining.explains)
+    print(kind, facts.compared, "costs compared,", facts.several, "requests with more than one candidate")
+    assert facts.several >= 5 and len(set(facts.chosen)) >= 2
+    if kind in test_lat.P3_EVERY_ELEVATOR:
+        assert {elevator.id for elevator in config.building.elevators} == set(facts.chosen)
+    assert explaining.bodies[0]["method"] == test_lat.LAT
+
+
+def test_tc_net_47_the_c_core_finds_the_stored_prototype_answers(standin_binary: Path) -> None:
+    """TC-NET-47: check P5 for Least added time with the C core choosing (TC-LAT-14 on the stand-in): every
+    stored scenario of tests/vectors/prototype_answers.json that has least_added_time answers gives the
+    stored elevator, PICKUP and DROPOFF of every request, to the last digit."""
+    stored = json.loads((REPO_ROOT / "tests" / "vectors" / "prototype_answers.json").read_text())
+    trips = 0
+    with running(standin_binary, "stdio") as standin:
+        for scenario in stored["scenarios"]:
+            if test_lat.LAT not in scenario["answers"]:
+                continue  # stored for Nearest elevator only
+            raw = json.loads((REPO_ROOT / "scenarios" / scenario["config"]).read_text(encoding="utf-8"))
+            for item in raw["building"]["elevators"]:
+                item["boarding_time_s"]["std"] = scenario["boarding_std"]
+            config = contract_io.parse_config(raw)
+            requests = [Request(row[0], row[1], row[2], row[3]) for row in scenario["requests"]]
+            recording, _ = test_lat.run(config, requests, test_lat.LAT, ExplainingStandin(standin))
+            got = [[p.id, p.elevator, p.pickup_s, p.dropoff_s] for p in recording.passengers]
+            assert got == scenario["answers"][test_lat.LAT], scenario["name"]
+            trips += len(got)
+        assert standin.ask_json(INFO_LINE)["body"]["build"] == "pc"
+    assert trips > 200

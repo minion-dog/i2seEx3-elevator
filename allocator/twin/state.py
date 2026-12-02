@@ -4,7 +4,8 @@ alloc_limits.h gives the limits and the range of every number that is read; allo
 codes, the methods, the core version and the passenger weight. tests/test_twin.py (TC-TWN-1, TC-TWN-2)
 reads both headers and proves that every number here equals its C twin.
 The records mirror alloc.h: Allocator, ElevatorState (an elevator's latest report and its service
-flag) and Counters. The tracked model of BUILD_SPEC section 7 adds its fields to ElevatorState.
+flag), Counters, and Candidate and Explanation (the numbers `explain` tells). The tracked model of
+BUILD_SPEC section 7 adds its fields to ElevatorState.
 
 Not run on its own. Its tests: python -m pytest tests/test_twin.py
 """
@@ -24,6 +25,7 @@ LIMIT_LINE_BYTES = 16384  # bytes in one message line, its newline included
 LIMIT_REPLY_BYTES = 4096  # bytes in one reply line, its newline included
 LIMIT_ID_BYTES = 31  # bytes in an elevator id, a request id or a name of ours
 LIMIT_PREDICT_PAGE = 8  # trips in one `predict` reply: the first page fits LIMIT_REPLY_BYTES
+LIMIT_EXPLAIN_PAGE = 8  # candidates in one `explain` reply: 16 do not fit LIMIT_REPLY_BYTES (D49)
 LIMIT_NUMBER_BYTES = 63  # bytes in the text of one number
 
 TIME_MIN_S = 0.0  # a moment of the run, in seconds since its start
@@ -73,9 +75,10 @@ ALLOC_ERR_TIME_BACK = -11  # the time lies before the last accepted message (rul
 ALLOC_ERR_SAME_FLOOR = -12  # a request from a floor to that same floor (contract rule 6)
 ALLOC_ERR_NO_CANDIDATE = -13  # no elevator in service stops at both floors (rule 6, BUILD_SPEC 8.2)
 ALLOC_ERR_UNKNOWN_METHOD = -14  # a method that does not exist
+ALLOC_ERR_NO_REQUEST = -16  # `explain` before any request was answered since the config
 
 ALLOC_METHOD_NEAREST_ELEVATOR = 0  # the methods, as numbered in alloc.h
-ALLOC_METHOD_LEAST_ADDED_TIME = 1  # built in M2b; until then alloc_set_method() refuses it
+ALLOC_METHOD_LEAST_ADDED_TIME = 1  # the default after a config, from M2b on (PLAN I1)
 METHOD_NAMES = ("nearest_elevator", "least_added_time")  # their names on the wire, in that order
 
 # ---------------------------------------------------------------------------
@@ -97,11 +100,12 @@ class ElevatorState:
 
 @dataclass
 class Counters:
-    """The counters that `info` and `predict` return (BUILD_SPEC 7). All stay 0 until the model exists.
+    """The counters that `info` and `predict` return (BUILD_SPEC 7).
 
     contradictions: reports the model could not explain. early_replays: look-ahead copies that would
     have left a stop too early. play_overruns: copies that hit the event limit. events, visits: the
-    work done for the last request.
+    work done for the last request (check P9): the machine events its look-ahead copies played, and the
+    trip records copied into the scratch area.
     """
 
     contradictions: int = 0
@@ -112,13 +116,49 @@ class Counters:
 
 
 @dataclass
+class Candidate:
+    """The numbers of one elevator for the last request, kept for `explain` (BUILD_SPEC 8.2 and 8.3).
+
+    candidate: it was in service and stops at both floors; only candidates are explained.
+    has_room: nobody is newly left behind (Least added time); not reported full (Nearest elevator).
+    new_left: passengers newly left behind, the new one included (NEW_LEFT_OVERRUN after a play overrun).
+    cost_s, own_s, added_s: the cost and its two parts, in seconds; only with room.
+    pickup_s, arrival_s: the new passenger's in the plan with it, in seconds, when they happen.
+    Under Nearest elevator every number is None: that method reads only the reports.
+    """
+
+    candidate: bool = False
+    has_room: bool = False
+    new_left: int | None = None
+    cost_s: float | None = None
+    own_s: float | None = None
+    added_s: float | None = None
+    pickup_s: float | None = None
+    arrival_s: float | None = None
+
+
+@dataclass
+class Explanation:
+    """What `explain` tells about the last request (alloc.h's struct Explanation).
+
+    number: the request's `number`; 0 before the first request after a config. method: ALLOC_METHOD_...
+    that answered it. chosen: the index of its elevator. candidates: one per elevator, in config order.
+    """
+
+    number: int = 0
+    method: int = ALLOC_METHOD_NEAREST_ELEVATOR
+    chosen: int = 0
+    candidates: list[Candidate] = field(default_factory=list)
+
+
+@dataclass
 class Allocator:
     """Everything the allocator knows (alloc.h).
 
     configured: False until the first config was accepted (rule V9). method: ALLOC_METHOD_...
     time_s: the time of the last accepted message, seconds (rule V10). requests: requests answered
     since the config, the last `number`. counters: see Counters. config: the building in use, None before.
-    elevators: the state of each elevator, in config order.
+    elevators: the state of each elevator, in config order. explanation: the last request's numbers.
     """
 
     configured: bool = False
@@ -128,3 +168,4 @@ class Allocator:
     counters: Counters = field(default_factory=Counters)
     config: SimConfig | None = None
     elevators: list[ElevatorState] = field(default_factory=list)
+    explanation: Explanation = field(default_factory=Explanation)

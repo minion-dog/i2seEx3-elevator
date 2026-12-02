@@ -1,0 +1,6 @@
+{
+  "name": "office_afternoon",
+  "title": {"he": "מגדל משרדים, סוף יום העבודה", "en": "Office tower, end of the working day"},
+  "config": "ariel_tower.config.json",
+  "traffic": {"profile": "afternoon_down", "requests": 200, "mean_gap_s": 15.0, "entry_share": 0.85, "seed": 1}
+}

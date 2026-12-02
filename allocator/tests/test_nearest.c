@@ -89,6 +89,7 @@ static void start_building(void)
     alloc_init(&alloc);
     make_building();
     CHECK_INT(alloc_set_config(&alloc, &building), ALLOC_OK);
+    CHECK_INT(alloc_set_method(&alloc, ALLOC_METHOD_NEAREST_ELEVATOR), ALLOC_OK);   /* this file tests Nearest */
 }
 
 /*
@@ -330,16 +331,21 @@ static void test_tc_alc_313_config_comes_first(void)
     CHECK_INT(info.counters.contradictions, 0);
 }
 
-/* TC-ALC-314: the methods: Nearest elevator is accepted; the parts of M2b answer "not supported yet". */
-static void test_tc_alc_314_methods_and_parts_not_built_yet(void)
+/*
+ * TC-ALC-314: the methods: both are accepted, any other number is refused; explain before the first
+ * request answers ALLOC_ERR_NO_REQUEST (M2b; test_lat.c tests explain itself).
+ */
+static void test_tc_alc_314_methods_and_explain_before_a_request(void)
 {
     AllocInfo info;
+    int page[LIMIT_EXPLAIN_PAGE];
+    int rows = 0;
 
     start_building();
+    CHECK_INT(alloc_set_method(&alloc, ALLOC_METHOD_LEAST_ADDED_TIME), ALLOC_OK);
     CHECK_INT(alloc_set_method(&alloc, ALLOC_METHOD_NEAREST_ELEVATOR), ALLOC_OK);
-    CHECK_INT(alloc_set_method(&alloc, ALLOC_METHOD_LEAST_ADDED_TIME), ALLOC_ERR_NOT_SUPPORTED);
     CHECK_INT(alloc_set_method(&alloc, (AllocMethod)7), ALLOC_ERR_UNKNOWN_METHOD);
-    CHECK_INT(alloc_explain(&alloc, NULL), ALLOC_ERR_NOT_SUPPORTED);
+    CHECK_INT(alloc_explain(&alloc, page, &rows, 0, LIMIT_EXPLAIN_PAGE), ALLOC_ERR_NO_REQUEST);
     alloc_info(&alloc, &info);
     CHECK_INT(info.method, ALLOC_METHOD_NEAREST_ELEVATOR);
 }
@@ -429,7 +435,8 @@ static void test_tc_alc_317_a_new_config_resets_everything(void)
     CHECK_INT(alloc_set_config(&alloc, &building), ALLOC_OK);
     CHECK_INT(alloc.requests, 0);
     CHECK_NUMBER(alloc.time_s, 0.0);
-    CHECK_INT(alloc.method, ALLOC_METHOD_NEAREST_ELEVATOR);
+    CHECK_INT(alloc.method, ALLOC_METHOD_LEAST_ADDED_TIME);         /* the default after a config (M2b) */
+    CHECK_INT(alloc_set_method(&alloc, ALLOC_METHOD_NEAREST_ELEVATOR), ALLOC_OK);
     CHECK_INT(alloc.elevators[A].last.floor, 0);
     CHECK_INT(alloc.elevators[A].last.persons, 0);
     CHECK_INT(alloc.elevators[A].last.queue_length, 0);
@@ -523,7 +530,7 @@ int main(void)
     test_tc_alc_311_request_counter_and_clock();
     test_tc_alc_312_time_never_goes_back();
     test_tc_alc_313_config_comes_first();
-    test_tc_alc_314_methods_and_parts_not_built_yet();
+    test_tc_alc_314_methods_and_explain_before_a_request();
     test_tc_alc_315_config_rules();
     test_tc_alc_316_config_at_its_limits();
     test_tc_alc_317_a_new_config_resets_everything();

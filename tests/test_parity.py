@@ -10,28 +10,30 @@ elevators are reported full), an elevator out of service, and two tie cases of B
 The sessions are recorded inside the test run and never stored.
 replies_equal() and reply_difference() are the one comparison that later parity checks reuse.
 
-The full P6 (TC-X-7 to TC-X-9) records its streams with a `predict` after EVERY response (all its pages)
-and an `info` at the end: boarding std 0, 0.3 and 1.0 on three buildings, the small-elevator tower in
-overload, an elevator out of service, every stored case of BUILD_SPEC 4.5, a seeded building of mixed
-elevators with doors that open in no time (also with 60 kg passengers), a seeded stream of reports that
-contradict the model, and hand-made lines at the edges (a request within EPS before a departure, 16
-elevators over 128 floors, ids of 31 bytes, reports without persons or load, edge numbers); then every
-stored bad line mixed into a valid stream; then a seeded mutation of every stream, edge numbers among
-the changes (after a mutated line both sides give the same reply type, every other reply is equal, and
-a valid request at the end gets the same answer).
-With EX3_SANITIZE=1 the stand-in is built with the sanitizers, and any report of theirs fails the test.
+The full P6 (TC-X-7 to TC-X-9) records its streams with a `predict` after EVERY response (all its pages), an
+`explain` after every response (all its pages) and an `info` at the end; the engine sends no `method`, so the
+default after a config answers (Least added time), and one stream asks for Nearest elevator: boarding std 0,
+0.3 and 1.0 on three buildings, the small-elevator tower in overload, an elevator out of service, every stored
+case of BUILD_SPEC 4.5, two identical elevators whose costs tie exactly (std 0 and 0.3; TC-X-47 counts the
+ties), a seeded building of mixed elevators with doors that open in no time (also with 60 kg passengers),
+a seeded stream of reports that contradict the model, and hand-made lines at the edges (a request within EPS
+before a departure, 16 elevators over 128 floors, ids of 31 bytes, reports without persons or load, edge
+numbers); then every stored bad line mixed into a valid stream; then a seeded mutation of every stream,
+edge numbers among the changes (after a mutated line both sides give the same reply type, every other reply is
+equal, and a valid request at the end gets the same answer). With EX3_SANITIZE=1 the stand-in is built with
+the sanitizers, and any report of theirs fails the test.
 
-P1 (model truth) and P2 (forecast = simulation) run the engine against the twin in this process. P1 reads
-the model after every departure report and compares it with the simulator's truth, taken from what the run
+P1 (model truth) and P2 (forecast = simulation) run the engine against the twin in this process. P1 reads the
+model after every departure report and compares it with the simulator's truth, taken from what the run
 recorded (who boarded when, who was left behind when, the stops). P2 runs a second simulation for every
-answer, with only the requests so far and the same answers, and compares the forecast with it. Both also
-run on mixed elevators with doors that open in no time, with seeded random answers in place of Nearest
-elevator (so that passengers are given to elevators in the middle of a stop), and with passengers of 120
-and 60 kg; P2 asserts that the twin's counters stay 0. P1 asks its forecast at a departure only when no
-other elevator event follows within EPS, as a run asks after a response. P2 skips, and counts, the
-forecasts made before the allocator's first weight measurement when the passengers do not weigh 80 kg
-(D47); TC-X-10 runs 30 seeds of 120 kg passengers under that rule.
-The long cases carry @pytest.mark.slow.
+answer, with only the requests so far and the same answers, and compares the forecast with it. Both also run
+with each method (Nearest elevator and Least added time), on mixed elevators with doors that open in no time,
+with seeded random answers in place of Nearest elevator (so that passengers are given to elevators in the
+middle of a stop), and with passengers of 120 and 60 kg; P2 asserts that the twin's counters stay 0. P1 asks
+its forecast at a departure only when no other elevator event follows within EPS, as a run asks after a
+response. P2 skips, and counts, the forecasts made before the allocator's first weight measurement when the
+passengers do not weigh 80 kg (D47); TC-X-10 runs 30 seeds of 120 kg passengers under that rule. The long
+cases carry @pytest.mark.slow.
 
 Run: python -m pytest tests/test_parity.py
 """
@@ -87,6 +89,8 @@ INFO = "info"  # a reply whose build, memory and timing may differ
 INFO_KEYS = ("method", "limits", "counters")  # the parts of `info` that must be equal
 TRUTH_S = 1e-6  # a forecast time and the simulated time agree within this many seconds (P1, P2)
 PREDICT_LINE = '{"type":"predict","body":{"from":0}}'  # the first page of the forecast
+NEAREST = "nearest_elevator"  # the baseline method's name on the wire
+LAT = "least_added_time"  # the smart method's name on the wire; the default after a config (M2b)
 TRUTH_REQUESTS = 80  # requests of one P1 run
 FORECAST_REQUESTS = (20, 40)  # the fewest and the most requests of one P2 scenario
 MATH_LIBS: tuple[str, ...] = (
@@ -279,17 +283,19 @@ def record_session(
     out_of_service: tuple[str, ...] = (),
     ask_predict: bool = False,
     weight_kg: float = engine.DEFAULT_WEIGHT_KG,
+    method: str | None = None,
 ) -> list[tuple[str, str]]:
     """Runs the engine against the twin with a wire log, and returns the log as (line sent, reply) pairs.
 
     config: the building. requests: the request list. log: where the wire log is written.
     out_of_service: elevators out for the whole run. ask_predict: True asks for the whole forecast (every
     page) right after every response. weight_kg: the passenger weight of the run, kilograms.
+    method: the method the engine asks for; None sends no `method` line (the default answers).
     """
     twin = TwinAllocator()
     allocator = WireAllocator(CallableTransport(twin.handle_line), wire_log=log)
     settings = engine.RunSettings(
-        passenger_weight_kg=weight_kg, out_of_service=out_of_service, ask_predict=ask_predict
+        passenger_weight_kg=weight_kg, out_of_service=out_of_service, ask_predict=ask_predict, method=method
     )
     try:
         engine.run(config, requests, settings, allocator)
@@ -404,12 +410,34 @@ def building_requests(config: SimConfig, seed: int, count: int) -> list[Request]
     return requests
 
 
+class MethodTwin(TwinAllocator):
+    """The twin with a chosen method: right after every config it accepts, it takes the method as if a
+    `method` line had come (helpers.run_twin sends none)."""
+
+    def __init__(self, method: str) -> None:
+        """Makes a twin with no config. method: the method's name on the wire."""
+        super().__init__()
+        self.method: str = method
+
+    def handle_line(self, line: str) -> str:
+        """Returns the twin's reply to one line; after an accepted config, chooses the method."""
+        reply = super().handle_line(line)
+        if json.loads(line).get("type") == "config" and json.loads(reply)["type"] == "ack":
+            chosen = super().handle_line(_line("method", {"name": self.method}).decode("utf-8"))
+            assert json.loads(chosen)["type"] == "ack"
+        return reply
+
+
 def truth_differences(
-    config: SimConfig, requests: list[Request], weight_kg: float = engine.DEFAULT_WEIGHT_KG
+    config: SimConfig,
+    requests: list[Request],
+    weight_kg: float = engine.DEFAULT_WEIGHT_KG,
+    method: str = NEAREST,
 ) -> tuple[list[str], dict[str, int]]:
     """Runs check P1 on one run: after every departure report, the model against the simulator's truth.
 
     config: the building. requests: the request list. weight_kg: the passenger weight of the run, kg.
+    method: the twin's method.
     Returns the differences in plain words, and counts: departures, next door-openings compared,
     departures with another elevator's event within EPS after them (same_instant), passengers left behind,
     and the twin's counters at the end.
@@ -421,7 +449,7 @@ def truth_differences(
     comes after every elevator event within EPS; asked earlier, a stop that ends a hair after now would
     count as an early replay.
     """
-    twin = TwinAllocator()
+    twin = MethodTwin(method)
     seen: list[tuple[int, float, list[int], list[int], dict[str, Any] | None]] = []
 
     def at_departure(world: engine.World, machine: ElevatorMachine) -> None:
@@ -484,12 +512,13 @@ def truth_differences(
     return found, counts
 
 
-class WeighingTwin(TwinAllocator):
+class WeighingTwin(MethodTwin):
     """The twin, noting at every forecast (the first `predict` page) the passenger weight its copies use."""
 
-    def __init__(self) -> None:
-        """Makes a twin with no config; weights_kg: one weight per forecast so far, in kilograms."""
-        super().__init__()
+    def __init__(self, method: str) -> None:
+        """Makes a twin with no config; weights_kg: one weight per forecast so far, in kilograms.
+        method: the method's name on the wire."""
+        super().__init__(method)
         self.weights_kg: list[float] = []
 
     def handle_line(self, line: str) -> str:
@@ -516,11 +545,15 @@ class SameAnswers(helpers.FirstFit):
 
 
 def forecast_differences(
-    config: SimConfig, requests: list[Request], weight_kg: float = engine.DEFAULT_WEIGHT_KG
+    config: SimConfig,
+    requests: list[Request],
+    weight_kg: float = engine.DEFAULT_WEIGHT_KG,
+    method: str = NEAREST,
 ) -> tuple[list[str], int, int, dict[str, int]]:
     """Runs check P2 on one scenario at boarding std 0: every forecast against a second simulation.
 
     config: the building (std 0). requests: the request list. weight_kg: the passenger weight, kg.
+    method: the twin's method.
     For every request i, a second simulation gets only the file's requests numbered 1 to i and the same
     answers. Every time the forecast states must be that simulation's. A passenger left behind in the
     second simulation asks again there; such a request (numbered above i) may change its elevator's plan,
@@ -531,7 +564,7 @@ def forecast_differences(
     Returns the differences in plain words, how many times were compared, how many forecasts were
     unweighed, and the twin's counters at the end (contradictions, early_replays, play_overruns).
     """
-    twin = WeighingTwin()
+    twin = WeighingTwin(method)
     world, _ = helpers.run_twin(config, requests, ask_predict=True, twin=twin, passenger_weight_kg=weight_kg)
     answers = {p.request_id: p.elevator_id or "" for p in world.trips}
     numbers = {p.request_id: p.number for p in world.trips}
@@ -765,23 +798,36 @@ def test_tc_x_4_the_sessions_meet_the_cases_they_are_named_for(
 
 TRUTH_RUNS = [
     # (name, building file or MIXED, boarding std, the request list: "example", "tower" or "rush",
-    #  who answers: "own" (the twin's Nearest elevator) or "random" (seeded_answers), passenger weight kg)
-    ("example_std_0", EXAMPLE_CONFIG, 0.0, "example", "own", 80.0),
-    ("example_std_0.3", EXAMPLE_CONFIG, 0.3, "example", "own", 80.0),
-    ("example_std_1.0", EXAMPLE_CONFIG, 1.0, "example", "own", 80.0),
-    ("tower_std_0", TOWER, 0.0, "tower", "own", 80.0),
-    ("tower_std_0.3", TOWER, 0.3, "tower", "own", 80.0),
-    ("tower_std_1.0", TOWER, 1.0, "tower", "own", 80.0),
-    ("small_full_std_0", SMALL_TOWER, 0.0, "rush", "own", 80.0),
-    ("small_full_std_0.3", SMALL_TOWER, 0.3, "rush", "own", 80.0),
-    ("small_full_std_1.0", SMALL_TOWER, 1.0, "rush", "own", 80.0),
+    #  who answers: "nearest" (the twin's Nearest elevator), "lat" (its Least added time) or "random"
+    #  (seeded_answers in place of Nearest elevator), passenger weight kg)
+    ("example_std_0", EXAMPLE_CONFIG, 0.0, "example", "nearest", 80.0),
+    ("example_std_0.3", EXAMPLE_CONFIG, 0.3, "example", "nearest", 80.0),
+    ("example_std_1.0", EXAMPLE_CONFIG, 1.0, "example", "nearest", 80.0),
+    ("tower_std_0", TOWER, 0.0, "tower", "nearest", 80.0),
+    ("tower_std_0.3", TOWER, 0.3, "tower", "nearest", 80.0),
+    ("tower_std_1.0", TOWER, 1.0, "tower", "nearest", 80.0),
+    ("small_full_std_0", SMALL_TOWER, 0.0, "rush", "nearest", 80.0),
+    ("small_full_std_0.3", SMALL_TOWER, 0.3, "rush", "nearest", 80.0),
+    ("small_full_std_1.0", SMALL_TOWER, 1.0, "rush", "nearest", 80.0),
     ("mixed_random_std_0", MIXED, 0.0, "tower", "random", 80.0),
     ("mixed_random_std_0.3", MIXED, 0.3, "tower", "random", 80.0),
     ("mixed_random_std_1.0", MIXED, 1.0, "tower", "random", 80.0),
-    ("small_full_heavy_std_0", SMALL_TOWER, 0.0, "rush", "own", HEAVY_KG),
-    ("small_full_heavy_std_0.3", SMALL_TOWER, 0.3, "rush", "own", HEAVY_KG),
+    ("small_full_heavy_std_0", SMALL_TOWER, 0.0, "rush", "nearest", HEAVY_KG),
+    ("small_full_heavy_std_0.3", SMALL_TOWER, 0.3, "rush", "nearest", HEAVY_KG),
     ("mixed_light_random_std_0", MIXED, 0.0, "rush", "random", LIGHT_KG),
-    ("mixed_light_same_instant_std_0", MIXED, 0.0, "rush", "own", LIGHT_KG),
+    ("mixed_light_same_instant_std_0", MIXED, 0.0, "rush", "nearest", LIGHT_KG),
+    ("lat_example_std_0", EXAMPLE_CONFIG, 0.0, "example", "lat", 80.0),
+    ("lat_example_std_0.3", EXAMPLE_CONFIG, 0.3, "example", "lat", 80.0),
+    ("lat_example_std_1.0", EXAMPLE_CONFIG, 1.0, "example", "lat", 80.0),
+    ("lat_tower_std_0", TOWER, 0.0, "tower", "lat", 80.0),
+    ("lat_tower_std_1.0", TOWER, 1.0, "tower", "lat", 80.0),
+    ("lat_small_full_std_0", SMALL_TOWER, 0.0, "rush", "lat", 80.0),
+    ("lat_small_full_std_0.3", SMALL_TOWER, 0.3, "rush", "lat", 80.0),
+    ("lat_small_full_std_1.0", SMALL_TOWER, 1.0, "rush", "lat", 80.0),
+    ("lat_mixed_std_0", MIXED, 0.0, "tower", "lat", 80.0),
+    ("lat_mixed_std_0.3", MIXED, 0.3, "rush", "lat", 80.0),
+    ("lat_small_full_heavy_std_0", SMALL_TOWER, 0.0, "rush", "lat", HEAVY_KG),
+    ("lat_mixed_light_std_0", MIXED, 0.0, "rush", "lat", LIGHT_KG),
 ]
 SAME_INSTANT_RUN = "mixed_light_same_instant_std_0"  # E2 leaves 1.4e-14 s before E1 (doors of no time)
 TRUTH_SEEDS = {SAME_INSTANT_RUN: (123, 60)}  # (seed, requests) of a run; the others: SEED, TRUTH_REQUESTS
@@ -795,14 +841,26 @@ def _truth_requests(config: SimConfig, kind: str, seed: int) -> list[Request]:
 
 
 # The P1 and P2 runs of the quick test run; the others are slow.
-QUICK_RUNS = ("example_std_0", "mixed_random_std_0", SAME_INSTANT_RUN, "example_1", "mixed_random_2")
+QUICK_RUNS = (
+    "example_std_0",
+    "mixed_random_std_0",
+    SAME_INSTANT_RUN,
+    "example_1",
+    "mixed_random_2",
+    "lat_small_full_std_0",
+    "lat_mixed_2",
+)
 
 
-def _answer_with(monkeypatch: pytest.MonkeyPatch, answers: str, seed: int) -> None:
-    """Makes the twin answer with seeded_answers(seed) when answers is "random"; "own" changes nothing.
-    monkeypatch: pytest's. answers: "own" or "random". seed: the seed."""
+def _answer_with(monkeypatch: pytest.MonkeyPatch, answers: str, seed: int) -> str:
+    """Returns the twin's method for a run, and makes Nearest elevator answer with seeded_answers(seed)
+    when answers is "random". monkeypatch: pytest's. answers: "nearest", "lat" or "random". seed: the seed.
+    """
+    if answers == "lat":
+        return LAT
     if answers == "random":
         monkeypatch.setattr(twin_methods, "nearest_elevator", seeded_answers(seed))
+    return NEAREST
 
 
 @pytest.mark.parametrize(
@@ -825,13 +883,15 @@ def test_tc_x_5_the_model_equals_the_simulator_after_every_departure(
     passengers equal the simulator's, the next door-opening is forecast within 1e-6 s when no request for
     that elevator comes first, no contradiction, no play overrun, and no early replay at std 0. Also on
     mixed elevators with doors that open in no time, with seeded random answers (passengers given to
-    elevators in the middle of a stop), and with passengers of 120 and 60 kg. The stored case of seed 123
+    elevators in the middle of a stop), and with passengers of 120 and 60 kg; each with Nearest
+    elevator and with Least added time (the lat_ runs, M2b). The stored case of seed 123
     has a departure a hair (1.4e-14 s) before another elevator's: its forecast is not asked there (the
     harness asks only after the last event of an instant, as a run does after a response)."""
     seed, count = TRUTH_SEEDS.get(name, (SEED, TRUTH_REQUESTS))
-    _answer_with(monkeypatch, answers, seed)
+    method = _answer_with(monkeypatch, answers, seed)
     config = building(path, std, seed)
-    found, counts = truth_differences(config, _truth_requests(config, kind, seed)[:count], weight_kg)
+    requests = _truth_requests(config, kind, seed)[:count]
+    found, counts = truth_differences(config, requests, weight_kg, method)
     print(name, counts)
     assert found == [], "\n".join(found[:20])
     assert counts["contradictions"] == 0 and counts["play_overruns"] == 0
@@ -846,25 +906,35 @@ def test_tc_x_5_the_model_equals_the_simulator_after_every_departure(
 
 FORECAST_RUNS = [
     # (name, building file or MIXED, the request list: "example", "tower" or "rush", seed,
-    #  who answers: "own" or "random", passenger weight kg)
-    ("example_1", EXAMPLE_CONFIG, "example", 1, "own", 80.0),
-    ("example_2", EXAMPLE_CONFIG, "example", 2, "own", 80.0),
-    ("example_3", EXAMPLE_CONFIG, "example", 3, "own", 80.0),
-    ("example_4", EXAMPLE_CONFIG, "example", 4, "own", 80.0),
-    ("tower_1", TOWER, "tower", 1, "own", 80.0),
-    ("tower_2", TOWER, "tower", 2, "own", 80.0),
-    ("tower_3", TOWER, "tower", 3, "own", 80.0),
-    ("small_full_1", SMALL_TOWER, "rush", 1, "own", 80.0),
-    ("small_full_2", SMALL_TOWER, "rush", 2, "own", 80.0),
-    ("small_full_3", SMALL_TOWER, "rush", 3, "own", 80.0),
-    ("small_full_4", SMALL_TOWER, "rush", 4, "own", 80.0),
+    #  who answers: "nearest", "lat" or "random", passenger weight kg)
+    ("example_1", EXAMPLE_CONFIG, "example", 1, "nearest", 80.0),
+    ("example_2", EXAMPLE_CONFIG, "example", 2, "nearest", 80.0),
+    ("example_3", EXAMPLE_CONFIG, "example", 3, "nearest", 80.0),
+    ("example_4", EXAMPLE_CONFIG, "example", 4, "nearest", 80.0),
+    ("tower_1", TOWER, "tower", 1, "nearest", 80.0),
+    ("tower_2", TOWER, "tower", 2, "nearest", 80.0),
+    ("tower_3", TOWER, "tower", 3, "nearest", 80.0),
+    ("small_full_1", SMALL_TOWER, "rush", 1, "nearest", 80.0),
+    ("small_full_2", SMALL_TOWER, "rush", 2, "nearest", 80.0),
+    ("small_full_3", SMALL_TOWER, "rush", 3, "nearest", 80.0),
+    ("small_full_4", SMALL_TOWER, "rush", 4, "nearest", 80.0),
     ("mixed_random_1", MIXED, "tower", 1, "random", 80.0),
     ("mixed_random_2", MIXED, "rush", 2, "random", 80.0),
     ("mixed_random_3", MIXED, "tower", 3, "random", 80.0),
     ("mixed_random_4", MIXED, "rush", 4, "random", 80.0),
-    ("example_heavy_1", EXAMPLE_CONFIG, "example", 1, "own", HEAVY_KG),
+    ("example_heavy_1", EXAMPLE_CONFIG, "example", 1, "nearest", HEAVY_KG),
     ("mixed_heavy_random_2", MIXED, "tower", 2, "random", HEAVY_KG),
     ("mixed_light_random_3", MIXED, "rush", 3, "random", LIGHT_KG),
+    ("lat_example_1", EXAMPLE_CONFIG, "example", 1, "lat", 80.0),
+    ("lat_example_2", EXAMPLE_CONFIG, "example", 2, "lat", 80.0),
+    ("lat_tower_1", TOWER, "tower", 1, "lat", 80.0),
+    ("lat_tower_3", TOWER, "tower", 3, "lat", 80.0),
+    ("lat_small_full_1", SMALL_TOWER, "rush", 1, "lat", 80.0),
+    ("lat_small_full_4", SMALL_TOWER, "rush", 4, "lat", 80.0),
+    ("lat_mixed_2", MIXED, "rush", 2, "lat", 80.0),
+    ("lat_mixed_3", MIXED, "tower", 3, "lat", 80.0),
+    ("lat_example_heavy_1", EXAMPLE_CONFIG, "example", 1, "lat", HEAVY_KG),
+    ("lat_mixed_light_3", MIXED, "rush", 3, "lat", LIGHT_KG),
 ]
 
 
@@ -888,14 +958,15 @@ def test_tc_x_6_every_forecast_equals_a_simulation_of_the_requests_so_far(
     and DROPOFF of every open trip that a second simulation of the requests so far gives, within 1e-6 s;
     a passenger the forecast leaves behind has null times, and is left behind there too. The twin's
     counters stay 0: no contradiction, no early replay, no play overrun. Also on mixed elevators with
-    doors that open in no time and with seeded random answers. P2 holds for 80 kg passengers, and for
+    doors that open in no time and with seeded random answers; each with Nearest elevator and with Least
+    added time (the lat_ runs, M2b). P2 holds for 80 kg passengers, and for
     any weight from the allocator's first weight measurement on (D47): with passengers of 120 or 60 kg
     the forecasts made before it are only counted (unweighed, printed), never 0 of them and never all."""
-    _answer_with(monkeypatch, answers, seed)
+    method = _answer_with(monkeypatch, answers, seed)
     config = building(path, 0.0, seed)
     count = FORECAST_REQUESTS[0] + seed * (FORECAST_REQUESTS[1] - FORECAST_REQUESTS[0]) // 4
     requests = _truth_requests(config, kind, seed)[:count]
-    found, compared, unweighed, counters = forecast_differences(config, requests, weight_kg)
+    found, compared, unweighed, counters = forecast_differences(config, requests, weight_kg, method)
     print(name, len(requests), "requests,", compared, "times compared,", unweighed, "unweighed,", counters)
     assert found == [], "\n".join(found[:20])
     assert compared >= len(requests)
@@ -955,17 +1026,34 @@ P6_STREAMS = [
     "mixed_light_std_0.3",
     "contradictions",
     "edge_cases",
+    "example_nearest_std_0",
+    "cost_ties_std_0",
+    "cost_ties_std_0.3",
 ]
-P6_QUICK = ("example_std_0", "stored_cases")  # the streams of the quick run; the others are slow
+P6_QUICK = (  # quick; the others are slow
+    "example_std_0",
+    "stored_cases",
+    "example_nearest_std_0",
+    "cost_ties_std_0",
+)
+TIE_ROUNDS = 20  # round trips of the cost-tie stream: from the lobby up, then back down
+TIE_GAP_S = 60.0  # seconds between two of its requests: long enough for both elevators to come to rest
+TIE_SEED = 17  # the seed of the floors of the cost-tie stream
 
 
 def p6_record(name: str, folder: Path) -> list[tuple[str, str]]:
     """Records one P6 stream: the engine against the twin, `predict` after every response, `info` last.
 
     name: one of P6_STREAMS. folder: where the wire logs go.
-    Returns the (line sent, the twin's reply) pairs. "stored_cases" is every case of STORED_CASES one
-    after the other; each starts with its own config, which resets both allocators.
+    Returns the (line sent, the twin's reply) pairs, with every page of `explain` after every response
+    (with_explains). "stored_cases" is every case of STORED_CASES one after the other; each starts with
+    its own config, which resets both allocators.
     """
+    return with_explains(p6_lines(name, folder))
+
+
+def p6_lines(name: str, folder: Path) -> list[tuple[str, str]]:
+    """Records one P6 stream as p6_record() says, without the `explain` lines. name, folder: as there."""
     log = folder / f"{name}.jsonl"
     if name == "stored_cases":
         pairs: list[tuple[str, str]] = []
@@ -991,6 +1079,14 @@ def p6_record(name: str, folder: Path) -> list[tuple[str, str]]:
         return twin_pairs(contradiction_stream(P6_SEED))
     if name == "edge_cases":
         return twin_pairs(edge_stream())
+    if name.startswith("cost_ties_std_"):
+        std = float(name[len("cost_ties_std_") :])
+        config = tie_building(std)
+        return record_session(config, tie_requests(config), log, ask_predict=True)
+    if name == "example_nearest_std_0":
+        config = building(EXAMPLE_CONFIG, 0.0)
+        requests = building_requests(config, P6_SEED, P6_REQUESTS)
+        return record_session(config, requests, log, ask_predict=True, method=NEAREST)
     for short, path in P6_BUILDINGS:
         for std, written in P6_STDS:
             if name == f"{short}_std_{written}":
@@ -998,6 +1094,60 @@ def p6_record(name: str, folder: Path) -> list[tuple[str, str]]:
                 requests = building_requests(config, P6_SEED, P6_REQUESTS)
                 return record_session(config, requests, log, ask_predict=True)
     raise AssertionError(f"no P6 stream is called {name}")
+
+
+def tie_building(std: float) -> SimConfig:
+    """Returns the building of the cost-tie stream: two copies of the example's E1, A and B, that differ only
+    in their ids and both start at floor 0, so that their costs and pickups tie exactly whenever both stand
+    at the same floor. std: the boarding std, seconds."""
+    raw = helpers.example_raw()
+    shape = raw["building"]["elevators"][0]
+    shape["boarding_time_s"]["std"] = std
+    raw["building"]["elevators"] = [dict(shape, id="A"), dict(shape, id="B")]
+    return contract_io.parse_config(raw)
+
+
+def tie_requests(config: SimConfig) -> list[Request]:
+    """Returns the requests of the cost-tie stream: TIE_ROUNDS rounds of one or two trips from the lobby up
+    to seeded floors at one instant and, TIE_GAP_S later, a trip back down from each of those floors.
+    A round starts with both elevators at rest in the lobby: its first trip up is a tie.
+    config: the building."""
+    rng = random.Random(TIE_SEED)
+    lobby = config.building.lobby_floor if config.building.lobby_floor is not None else 0
+    top = config.building.floors[-1]
+    requests: list[Request] = []
+    time_s = 1.0
+    for _ in range(TIE_ROUNDS):
+        floors = [rng.randint(lobby + 1, top)]
+        if rng.random() < LOBBY_SHARE:  # a second passenger at the same instant: the tie of the first decides
+            floors.append(rng.randint(lobby + 1, top))
+        for floor in floors:
+            requests.append(Request(f"R{len(requests) + 1}", time_s, lobby, floor))
+        for floor in floors:
+            requests.append(Request(f"R{len(requests) + 1}", time_s + TIE_GAP_S, floor, lobby))
+        time_s += 2.0 * TIE_GAP_S
+    return requests
+
+
+def with_explains(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Returns a stream with every page of `explain` after every response, and the twin's replies.
+
+    pairs: (line sent, reply) of a stream. `explain` changes nothing (BUILD_SPEC 8.3), so the other
+    replies stay as they were; a fresh twin in this process gives the replies of the new lines.
+    """
+    twin = TwinAllocator()
+    found: list[tuple[str, str]] = []
+    for sent, _ in pairs:
+        reply = twin.handle_line(sent)
+        found.append((sent, reply))
+        start = 0
+        while json.loads(reply)["type"] in ("response", "explanation") and start is not None:
+            ask = _line("explain", {"from": start}).decode("utf-8")
+            reply = twin.handle_line(ask)
+            found.append((ask, reply))
+            assert json.loads(reply)["type"] == "explanation", reply
+            start = json.loads(reply)["body"]["next"]
+    return found
 
 
 def twin_pairs(lines: list[bytes]) -> list[tuple[str, str]]:
@@ -1298,3 +1448,24 @@ def test_tc_x_9_a_seeded_mutation_of_every_stream_gets_the_same_replies(
         assert found == [], f"round {round_number}:\n" + "\n".join(found[:5])
         accepted += taken
     print(name, accepted, "mutated lines were accepted by both sides")
+
+
+def test_tc_x_47_the_cost_tie_stream_holds_exact_ties_won_by_the_first_elevator(
+    p6_sessions: Callable[[str], list[tuple[str, str]]],
+) -> None:
+    """TC-X-47: the cost-tie stream of P6 is what it is named for: at least TIE_ROUNDS / 2 explanations
+    where both elevators have room and exactly the same cost and pickup, and each of them chose A, the
+    first in the config (BUILD_SPEC 8.2)."""
+    ties = 0
+    for _, reply in p6_sessions("cost_ties_std_0"):
+        parsed = json.loads(reply)
+        if parsed["type"] != "explanation":
+            continue
+        rows = parsed["body"]["candidates"]
+        if len(rows) == 2 and rows[0]["has_room"] and rows[1]["has_room"]:
+            same_cost = rows[0]["cost_s"] == rows[1]["cost_s"]
+            if same_cost and rows[0]["pickup_s"] == rows[1]["pickup_s"]:
+                ties += 1
+                assert parsed["body"]["chosen"] == "A", parsed
+    print("cost ties:", ties)
+    assert ties >= TIE_ROUNDS // 2

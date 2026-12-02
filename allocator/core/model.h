@@ -85,8 +85,9 @@ void contradiction(Allocator *a, int e, const StateReport *r);
  * a: the allocator. e: the elevator's index. now: the time of the look, seconds.
  * extra: a new passenger to assign to the copy at `now` (Least added time), or NULL; it is copied to
  * a->scratch[a->trip_count], which exists also with LIMIT_OPEN_TRIPS open trips (MACHINE_TRIPS).
- * Returns the copy (a->machine). Each trip's result is in a->scratch at its own index; the first door
- * opening after now is in a->look. Nothing of the model changes but the counters and the work space.
+ * Returns the copy (a->machine). Each trip's result is in a->scratch at its own index (only this elevator's
+ * places are written); the first door opening after now is in a->look. Nothing of the model changes but
+ * the counters (events and visits count the work, check P9) and the work space.
  */
 ElevatorMachine *look_ahead(Allocator *a, int e, double now, const TripRecord *extra);
 

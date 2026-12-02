@@ -322,42 +322,65 @@ static void test_tc_alc_403_state_without_optional_keys(void)
     CHECK_INT(alloc.elevators[0].last.queue_head, 5);
 }
 
-/* TC-ALC-404: info answers with the core's numbers, before a config too, and exactly in this shape. */
+/*
+ * Writes the `info` reply the core must give into `expected`.
+ * expected: room for LIMIT_REPLY_BYTES. method: the method's name. events, visits: the work counters.
+ */
+static void expected_info(char *expected, const char *method, long events, long visits)
+{
+    sprintf(expected,
+            "{\"type\":\"info\",\"body\":{\"core\":%d,\"build\":\"%s\",\"method\":\"%s\","
+            "\"limits\":{\"elevators\":16,\"floors\":128,\"open_trips\":512,\"line_bytes\":16384,"
+            "\"reply_bytes\":4096,\"id_bytes\":31,\"predict_page\":8,\"explain_page\":8},"
+            "\"counters\":{\"contradictions\":0,\"early_replays\":0,\"play_overruns\":0,\"events\":%ld,"
+            "\"visits\":%ld},\"memory\":{\"allocator_bytes\":%lu,\"free_heap\":null,\"min_free_stack\":null},"
+            "\"timing\":{\"last_request_us\":null,\"worst_request_us\":null}}}",
+            ALLOC_CORE_VERSION, ALLOC_BUILD_NAME, method, events, visits, (unsigned long)sizeof(Allocator));
+}
+
+/*
+ * TC-ALC-404: info answers with the core's numbers, before a config too, and exactly in this shape: the
+ * method is nearest_elevator before the first config and least_added_time after it (M2b); events and
+ * visits are the work of the last request.
+ */
 static void test_tc_alc_404_info(void)
 {
     static char expected[LIMIT_REPLY_BYTES];
 
-    sprintf(expected,
-            "{\"type\":\"info\",\"body\":{\"core\":%d,\"build\":\"%s\",\"method\":\"nearest_elevator\","
-            "\"limits\":{\"elevators\":16,\"floors\":128,\"open_trips\":512,\"line_bytes\":16384,"
-            "\"reply_bytes\":4096,\"id_bytes\":31,\"predict_page\":8},"
-            "\"counters\":{\"contradictions\":0,\"early_replays\":0,\"play_overruns\":0,\"events\":0,\"visits\":0},"
-            "\"memory\":{\"allocator_bytes\":%lu,\"free_heap\":null,\"min_free_stack\":null},"
-            "\"timing\":{\"last_request_us\":null,\"worst_request_us\":null}}}",
-            ALLOC_CORE_VERSION, ALLOC_BUILD_NAME, (unsigned long)sizeof(Allocator));
+    expected_info(expected, "nearest_elevator", 0, 0);
     alloc_init(&alloc);
     CHECK_TEXT(send(INFO), expected);
     start_building();
     CHECK_TEXT(send(REQUEST_R1), RESPONSE_R1_E1);
+    CHECK(alloc.counters.events > 0 && alloc.counters.visits > 0);
+    expected_info(expected, "least_added_time", alloc.counters.events, alloc.counters.visits);
     CHECK_TEXT(send(INFO), expected);
     CHECK_TEXT(send(" { \"body\" : { } , \"type\" : \"info\" } \r"), expected);
 }
 
-/* TC-ALC-405: explain answers with an error that says "not supported yet"; least_added_time too (M2b). */
-static void test_tc_alc_405_parts_not_built_yet(void)
+/*
+ * TC-ALC-405: both methods are taken by name and others refused; explain needs its "from" and a request
+ * since the config (M2b; test_lat.c tests explain itself).
+ */
+static void test_tc_alc_405_methods_and_explain(void)
 {
     start_building();
-    CHECK(refused_saying("{\"type\":\"explain\",\"body\":{}}", "not supported yet"));
-    CHECK(refused_saying("{\"type\":\"method\",\"body\":{\"name\":\"least_added_time\"}}", "not supported yet"));
+    CHECK(refused_saying("{\"type\":\"explain\",\"body\":{}}", "lacks a key"));
+    CHECK(refused_saying("{\"type\":\"explain\",\"body\":{\"from\":0}}", "no request was answered"));
+    CHECK_TEXT(send("{\"type\":\"method\",\"body\":{\"name\":\"least_added_time\"}}"), ACK);
+    CHECK_TEXT(send("{\"type\":\"method\",\"body\":{\"name\":\"nearest_elevator\"}}"), ACK);
     CHECK(refused_saying("{\"type\":\"method\",\"body\":{\"name\":\"fastest\"}}", "unknown method"));
     CHECK(refused_saying("{\"type\":\"method\",\"body\":{\"name\":\"\"}}", "unknown method"));
     CHECK_TEXT(send(REQUEST_R1), RESPONSE_R1_E1);
+    CHECK(strstr(send("{\"type\":\"explain\",\"body\":{\"from\":0}}"), "\"method\":\"nearest_elevator\"") != NULL);
+    CHECK(refused_saying("{\"type\":\"explain\",\"body\":{\"from\":1}}", "beyond the last candidate"));
 }
 
 /* TC-ALC-406: Nearest elevator through the messages: distance, reported full, out of service. */
 static void test_tc_alc_406_nearest_elevator_through_messages(void)
 {
     start_building();
+    CHECK_TEXT(send("{\"type\":\"method\",\"body\":{\"name\":\"nearest_elevator\"}}"), ACK);
     CHECK_TEXT(send(request("R1", "1.0", 12, 0)), response("R1", "E2"));        /* E2 at 10 is 2 away, E1 12 */
     CHECK_TEXT(send(request("R2", "1.0", 0, 12)), response("R2", "E1"));        /* E1 stands at floor 0 */
     CHECK_TEXT(send(request("R3", "1.0", 5, 0)), response("R3", "E1"));         /* a tie at 5 floors: only E1 stops at 5 */
@@ -1046,6 +1069,7 @@ static void test_tc_alc_422_bad_lines_never_change_the_state(void)
         "{\"type\":\"state\",\"body\":{\"elevator_id\":\"E2\",\"time_s\":3.5,\"floor\":19,\"queue\":[20]}}",
         "{\"type\":\"request\",\"body\":{\"request_id\":\"C\",\"time_s\":4.0,\"src\":12,\"dst\":0}}",
         "{\"type\":\"predict\",\"body\":{\"from\":0}}",
+        "{\"type\":\"explain\",\"body\":{\"from\":0}}",
         "{\"type\":\"info\",\"body\":{}}",
         NULL};
     static const char *const BAD[] = {
@@ -1056,7 +1080,8 @@ static void test_tc_alc_422_bad_lines_never_change_the_state(void)
         "{\"type\":\"service\",\"body\":{\"elevator_id\":\"E1\",\"time_s\":99.0,\"in_service\":false,\"x\":1}}",
         "{\"type\":\"request\",\"body\":{\"request_id\":\"Z\",\"time_s\":99.0,\"src\":3,\"dst\":3}}",
         "{\"type\":\"request\",\"body\":{\"request_id\":\"Z\",\"time_s\":99.0,\"src\":3,\"dst\":4}",
-        "{\"type\":\"method\",\"body\":{\"name\":\"least_added_time\"}}",
+        "{\"type\":\"method\",\"body\":{\"name\":\"fastest\"}}",
+        "{\"type\":\"explain\",\"body\":{\"from\":17}}",
         "{\"type\":\"predict\",\"body\":{\"from\":-1}}",
         "{\"type\":\"predict\",\"body\":{\"from\":0,\"x\":1}}",
         "{\"type\":\"config\",\"body\":{\"seed\":1,\"building\":{\"name\":\"x\",\"floors\":[0,1],\"elevators\":[]}}}",
@@ -1211,7 +1236,7 @@ static void (*const TESTS[])(void) = {
     test_tc_alc_402_method_service_state,
     test_tc_alc_403_state_without_optional_keys,
     test_tc_alc_404_info,
-    test_tc_alc_405_parts_not_built_yet,
+    test_tc_alc_405_methods_and_explain,
     test_tc_alc_406_nearest_elevator_through_messages,
     test_tc_alc_407_config_resets_and_bad_config_keeps,
     test_tc_alc_408_v1_one_json_object_per_line,

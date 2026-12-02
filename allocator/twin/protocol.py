@@ -1,16 +1,17 @@
 """One message line in, exactly one reply line out: the twin of allocator/core/protocol.c (BUILD_SPEC 8.3).
 
-TwinAllocator.handle_line(line) answers every line with one reply line of the same type as the C core:
-`ack`, `response`, `prediction`, `info` or `error`, with the same ids. Every reading of a contract body
-goes through sim/contract_io.py (decision D4); this file adds what the C reader checks on top of the
-contract: the ranges and limits of alloc_limits.h (rules V4, V5, V7, V12), the length of a number's text,
-and that the strings whose text is kept (keys, the type, ids, a method name, a building type) hold no
-escape. A bad line changes nothing: the allocator's record is only touched by an alloc_ function after
-every check passed. Replies are written with json.dumps, so floats are written with repr.
+TwinAllocator.handle_line(line) answers every line with one reply line of the same type as the C core: `ack`,
+`response`, `prediction`, `explanation`, `info` or `error`, with the same ids. Every reading of a contract
+body goes through sim/contract_io.py (decision D4); this file adds what the C reader checks on top of the
+contract: the ranges and limits of alloc_limits.h (rules V4, V5, V7, V12), the length of a number's text, and
+that the strings whose text is kept (keys, the type, ids, a method name, a building type) hold no escape. A
+bad line changes nothing: the allocator's record is only touched by an alloc_ function after every check
+passed. Replies are written with json.dumps, so floats are written with repr.
 
 The part of model.c that takes the config and the messages about one elevator lives here too:
 alloc_set_config, alloc_on_state, alloc_on_service, alloc_predict; they hand every report to the tracked
-model of allocator/twin/model.py (BUILD_SPEC 7). `predict` answers in pages (BUILD_SPEC 8.3).
+model of allocator/twin/model.py (BUILD_SPEC 7). `predict` and `explain` answer in pages (BUILD_SPEC
+8.3, D45, D49).
 
 Not run on its own: python -m allocator.twin runs it. Its tests: python -m pytest tests/test_twin.py
 """
@@ -57,6 +58,7 @@ ERROR_WORDS = (
     "no elevator in service stops at both floors (contract rule 6)",
     "unknown method",
     "too many open trips",
+    "no request was answered since the config",
 )
 ACK = '{"type":"ack","body":{}}'
 
@@ -121,8 +123,7 @@ def alloc_set_config(a: model.Allocator, cfg: SimConfig) -> int:
     if building.floors[len(building.floors) - 1] - building.floors[0] + 1 > state.LIMIT_FLOORS:
         return state.ALLOC_ERR_FLOOR_SPAN
     a.configured = True
-    # Nearest elevator is the default until Least added time exists (BUILD_SPEC 8.3)
-    a.method = state.ALLOC_METHOD_NEAREST_ELEVATOR
+    a.method = state.ALLOC_METHOD_LEAST_ADDED_TIME  # the default after a config from M2b on (PLAN I1)
     a.time_s = 0.0
     a.requests = 0
     a.counters = state.Counters()
@@ -132,6 +133,9 @@ def alloc_set_config(a: model.Allocator, cfg: SimConfig) -> int:
     a.trips = []
     a.scratch = []
     a.passenger_kg = state.PASSENGER_KG
+    a.before_s = []
+    a.before_left = []
+    a.explanation = state.Explanation()
     for elevator in building.elevators:  # at time 0 each stands empty at its initial floor (the contract)
         first = StateReport(elevator.id, 0.0, elevator.initial_floor, (), 0, 0.0)
         a.elevators.append(state.ElevatorState(first))
@@ -180,10 +184,13 @@ def alloc_predict(
     in a.trips, in seconds (None: it will not happen, the passenger is left behind). opens: an empty list
     that gets, per elevator, the time (seconds) and floor of its next doors-open after now, or None.
     "Now" is the time of the last accepted message. Every elevator is caught up first (BUILD_SPEC 7).
+    The counters events and visits keep the work of the last request.
     Returns the number of open trips, or ALLOC_ERR_NO_CONFIG.
     """
     if not a.configured:
         return state.ALLOC_ERR_NO_CONFIG
+    events = a.counters.events
+    visits = a.counters.visits
     for e in range(len(a.tracked)):
         model.catch_up(a, e, a.time_s)
     for _ in range(len(a.trips)):
@@ -200,6 +207,8 @@ def alloc_predict(
             if a.trips[i].elevator == e:
                 pickups[i] = a.scratch[i].pickup_s
                 dropoffs[i] = a.scratch[i].dropoff_s
+    a.counters.events = events
+    a.counters.visits = visits
     return len(a.trips)
 
 
@@ -327,6 +336,7 @@ def _on_info(a: model.Allocator, body: object) -> str:
         "reply_bytes": state.LIMIT_REPLY_BYTES,
         "id_bytes": state.LIMIT_ID_BYTES,
         "predict_page": state.LIMIT_PREDICT_PAGE,
+        "explain_page": state.LIMIT_EXPLAIN_PAGE,
     }
     info: dict[str, Any] = {
         "core": state.ALLOC_CORE_VERSION,
@@ -346,12 +356,7 @@ def _on_predict(a: model.Allocator, body: object) -> str:
     A page holds at most LIMIT_PREDICT_PAGE trips, in the model's order; `next` is where the next page
     starts, null on the last; `elevators` comes only on the first page; a time that will not happen is null.
     """
-    if not isinstance(body, dict) or list(body) != ["from"]:
-        raise ContractError('predict takes exactly the key "from"')
-    start = body["from"]
-    if isinstance(start, bool) or not isinstance(start, int):
-        raise ContractError('"from" must be a whole number')
-    _check_range(start, 0, state.LIMIT_OPEN_TRIPS, '"from"')
+    start = _read_from(body, state.LIMIT_OPEN_TRIPS)
     pickups: list[float | None] = []
     dropoffs: list[float | None] = []
     opens: list[tuple[float, int] | None] = []
@@ -392,10 +397,44 @@ def _on_predict(a: model.Allocator, body: object) -> str:
     return _reply("prediction", body_out)
 
 
-def _on_not_built(a: model.Allocator, body: object) -> str:
-    """Handles `explain`: built in M2b; until then "not supported yet", as in C."""
-    _check_code(state.ALLOC_ERR_NOT_SUPPORTED)
-    return ACK  # never reached
+def _on_explain(a: model.Allocator, body: object) -> str:
+    """Handles `explain`: one page of the numbers kept when the last request was answered, from the
+    candidate `from` (BUILD_SPEC 8.3, D49).
+
+    A page holds at most LIMIT_EXPLAIN_PAGE candidates, in config order; `next` is where the next page
+    starts, null on the last. A number that the method did not measure, or a time that will not happen,
+    is null. `from` at or beyond the last candidate is an error.
+    """
+    start = _read_from(body, state.LIMIT_ELEVATORS)
+    page: list[int] = []
+    count = methods.alloc_explain(a, page, start, state.LIMIT_EXPLAIN_PAGE)
+    _check_code(count)
+    if start >= count:
+        raise ContractError('"from" lies beyond the last candidate')
+    assert a.config is not None  # alloc_explain found a config
+    elevators = a.config.building.elevators
+    explanation = a.explanation
+    rows: list[dict[str, Any]] = []
+    for e in page:
+        c = explanation.candidates[e]
+        row: dict[str, Any] = {"elevator_id": elevators[e].id, "has_room": c.has_room}
+        row["cost_s"] = c.cost_s
+        row["own_s"] = c.own_s
+        row["added_s"] = c.added_s
+        row["pickup_s"] = c.pickup_s
+        row["arrival_s"] = c.arrival_s
+        row["new_left"] = c.new_left
+        rows.append(row)
+    body_out: dict[str, Any] = {
+        "number": explanation.number,
+        "method": state.METHOD_NAMES[explanation.method],
+        "chosen": elevators[explanation.chosen].id,
+        "candidates": rows,
+        "next": None,
+    }
+    if start + len(page) < count:
+        body_out["next"] = start + len(page)
+    return _reply("explanation", body_out)
 
 
 HANDLERS: dict[str, Callable[[model.Allocator, object], str]] = {
@@ -406,7 +445,7 @@ HANDLERS: dict[str, Callable[[model.Allocator, object], str]] = {
     "request": _on_request,
     "info": _on_info,
     "predict": _on_predict,
-    "explain": _on_not_built,
+    "explain": _on_explain,
 }
 
 # ---------------------------------------------------------------------------
@@ -494,6 +533,20 @@ def _without_repeats(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
             raise ContractError("an object holds the same key twice")
         result[key] = value
     return result
+
+
+def _read_from(body: object, most: int) -> int:
+    """Returns the "from" of a `predict` or `explain` body: its only key, a whole number from 0 to most.
+
+    body: the parsed body. most: the largest allowed. Raises ContractError otherwise.
+    """
+    if not isinstance(body, dict) or list(body) != ["from"]:
+        raise ContractError('this message takes exactly the key "from"')
+    start = body["from"]
+    if isinstance(start, bool) or not isinstance(start, int):
+        raise ContractError('"from" must be a whole number')
+    _check_range(start, 0, most, '"from"')
+    return start
 
 
 def _check_id(text: str) -> None:

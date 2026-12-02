@@ -25,3 +25,11 @@ cp out/streams/NAME/session.jsonl tests/vectors/streams/NAME.jsonl
 ```
 
 `tests/test_e2e.py` (TC-E2E-20) records each one again from its inputs and requires the same bytes, and requires that the C stand-in gives every stored reply. When the rules change on purpose, make them again with the lines above, and say so in the decision log.
+
+## `number_order.txt`: the order of the sum of added times
+
+Not a session of the demo ladder (its name does not end in `.jsonl`, so neither the demo nor TC-E2E-20 reads it): only the message lines sent, one per line, no replies. One elevator (floors 0 to 8, 13 persons, 1000 kg, boarding std 0), passengers of 120 kg, 52 requests; the reviewers' seeded stream 760, cut after request 52.
+
+At request 52 the elevator's sum of added times (BUILD_SPEC 8.2) runs over 22 passengers whose list order is not their order of `number` (a departure moves its boarders to the end of the list), and the two orders give sums that differ in the last bit: 210.77744930696167 in order of number, 210.77744930696164 in list order. Among about 78,000 measured candidates of the reviewers' search this was the only such case, so the stored streams of P6 would not catch a slip to list order. `tests/test_c_core.py` (TC-ALC-10) feeds it to `allocator/tests/added_order.c` and to the twin.
+
+It is made by `save_order_stream()` in `tests/helpers.py` (a random building and request list from seed 760, recorded through the engine and the twin with a `predict` after every response, keeping the first 113 lines without the `predict` lines); TC-LAT-17 rebuilds it and checks that it is byte for byte the stored file, and `search_order_cases()` in the same file finds other seeds where the two orders of the sum differ. If a change of the rules makes the case go away, TC-ALC-10 fails and says so: search for a new case rather than drop the check.

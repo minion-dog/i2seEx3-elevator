@@ -6,7 +6,7 @@
  * and on the chip.
  *     model.c    what the allocator knows: the config, the last report of every elevator, service flags,
  *                and the tracked model of BUILD_SPEC section 7 with its look-ahead copy (model.h)
- *     methods.c  how it chooses: Nearest elevator (Least added time comes in M2b)
+ *     methods.c  how it chooses: Nearest elevator or Least added time, and what `explain` tells
  *     protocol.c the one place that turns message lines into calls of these functions
  *
  * How to use: keep one static Allocator, call alloc_init() once, then alloc_set_config() and the
@@ -34,6 +34,8 @@ extern "C" {
 #define ALLOC_CORE_VERSION 1            /* goes up when the rules of the core change; `info` reports it */
 #define PASSENGER_KG 80.0               /* the weight the allocator assumes for one passenger, in kg (D11) */
 #define FLOOR_SET_BYTES ((FLOOR_MAX - FLOOR_MIN + 1) / 8)   /* one bit for every floor number there is */
+#define NEW_LEFT_OVERRUN 1000000000     /* new_left of a copy that hit MAX_PLAY_EVENTS: more than any real count
+                                           (at most LIMIT_OPEN_TRIPS + 1), and it still fits a 32-bit int (8.2) */
 
 #ifndef ALLOC_BUILD_NAME                /* which build answers; `info` reports it */
 #ifdef ESP_PLATFORM
@@ -60,14 +62,16 @@ typedef enum
     ALLOC_ERR_TIME_BACK = -11,          /* the time lies before the last accepted message (rule V10) */
     ALLOC_ERR_SAME_FLOOR = -12,         /* a request from a floor to that same floor (contract rule 6) */
     ALLOC_ERR_NO_CANDIDATE = -13,       /* no elevator in service stops at both floors (rule 6, BUILD_SPEC 8.2) */
-    ALLOC_ERR_UNKNOWN_METHOD = -14      /* a method that does not exist */
+    ALLOC_ERR_UNKNOWN_METHOD = -14,     /* a method that does not exist */
+    ALLOC_ERR_NO_REQUEST = -16          /* `explain` before any request was answered since the config
+                                           (-15 is ALLOC_ERR_OPEN_TRIPS of model.h) */
 } AllocError;
 
 /* The rule that picks the elevator (PLAN 6.4). */
 typedef enum
 {
     ALLOC_METHOD_NEAREST_ELEVATOR = 0,
-    ALLOC_METHOD_LEAST_ADDED_TIME = 1   /* built in M2b; until then alloc_set_method() refuses it */
+    ALLOC_METHOD_LEAST_ADDED_TIME = 1   /* the default after a config, from M2b on (PLAN I1) */
 } AllocMethod;
 
 /* ------------------------------------------------------------------------- */
@@ -158,14 +162,18 @@ typedef struct
     unsigned char flags;                /* TRIP_ bits: picked, dropped, left behind (machine.h), riding (model.h) */
 } TripRecord;
 
-/* The counters that `info` and `predict` return (BUILD_SPEC 7). events and visits stay 0 until M2b. */
+/*
+ * The counters that `info` and `predict` return (BUILD_SPEC 7). events and visits are the work done for the
+ * last request (check P9): the machine events its look-ahead copies played, and the trip records copied
+ * into the scratch area. A departure report's replay and `predict` keep them as the request left them.
+ */
 typedef struct
 {
     long contradictions;                /* reports the model could not explain */
     long early_replays;                 /* look-ahead copies that would have left a stop too early */
     long play_overruns;                 /* look-ahead copies that hit the event limit */
     long events;                        /* machine events played for the last request */
-    long visits;                        /* trips looked at for the last request */
+    long visits;                        /* trip records copied into the scratch for the last request */
 } AllocCounters;
 
 /* What `info` reports from the core. */
@@ -177,8 +185,35 @@ typedef struct
     long allocator_bytes;               /* sizeof(Allocator) */
 } AllocInfo;
 
-/* The explanation of `explain`. M2b defines it; M2a only names it. */
-typedef struct Explanation Explanation;
+/*
+ * The numbers of one elevator for the last request, kept for `explain` (BUILD_SPEC 8.2 and 8.3; the twin's
+ * state.Candidate). A number is only valid while its flag says so (Python's None is a false flag). Under
+ * Nearest elevator only candidate and has_room are set: that method reads only the reports.
+ */
+typedef struct
+{
+    bool candidate;                     /* in service and stopping at both floors; only candidates are explained */
+    bool has_room;                      /* nobody newly left behind (Least added time); not reported full (Nearest) */
+    bool has_new_left;                  /* new_left was measured */
+    bool has_cost;                      /* cost_s, own_s and added_s hold numbers (only with room) */
+    bool has_pickup;                    /* the new passenger is picked up in the plan with it */
+    bool has_arrival;                   /* the new passenger stood in a boarding line in that plan (D19) */
+    int new_left;                       /* passengers newly left behind, the new one included; NEW_LEFT_OVERRUN */
+    double cost_s;                      /* own_s + added_s, seconds */
+    double own_s;                       /* the new passenger's drop-off minus its request time, seconds */
+    double added_s;                     /* the change of drop-off of the others who arrive in both plans, seconds */
+    double pickup_s;                    /* the new passenger's pickup, seconds */
+    double arrival_s;                   /* its arrival (D19), seconds */
+} Candidate;
+
+/* What `explain` tells about the last request (the twin's state.Explanation). */
+typedef struct Explanation
+{
+    long number;                        /* the request's `number`; 0 before the first request after a config */
+    AllocMethod method;                 /* the method that answered it */
+    int chosen;                         /* the index of its elevator */
+    Candidate candidates[LIMIT_ELEVATORS];  /* one per elevator, in config order */
+} Explanation;
 
 /*
  * The elevator rules (machine.h) need the records above, and the Allocator below holds one machine:
@@ -246,8 +281,12 @@ typedef struct Allocator
     TripRecord trips[LIMIT_OPEN_TRIPS];         /* the open trips, in the model's order (model.c) */
     TripRecord scratch[MACHINE_TRIPS];          /* the one look-ahead copy works here: scratch[i] copies trips[i],
                                                    and a new passenger of look_ahead() comes last */
-    double before_s[LIMIT_OPEN_TRIPS];          /* reserved for M2b: drop-offs of the plan without the new passenger */
+    double before_s[LIMIT_OPEN_TRIPS];          /* per open trip, its drop-off in the plan of one elevator without
+                                                   the new passenger (Least added time, methods.c), seconds */
+    unsigned char before_flags[LIMIT_OPEN_TRIPS];   /* and its TRIP_ flags there: TRIP_DROPPED says before_s holds
+                                                   a time (Python: not None), TRIP_LEFT that it was left behind */
     LookAhead look;                             /* what the last look-ahead copy found besides the trips */
+    Explanation explanation;                    /* the numbers of the last request, for `explain` */
     /*
      * The one look-ahead machine and the config draft are work space, not state: the machine points into
      * its own Allocator, and a refused config may leave anything in the draft. Both stay LAST, because
@@ -268,7 +307,8 @@ typedef struct Allocator
 void alloc_init(Allocator *a);
 
 /*
- * Takes a new building: checks it, copies it and resets everything else, the method included.
+ * Takes a new building: checks it, copies it and resets everything else: the method is Least added time
+ * again, and the last explanation is forgotten.
  * a: the allocator. cfg: the building; its single values (ranges, ids) were checked by whoever built it.
  * Returns ALLOC_OK, or, with nothing changed: ALLOC_ERR_ELEVATOR_COUNT, ALLOC_ERR_FLOOR_SPAN,
  * ALLOC_ERR_LOBBY, ALLOC_ERR_FLOOR_OUTSIDE, ALLOC_ERR_INITIAL_FLOOR, ALLOC_ERR_BOARDING_MIN,
@@ -279,8 +319,7 @@ int alloc_set_config(Allocator *a, const SimConfig *cfg);
 /*
  * Chooses the method that picks the elevator.
  * a: the allocator. method: the method.
- * Returns ALLOC_OK, ALLOC_ERR_NO_CONFIG, ALLOC_ERR_NOT_SUPPORTED (Least added time, until M2b)
- * or ALLOC_ERR_UNKNOWN_METHOD.
+ * Returns ALLOC_OK, ALLOC_ERR_NO_CONFIG or ALLOC_ERR_UNKNOWN_METHOD.
  */
 int alloc_set_method(Allocator *a, AllocMethod method);
 
@@ -303,7 +342,8 @@ int alloc_on_service(Allocator *a, int elevator, double time_s, bool in_service)
 
 /*
  * Answers one request: picks the elevator by the method in use (BUILD_SPEC 8.2); then the tracked
- * model takes the passenger (BUILD_SPEC 7). Its passenger gets the next `number`.
+ * model takes the passenger (BUILD_SPEC 7). Its passenger gets the next `number`. The numbers of every
+ * candidate are kept in a->explanation for `explain`; the counters events and visits start again from 0.
  * a: the allocator. rq: the request. elevator_out: receives the index of the chosen elevator.
  * Returns ALLOC_OK, or with nothing changed: ALLOC_ERR_NO_CONFIG, ALLOC_ERR_TIME_BACK,
  * ALLOC_ERR_SAME_FLOOR, ALLOC_ERR_OPEN_TRIPS (model.h) or ALLOC_ERR_NO_CANDIDATE.
@@ -313,7 +353,8 @@ int alloc_on_request(Allocator *a, const Request *rq, int *elevator_out);
 /*
  * Forecasts one page of the open trips and every elevator's next door opening with the look-ahead
  * copies (BUILD_SPEC 7 and 8.3). "Now" is the time of the last accepted message; every elevator is
- * caught up to it first. Changes the counters and the look-ahead work space, nothing else.
+ * caught up to it first. Changes the counters early_replays and play_overruns and the look-ahead work
+ * space, nothing else: events and visits keep the work of the last request.
  * a: the allocator. out: receives the page. from: the index of its first trip, 0 or more.
  * cap: the most trips on the page, at most LIMIT_PREDICT_PAGE.
  * Returns the number of open trips, or ALLOC_ERR_NO_CONFIG.
@@ -321,11 +362,20 @@ int alloc_on_request(Allocator *a, const Request *rq, int *elevator_out);
 int alloc_predict(Allocator *a, Prediction *out, int from, int cap);
 
 /*
- * Tells every candidate's numbers for the last request. Built in M2b.
- * a: the allocator. out: receives the explanation.
- * Returns ALLOC_ERR_NOT_SUPPORTED in M1.
+ * Lists one page of the candidates of the last request, for `explain` (BUILD_SPEC 8.3, D49).
+ * a: the allocator; the numbers are in a->explanation. page: receives the index of each elevator of the
+ * page, in config order; room for cap. rows: receives how many it got. start: the place of the page's
+ * first candidate among all candidates, 0 or more. cap: the most candidates on the page.
+ * Returns the number of candidates, or ALLOC_ERR_NO_CONFIG or ALLOC_ERR_NO_REQUEST.
  */
-int alloc_explain(const Allocator *a, Explanation *out);
+int alloc_explain(const Allocator *a, int *page, int *rows, int start, int cap);
+
+/*
+ * Picks by the rules of Least added time from the numbers in a->explanation (BUILD_SPEC 8.2). Public only
+ * so that the C tests can hand it made-up numbers, as tests/test_lat.py does with methods.choose_least.
+ * a: the allocator; every candidate is measured. Returns the index of the elevator, or -1 (no candidate).
+ */
+int choose_least(const Allocator *a);
 
 /*
  * Reports the core's version, method, counters and memory size. Works before a config too.

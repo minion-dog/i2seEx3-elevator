@@ -1,0 +1,6 @@
+{
+  "name": "video_4_floors",
+  "title": {"he": "ארבע קומות, לסרטון: עם המעלית הקרובה אחד נשאר בחוץ", "en": "Four floors, for the video: with Nearest elevator one is left behind"},
+  "config": "video_4_floors.config.json",
+  "requests": "video_4_floors.requests.csv"
+}

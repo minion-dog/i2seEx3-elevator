@@ -14,6 +14,9 @@ import re
 import subprocess
 from pathlib import Path
 
+import helpers  # the stored stream number_order.txt and its case
+import test_parity  # the stream generator of check P6
+
 from tools import c_build
 
 # ---------------------------------------------------------------------------
@@ -34,6 +37,9 @@ C_SOURCES = ("allocator/core/*.c", "allocator/core/*.h", "allocator/host/standin
 MATH_LIBS: tuple[str, ...] = (
     () if c_build.IS_WINDOWS else ("m",)
 )  # machine.c calls sqrt: libm with gcc and clang
+ADDED_ORDER_SOURCE = C_TESTS_DIR / "added_order.c"  # prints every added_s next to its two sums
+ADDED_LINE = re.compile(r"^ADDED (\d+) (\d+) (\S+) (\S+) (\S+)$")  # a line of added_order.c
+CONTRADICTION_SEED = 5  # the contradiction stream of check P6 (tests/test_parity.py), also summed here
 DEFINITION_HEAD = re.compile(r"^[A-Za-z_].*\)$")  # the first line of a function definition, at column 0
 BRACE_ON_SAME_LINE = re.compile(r"^\s*(typedef\s+)?(enum|struct)\b[^;]*\{")  # not Allman (CLAUDE.md)
 
@@ -63,6 +69,32 @@ def run_c_test(name: str) -> str:
     assert done.returncode == 0, f"{name} (built with {built.compiler.name}) failed:\n{output}"
     assert " 0 failed" in output, f"{name} did not print its totals:\n{output}"
     return output
+
+
+def added_rows(lines: list[str]) -> list[tuple[int, int, float, float, float]]:
+    """Runs allocator/tests/added_order.c on message lines and returns what it printed for each candidate
+    with room of each request: (request number, elevator index, explain's added_s, the sum in order of
+    number, the sum in list order). lines: the message lines, without newlines.
+    """
+    sources = [ADDED_ORDER_SOURCE, *sorted(CORE_DIR.glob("*.c"))]
+    built = c_build.build(sources, "added_order", include_dirs=[CORE_DIR], libs=MATH_LIBS)
+    done = subprocess.run(
+        [str(built.output)],
+        input="".join(text + "\n" for text in lines),
+        capture_output=True,
+        encoding="utf-8",
+        timeout=RUN_TIMEOUT_S,
+        check=False,
+    )
+    assert done.returncode == 0, f"added_order failed ({done.returncode}):\n{done.stdout}{done.stderr}"
+    rows: list[tuple[int, int, float, float, float]] = []
+    for text in done.stdout.splitlines():
+        found = ADDED_LINE.match(text)
+        assert found is not None, text
+        number = int(found.group(1))
+        e = int(found.group(2))
+        rows.append((number, e, float(found.group(3)), float(found.group(4)), float(found.group(5))))
+    return rows
 
 
 # ---------------------------------------------------------------------------
@@ -128,6 +160,15 @@ def test_tc_alc_8_tracked_model_tests_pass() -> None:
     assert "sizeof(Allocator) = " in output
 
 
+def test_tc_alc_9_least_added_time_and_explain_tests_pass() -> None:
+    """TC-ALC-9: allocator/tests/test_lat.c (TC-ALC-901 to 913): Least added time, `explain` and the work
+    counters; the largest `explain` page fits LIMIT_REPLY_BYTES and sizeof(Allocator) its budget; a case
+    where the time added to the passenger already inside decides the winner (TC-ALC-913)."""
+    output = run_c_test("test_lat")
+    assert "largest explain page = " in output and "sizeof(Allocator) = " in output
+    print(output)
+
+
 def test_tc_alc_7_every_function_has_a_comment_and_braces_are_allman() -> None:
     """TC-ALC-7: in the core and the stand-in every function definition has a comment right above it,
     and no enum or struct opens its brace on its own first line (CLAUDE.md: C style)."""
@@ -145,3 +186,29 @@ def test_tc_alc_7_every_function_has_a_comment_and_braces_are_allman() -> None:
                     if not above.endswith("*/"):
                         problems.append(f"{where}: no comment above {line.strip()}")
     assert problems == [], "\n".join(problems)
+
+
+def test_tc_alc_10_added_times_are_summed_in_order_of_number() -> None:
+    """TC-ALC-10: BUILD_SPEC 8.2 and section 1 rule 7, in C: `added` is a plain loop in order of `number`.
+    On the stored stream number_order.txt (one elevator, passengers of 120 kg, boarders moved to the end
+    of the list by departures) C's added_s equals the sum in order of number bit for bit for every
+    candidate with room, and the sum in list order differs from it in the last bit at
+    helpers.NUMBER_ORDER_CASE and nowhere else: a slip of the C code to list order fails here (the twin's
+    half is TC-LAT-16). The contradiction stream of check P6 holds the first rule too."""
+    lines = helpers.NUMBER_ORDER_STREAM.read_text(encoding="utf-8").splitlines()
+    rows = added_rows(lines)
+    differ: list[tuple[int, int]] = []
+    for number, e, added, in_number_order, in_list_order in rows:
+        assert helpers.float_bits(added) == helpers.float_bits(in_number_order), (number, e, added)
+        if helpers.float_bits(in_list_order) != helpers.float_bits(in_number_order):
+            differ.append((number, e))
+    assert differ == [helpers.NUMBER_ORDER_CASE], differ
+    contradiction_lines = [
+        line.decode("utf-8") for line in test_parity.contradiction_stream(CONTRADICTION_SEED)
+    ]
+    checked = 0
+    for number, e, added, in_number_order, _ in added_rows(contradiction_lines):
+        assert helpers.float_bits(added) == helpers.float_bits(in_number_order), (number, e, added)
+        checked += 1
+    print(len(rows), "candidates of number_order.txt and", checked, "of the contradiction stream summed")
+    assert len(rows) == helpers.NUMBER_ORDER_ROWS and checked >= 50
