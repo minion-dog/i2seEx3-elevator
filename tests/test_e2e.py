@@ -1,0 +1,466 @@
+"""End-to-end tests of milestone M1: the simulator, the link, and the allocator's real C code together.
+
+The first tests run the engine through sim/link.py against the C stand-in, built here with every warning
+as an error (EX3_SANITIZE=1 adds the sanitizers), and read the answers back from the files of the run.
+The next ones give the engine an allocator that answers wrongly or not at all. The last ones start
+`python -m sim ...` as its own process, exactly as the starter files do.
+
+Run: python -m pytest tests/test_e2e.py            (-s also shows the round-trip times)
+     EX3_SANITIZE=1 python -m pytest tests/test_e2e.py
+"""
+
+import json
+import os
+import platform
+import re
+import socket
+import statistics
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import helpers
+import pytest
+
+from sim import contract_io, engine, link, recording
+from sim.__main__ import DEMO_NAME, DEMO_REQUESTS, RUN_INFO_FILE, RUN_LOG_FILE
+from sim.model import Request, SimConfig
+from tools import c_build
+
+# ---------------------------------------------------------------------------
+# CONSTANTS
+# ---------------------------------------------------------------------------
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+NEAREST = "nearest_elevator"  # the method of M1
+RUN_FILES = (recording.OUTPUT_FILE, recording.STOPS_FILE, recording.RETRIES_FILE, recording.RECORDING_FILE)
+EXAMPLE_OUTPUT = (  # the contract's own example, CONTRACT.md section 12
+    "request_id,time_s,src,dst,elevator_id,event,floor\n"
+    "R1,3.10,0,7,E1,ASSIGN,0\n"
+    "R1,5.10,0,7,E1,PICKUP,0\n"
+    "R1,22.22,0,7,E1,DROPOFF,7\n"
+)
+EXAMPLE_DROPOFF_S = 22.2167  # the same drop-off before rounding, seconds (BUILD_SPEC 4.5)
+R1 = Request("R1", 3.1, 0, 7)  # the contract's example request
+R2 = Request("R2", 9.85, 0, 12)  # the second request of the two-request example (PLAN 6.7)
+ROUND_TRIPS = 200  # request round trips in the speed check (PLAN M1)
+WORST_ROUND_TRIP_S = 0.050  # the slowest of them must stay under this (proves TCP_NODELAY)
+SPEED_ATTEMPTS = 3  # a busy test machine can stall once; the best of this many runs counts
+SHORT_WAIT_S = 0.3  # the reply timeout in the test with a silent allocator, seconds
+COMMAND_WAIT_S = 600.0  # the longest one `python -m sim` may take; a first C build can be slow
+BAD_ID = "R\\1"  # a backslash: the allocator refuses this id (BUILD_SPEC 8.3 V7); the engine sends it
+
+# ---------------------------------------------------------------------------
+# HELPERS
+# ---------------------------------------------------------------------------
+
+
+def run_with_standin(
+    mode: str,
+    config: SimConfig,
+    requests: list[Request],
+    folder: Path,
+    settings: engine.RunSettings | None = None,
+) -> recording.Recording:
+    """Runs one scenario through the real C stand-in and saves its files.
+
+    mode: "tcp" or "stdio". config, requests: the scenario. folder: where the four files and the wire
+    log go. settings: our own settings; None asks for Nearest elevator.
+    Returns the recording. The stand-in must have ended by itself with exit code 0.
+    """
+    if settings is None:
+        settings = engine.RunSettings(method=NEAREST)
+    with link.launch_standin(mode) as standin:
+        allocator = link.WireAllocator(standin.transport, wire_log=folder / link.SESSION_FILE)
+        try:
+            result = engine.run(config, requests, settings, allocator)
+        finally:
+            allocator.close()
+        assert allocator.refused == []
+    assert standin.exit_code == 0, f"the stand-in ended with exit code {standin.exit_code}"
+    result.save(folder)
+    return result
+
+
+def scripted(answer: Callable[[dict[str, Any]], str | None]) -> link.WireAllocator:
+    """Returns a real WireAllocator whose other end is a fake inside this process.
+
+    answer: gets the body of each request and returns the elevator id, or None to stay silent.
+    info, explain and predict get an error ("not supported"); every other message is acked.
+    """
+
+    def handle(line: str) -> str | None:
+        """Returns the fake's reply to one line."""
+        message = json.loads(line)
+        if message["type"] in ("info", "explain", "predict"):
+            return '{"type":"error","body":{"message":"not supported"}}'
+        if message["type"] != "request":
+            return '{"type":"ack","body":{}}'
+        chosen = answer(message["body"])
+        if chosen is None:
+            return None
+        body = contract_io.response_to_body(message["body"]["request_id"], chosen)
+        return json.dumps({"type": "response", "body": body})
+
+    return link.WireAllocator(link.CallableTransport(handle))
+
+
+def sim_command(arguments: list[str]) -> "subprocess.CompletedProcess[str]":
+    """Runs `python -m sim` with arguments, from the project folder, and returns what it printed.
+
+    arguments: the words after `python -m sim`.
+    """
+    environment = dict(os.environ)
+    environment["PYTHONUTF8"] = "1"  # the starter files set it too
+    return subprocess.run(
+        [sys.executable, "-m", "sim", *arguments],
+        cwd=REPO_ROOT,
+        env=environment,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=COMMAND_WAIT_S,
+        check=False,
+    )
+
+
+def write_scenario(folder: Path, requests: list[Request], boarding_std_s: float | None = 0.0) -> list[str]:
+    """Writes the example building and a request list as files, and returns the arguments that name them.
+
+    folder: where to write. requests: the rows of requests.csv. boarding_std_s: the std of every
+    boarding time, seconds; None keeps the example's own values.
+    """
+    raw = helpers.example_raw()
+    if boarding_std_s is not None:
+        for item in raw["building"]["elevators"]:
+            item["boarding_time_s"]["std"] = boarding_std_s
+    config_path = folder / "building.config.json"
+    config_path.write_text(json.dumps(raw), encoding="utf-8")
+    requests_path = folder / "requests.csv"
+    contract_io.write_requests(requests_path, requests)
+    return ["--config", str(config_path), "--requests", str(requests_path)]
+
+
+def assert_three_plain_lines(done: "subprocess.CompletedProcess[str]", folder: Path, words: str) -> None:
+    """Checks the look of a failed command: exit code 1, three plain lines, the traceback only in the log.
+
+    done: the finished command. folder: where its run-log.txt must be. words: what the first line names.
+    """
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "Traceback" not in done.stdout + done.stderr
+    lines = done.stdout.splitlines()
+    assert len(lines) == 3 and done.stderr == "", done.stdout + done.stderr
+    assert lines[0].startswith("What failed: ") and words in lines[0], lines[0]
+    assert lines[1].startswith("What to do: ") and len(lines[1]) > len("What to do: "), lines[1]
+    assert lines[2] == f"Details: {folder / RUN_LOG_FILE}", lines[2]
+    log = (folder / RUN_LOG_FILE).read_text(encoding="utf-8")
+    assert "Traceback (most recent call last)" in log and words in log
+
+
+def table_row(printed: str, request_id: str) -> list[str]:
+    """Returns the cells of one request's row in the printed result table.
+
+    printed: everything the command printed. request_id: the request to find.
+    """
+    rows = [line.split() for line in printed.splitlines() if line.split()[:1] == [request_id]]
+    assert len(rows) == 1, printed
+    return rows[0]
+
+
+# ---------------------------------------------------------------------------
+# TESTS: through the real C stand-in
+# ---------------------------------------------------------------------------
+
+
+def test_tc_e2e_1_the_contract_example_comes_out_exactly(tmp_path: Path) -> None:
+    """TC-E2E-1: R1 at 3.10 from floor 0 to 7: assign 3.10, pickup 5.10, drop-off 22.22 (exact 22.2167)."""
+    result = run_with_standin("tcp", helpers.example_config(), [R1], tmp_path)
+    assert (tmp_path / recording.OUTPUT_FILE).read_text(encoding="utf-8") == EXAMPLE_OUTPUT
+    passenger = result.passengers[0]
+    assert (passenger.t_req, passenger.pickup_s) == (3.1, 5.1)
+    assert passenger.dropoff_s == pytest.approx(EXAMPLE_DROPOFF_S, abs=5e-5)
+    assert result.allocator_info["build"] == "pc"  # the C code answered, not a fake
+    assert result.allocator_info["method"] == NEAREST
+    assert result.allocator_info["counters"]["contradictions"] == 0
+    sent = [
+        json.loads(row) for row in (tmp_path / link.SESSION_FILE).read_text(encoding="utf-8").splitlines()
+    ]
+    kinds = [json.loads(row["text"])["type"] for row in sent if row["direction"] == "sent"]
+    assert kinds == ["config", "method", "state", "state", "request", "state", "state", "info"]
+
+
+def test_tc_e2e_2_two_requests_with_nearest_elevator(tmp_path: Path) -> None:
+    """TC-E2E-2: with Nearest elevator R2 (9.85, floor 0 to 12) rides E1: pickup 39.33, drop-off 62.70."""
+    run_with_standin("tcp", helpers.example_config(), [R1, R2], tmp_path)
+    rows = helpers.read_csv(tmp_path / recording.OUTPUT_FILE)
+    of_r2 = [(row["elevator_id"], row["event"], row["time_s"]) for row in rows if row["request_id"] == "R2"]
+    assert of_r2 == [("E1", "ASSIGN", "9.85"), ("E1", "PICKUP", "39.33"), ("E1", "DROPOFF", "62.70")]
+    of_r1 = [(row["elevator_id"], row["event"], row["time_s"]) for row in rows if row["request_id"] == "R1"]
+    assert of_r1 == [("E1", "ASSIGN", "3.10"), ("E1", "PICKUP", "5.10"), ("E1", "DROPOFF", "22.22")]
+
+
+def test_tc_e2e_3_round_trips_over_local_tcp_are_fast() -> None:
+    """TC-E2E-3: 200 request round trips through the link over local TCP: the worst is under 50 ms."""
+    best: list[float] = []
+    for _ in range(SPEED_ATTEMPTS):
+        took: list[float] = []
+        with link.launch_standin("tcp") as standin:
+            allocator = link.WireAllocator(standin.transport)
+            allocator.configure(helpers.example_config())
+            for number in range(ROUND_TRIPS):
+                request = Request(f"R{number}", float(number), 0, 7)
+                started = time.perf_counter()
+                answer = allocator.allocate(request)
+                took.append(time.perf_counter() - started)
+                assert answer == "E1"
+        if len(best) == 0 or max(took) < max(best):
+            best = took
+        if max(best) < WORST_ROUND_TRIP_S:
+            break
+    worst_ms = max(best) * 1000.0
+    median_ms = statistics.median(best) * 1000.0
+    print(f"{ROUND_TRIPS} round trips over local TCP: worst {worst_ms:.3f} ms, median {median_ms:.3f} ms")
+    assert len(best) == ROUND_TRIPS
+    assert max(best) < WORST_ROUND_TRIP_S
+
+
+@pytest.mark.parametrize("which", ["example", "random", "skipping"])
+def test_tc_e2e_4_stdio_and_tcp_write_the_same_bytes(tmp_path: Path, which: str) -> None:
+    """TC-E2E-4: the same run over --stdio and over TCP gives byte-identical files; the rules hold in them."""
+    if which == "example":
+        config = helpers.example_config(boarding_std_s=None)  # the example's own boarding std, 0.3 and 0.2
+        requests = list(DEMO_REQUESTS)
+    else:
+        config, requests = helpers.random_scenario(
+            7 if which == "random" else 101,
+            skip_floors=which == "skipping",
+            n_requests=40,
+            boarding_std_s=0.3,
+        )
+        assert helpers.has_skipping_elevator(config) == (which == "skipping")
+    for mode in link.MODES:
+        run_with_standin(mode, config, requests, tmp_path / mode)
+    for name in (*RUN_FILES, link.SESSION_FILE):
+        over_tcp = (tmp_path / "tcp" / name).read_bytes()
+        assert over_tcp == (tmp_path / "stdio" / name).read_bytes(), name
+        assert len(over_tcp) > 0
+    facts = helpers.check_run_files(tmp_path / "tcp", config, requests)  # PLAN M1 rows and check P4
+    assert facts.dropoffs == len(requests) and facts.stops >= len(requests)
+
+
+def test_tc_e2e_5_the_real_allocator_keeps_off_an_elevator_out_of_service(tmp_path: Path) -> None:
+    """TC-E2E-5: with E2 out of service the stand-in gives a request near E2 to E1 (the `service` message)."""
+    near_e2 = Request("R1", 3.1, 12, 0)  # E2 stands at floor 10, E1 at floor 0
+    result = run_with_standin("tcp", helpers.example_config(), [near_e2], tmp_path / "all")
+    assert result.passengers[0].elevator == "E2"
+    settings = engine.RunSettings(method=NEAREST, out_of_service=("E2",))
+    result = run_with_standin("tcp", helpers.example_config(), [near_e2], tmp_path / "out", settings)
+    assert result.passengers[0].elevator == "E1"
+    rows = helpers.read_csv(tmp_path / "out" / recording.OUTPUT_FILE)
+    assert len(rows) == 3 and all(row["elevator_id"] == "E1" for row in rows)
+
+
+# ---------------------------------------------------------------------------
+# TESTS: an allocator that answers wrongly, or not at all
+# ---------------------------------------------------------------------------
+
+
+def test_tc_e2e_6_a_wrong_elevator_is_caught() -> None:
+    """TC-E2E-6: an answer that names no elevator, or one that does not stop at the floor, ends the run."""
+    config = helpers.example_config()
+    with pytest.raises(engine.RunError, match='request "R1" with "E9", but there is no such elevator'):
+        engine.run(config, [R1], engine.RunSettings(), scripted(lambda body: "E9"))
+    from_floor_3 = Request("R1", 3.1, 3, 0)  # E2 does not stop at floor 3
+    with pytest.raises(engine.RunError, match='"E2", but that elevator does not stop at floor 3'):
+        engine.run(config, [from_floor_3], engine.RunSettings(), scripted(lambda body: "E2"))
+    result = engine.run(
+        config, [R1], engine.RunSettings(), scripted(lambda body: "E1")
+    )  # the fake can be right
+    assert result.passengers[0].elevator == "E1"
+
+
+def test_tc_e2e_7_an_elevator_out_of_service_is_caught() -> None:
+    """TC-E2E-7: an answer that names an elevator the scenario took out of service ends the run."""
+    settings = engine.RunSettings(out_of_service=("E2",))
+    request = Request("R1", 3.1, 12, 0)
+    with pytest.raises(engine.RunError, match='"E2", but that elevator is out of service'):
+        engine.run(helpers.example_config(), [request], settings, scripted(lambda body: "E2"))
+
+
+def test_tc_e2e_8_an_allocator_that_never_answers_ends_the_run(tmp_path: Path) -> None:
+    """TC-E2E-8: silence ends the run with a clear message, in time, and the files so far are kept."""
+    deaf_to_r2 = scripted(lambda body: None if body["request_id"] == "R2" else "E1")
+    with pytest.raises(engine.RunError, match='request "R2" at 9.85 s: no answer within 5 s') as caught:
+        engine.run(helpers.example_config(), [R1, R2], engine.RunSettings(), deaf_to_r2)
+    assert caught.value.recording is not None
+    caught.value.recording.save(tmp_path)
+    rows = helpers.read_csv(tmp_path / recording.OUTPUT_FILE)
+    assert [(row["request_id"], row["event"]) for row in rows] == [("R1", "ASSIGN"), ("R1", "PICKUP")]
+
+    listener = socket.socket(
+        socket.AF_INET, socket.SOCK_STREAM
+    )  # a real peer that takes the line and says nothing
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(1)
+    release = threading.Event()
+
+    def hold() -> None:
+        """Takes the one client and keeps the connection open, silent, until the test is over."""
+        client, _ = listener.accept()
+        release.wait(30.0)
+        client.close()
+
+    thread = threading.Thread(target=hold, daemon=True)
+    thread.start()
+    transport = link.TcpTransport("127.0.0.1", listener.getsockname()[1])
+    silent = link.WireAllocator(transport, timeout_s=SHORT_WAIT_S)
+    started = time.monotonic()
+    try:
+        with pytest.raises(engine.RunError, match="failed on the config: no answer within 0.3 s"):
+            engine.run(helpers.example_config(), [R1], engine.RunSettings(), silent)
+        assert SHORT_WAIT_S - 0.05 <= time.monotonic() - started < link.WAIT_FOR_ANSWER_S
+    finally:
+        silent.close()
+        release.set()
+        thread.join(timeout=10.0)
+        listener.close()
+
+
+# ---------------------------------------------------------------------------
+# TESTS: the command line, as its own process
+# ---------------------------------------------------------------------------
+
+
+def test_tc_e2e_9_demo_command_runs_and_names_its_allocator(tmp_path: Path) -> None:
+    """TC-E2E-9: `python -m sim demo --no-browser`: exit code 0, a result table, the files, run-info.json."""
+    done = sim_command(["demo", "--no-browser", "--out", str(tmp_path)])
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Traceback" not in done.stdout + done.stderr
+    assert table_row(done.stdout, "request") == ["request", "elevator", "pickup", "drop-off", "total"]
+    for request in DEMO_REQUESTS:
+        cells = table_row(done.stdout, request.request_id)
+        assert len(cells) == 5 and cells[1] in ("E1", "E2")
+        assert float(cells[4]) == pytest.approx(float(cells[3]) - request.time_s, abs=0.011)
+    folder = tmp_path / DEMO_NAME / NEAREST
+    for name in RUN_FILES:
+        assert (folder / name).stat().st_size > 0, name
+    config = contract_io.load_config(REPO_ROOT / "contract" / "example.config.json")
+    facts = helpers.check_run_files(folder, config, list(DEMO_REQUESTS))
+    assert facts.dropoffs == len(DEMO_REQUESTS)
+    info = json.loads((tmp_path / RUN_INFO_FILE).read_text(encoding="utf-8"))
+    assert info["command"] == "demo"
+    assert info["python"]["version"] == platform.python_version()
+    assert info["allocator"]["kind"] == "c_standin"
+    assert info["allocator"]["info"]["build"] == "pc"
+    assert info["compiler"] in info["allocator"]["why"] and info["compiler"] != ""
+    assert info["build_s"] >= 0.0 and info["seconds"] > 0.0
+    assert info["runs"] == [{"scenario": DEMO_NAME, "method": NEAREST, "folder": f"{DEMO_NAME}/{NEAREST}"}]
+    saved = json.loads((folder / recording.RECORDING_FILE).read_text(encoding="utf-8"))
+    assert saved["allocator"]["kind"] == "c_standin" and saved["allocator"]["why"] == info["allocator"]["why"]
+    assert saved["scenario"]["name"] == DEMO_NAME and saved["method"] == NEAREST
+    assert not (tmp_path / RUN_LOG_FILE).exists()
+
+
+def test_tc_e2e_10_run_command_gives_the_contract_example(tmp_path: Path) -> None:
+    """TC-E2E-10: `python -m sim run` with files and the stand-in: exit code 0, the example's output.csv."""
+    out = tmp_path / "out"
+    scenario = write_scenario(tmp_path, [R1])
+    done = sim_command(["run", *scenario, "--method", NEAREST, "--allocator", "standin", "--out", str(out)])
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert (out / recording.OUTPUT_FILE).read_text(encoding="utf-8") == EXAMPLE_OUTPUT
+    assert table_row(done.stdout, "R1") == ["R1", "E1", "5.10", "22.22", "19.12"]
+    for name in RUN_FILES:
+        assert (out / name).exists(), name
+    assert not (out / link.SESSION_FILE).exists()  # the wire log is written only when asked for
+    info = json.loads((out / RUN_INFO_FILE).read_text(encoding="utf-8"))
+    assert (info["command"], info["allocator"]["kind"]) == ("run", "c_standin")
+    assert info["allocator"]["info"]["method"] == NEAREST
+
+    logged = tmp_path / "logged"
+    done = sim_command(["run", *scenario, "--allocator", "standin", "--out", str(logged), "--wire-log"])
+    assert done.returncode == 0, done.stdout + done.stderr  # --method may be left out: Nearest elevator
+    rows = [json.loads(row) for row in (logged / link.SESSION_FILE).read_text(encoding="utf-8").splitlines()]
+    assert rows[0]["direction"] == "sent" and json.loads(rows[0]["text"])["type"] == "config"
+    assert rows[1] == {"direction": "received", "text": '{"type":"ack","body":{}}'}
+    assert (logged / recording.OUTPUT_FILE).read_bytes() == (out / recording.OUTPUT_FILE).read_bytes()
+
+
+def test_tc_e2e_11_run_command_talks_to_an_allocator_at_a_tcp_address(tmp_path: Path) -> None:
+    """TC-E2E-11: `--allocator tcp://HOST:PORT` reaches a stand-in that somebody else started."""
+    sources = [link.STANDIN_SOURCE, *sorted(link.CORE_DIR.glob("*.c"))]
+    binary = c_build.build(sources, "standin", include_dirs=[link.CORE_DIR], libs=c_build.SOCKET_LIBS).output
+    server = subprocess.Popen([str(binary), "--port", "0"], stdout=subprocess.PIPE)
+    try:
+        assert server.stdout is not None
+        first_line = server.stdout.readline().split()
+        assert first_line[:1] == [b"PORT"], first_line
+        address = f"tcp://127.0.0.1:{int(first_line[1])}"
+        out = tmp_path / "out"
+        done = sim_command(
+            ["run", *write_scenario(tmp_path, [R1, R2]), "--allocator", address, "--out", str(out)]
+        )
+        assert done.returncode == 0, done.stdout + done.stderr
+        assert table_row(done.stdout, "R2") == ["R2", "E1", "39.33", "62.70", "52.85"]
+        info = json.loads((out / RUN_INFO_FILE).read_text(encoding="utf-8"))
+        assert info["allocator"]["kind"] == "tcp" and "127.0.0.1" in info["allocator"]["why"]
+        assert info["compiler"] is None and info["build_s"] is None
+        assert server.wait(timeout=link.WAIT_FOR_ANSWER_S) == 0  # the command closed its connection
+    finally:
+        if server.poll() is None:
+            server.kill()
+            server.wait()
+        if server.stdout is not None:
+            server.stdout.close()
+
+
+def test_tc_e2e_12_a_failed_command_prints_three_plain_lines(tmp_path: Path) -> None:
+    """TC-E2E-12: any failure: exit code 1, three plain lines, and the traceback only in run-log.txt."""
+    scenario = write_scenario(tmp_path, [R1])
+    unused = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    unused.bind(("127.0.0.1", 0))
+    nobody = f"tcp://127.0.0.1:{unused.getsockname()[1]}"
+    unused.close()  # nobody listens there now
+    broken_rows = tmp_path / "broken.csv"
+    broken_rows.write_text("request_id,time_s,src,dst\nR1,soon,0,7\n", encoding="utf-8")
+    missing = ["--config", str(tmp_path / "no_such.config.json"), "--requests", scenario[3]]
+    cases: list[tuple[str, list[str], str]] = [
+        ("missing", ["run", *missing, "--allocator", "standin"], "no_such.config.json"),
+        ("rows", ["run", *scenario[:2], "--requests", str(broken_rows), "--allocator", "standin"], "line 2"),
+        ("method", ["run", *scenario, "--allocator", "standin", "--method", "least_added_time"], "method"),
+        ("nobody", ["run", *scenario, "--allocator", nobody], "no allocator answers at 127.0.0.1"),
+        ("pigeon", ["run", *scenario, "--allocator", "pigeon"], '"pigeon"'),
+    ]
+    for name, arguments, words in cases:
+        out = tmp_path / name
+        done = sim_command([*arguments, "--out", str(out)])
+        assert_three_plain_lines(done, out, words)
+        assert not (out / RUN_INFO_FILE).exists(), name
+
+
+def test_tc_e2e_13_wrong_words_on_the_command_line_fail_plainly(tmp_path: Path) -> None:
+    """TC-E2E-13: a missing argument or an unknown command: three plain lines too, never a traceback."""
+    for arguments, words in ((["run", "--allocator", "standin"], "--config"), (["fly"], "fly"), ([], "demo")):
+        done = sim_command([*arguments, "--out", str(tmp_path)] if arguments[:1] == ["run"] else arguments)
+        assert done.returncode == 1, done.stdout + done.stderr
+        assert "Traceback" not in done.stdout + done.stderr
+        lines = done.stdout.splitlines()
+        assert len(lines) == 3 and words in lines[0], done.stdout
+        assert lines[1].startswith("What to do: ") and lines[2].startswith("Details: ")
+
+
+def test_tc_e2e_14_a_run_that_stops_keeps_its_files(tmp_path: Path) -> None:
+    """TC-E2E-14: the allocator refuses the second request (a backslash in its id): the files so far stay."""
+    out = tmp_path / "out"
+    scenario = write_scenario(tmp_path, [R1, Request(BAD_ID, 9.85, 0, 12)])
+    done = sim_command(["run", *scenario, "--allocator", "standin", "--out", str(out), "--wire-log"])
+    assert_three_plain_lines(done, out, f'request "{BAD_ID}" at 9.85 s')
+    rows = helpers.read_csv(out / recording.OUTPUT_FILE)
+    assert [(row["request_id"], row["event"]) for row in rows] == [("R1", "ASSIGN"), ("R1", "PICKUP")]
+    for name in (*RUN_FILES, link.SESSION_FILE):
+        assert (out / name).exists(), name
+    last = (out / link.SESSION_FILE).read_text(encoding="utf-8").splitlines()[-1]
+    assert json.loads(json.loads(last)["text"])["type"] == "error"
+    assert re.search(r"stopped|refused|error", done.stdout.splitlines()[0])

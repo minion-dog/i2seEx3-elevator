@@ -19,7 +19,11 @@ from tools import setup_env
 # ---------------------------------------------------------------------------
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-STARTERS = {"Setup.bat": "setup.sh", "Run Tests.bat": "run_tests.sh"}  # each .bat and its Linux twin
+STARTERS = {  # each .bat and its Linux twin
+    "Setup.bat": "setup.sh",
+    "Run Tests.bat": "run_tests.sh",
+    "Run Demo.bat": "run_demo.sh",
+}
 MAX_COMMAND_LINES = 30  # a starter stays short: the logic lives in Python
 MAX_PATH_CHARS = 100  # longer paths break on Windows PCs without long-path support
 RESERVED_NAMES = {"con", "prn", "aux", "nul", "com1", "com2", "com3", "lpt1", "lpt2", "lpt3"}

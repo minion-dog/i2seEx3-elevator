@@ -10,11 +10,37 @@ What is done, what is next, and what was decided on the way. Newest entry first.
 | Phase 0: plan v1.3, build spec, hardened build helper | pushed (`3d2c0c6`) |
 | Starters by the written rules, private Python, Windows CI from the real ZIP | pushed (`90e1526`), green on Linux and on three Windows paths |
 | Hebrew spec synced to plan v1.3; stored prototype answers; firmware size check | pushed (`8889d18`), green |
-| M1 Thin slice | restarted after the cut-off (entry 3) |
-| M3, first step: three looks as stills | restarted after the cut-off (entry 3) |
+| M1 Thin slice | built, reviewed, integrated (entry 4) |
+| M3, first step: three looks as stills | done: look A, the section drawing, picked by the panel (`docs/looks/`) |
+| M2a One set of rules | next |
 | M2a, M2b, hand-in skeleton, the rest of M3, M4, M5, stand-outs | not started |
 
 Open for Maor at the end (never claimed before he did them): a real double-click of `Run Demo.bat` on his PC; his read of the Hebrew files; the by-hand sheet; the board; the 3 clicks for the live link; the defence questions with Noam.
+
+## 2 Dec 2026, entry 4: M1 is built, reviewed and integrated
+
+**What M1 is.** The simulator (motion, the elevator rules, the engine, the recording, the link, the command line) and the C allocator with Nearest elevator (the strict JSON reader, the line reader, the protocol with rules V1 to V12, the PC stand-in over TCP and over standard input and output), joined end to end. `Run Demo.bat` runs the contract's example building with the C stand-in and prints a result table; `out/run-info.json` names the allocator that answered.
+
+**How it was built.** Five builders (motion, model and contract adapter; the elevator rules; the engine and the recording; the C lane; the join), two of them cut off by the usage limit and continued from their files. Then two reviewers (the rules; the C code) and one fix agent per lane. The test reviewer of the first plan was dropped to save the allowance; the integrator's run of every gate takes its place.
+
+**What the reviewers found, and what was done:**
+
+| Finding | Done |
+|---|---|
+| The engine's event guard stopped a legitimate run | Each elevator counts its events from its last new passenger (D41) |
+| The left-behind guard "in all" would stop real overload runs | Per passenger (D41) |
+| A retry id could pass the 31-byte limit and stop the run | The loader refuses such an id before the run (D42) |
+| The C reader refused every escape, also in a building's name | Escapes are allowed in texts that are only checked and dropped; ids and enum words stay strict (V7) |
+| Bytes that are not UTF-8 were echoed back | Every string must be UTF-8 (V1); stored bad lines in `tests/vectors/bad_utf8.jsonl` |
+| A reply that did not fit the buffer came after the state had changed | Refused before any change |
+| The stand-in died by a signal when a client hung up | It ignores that signal and ends with exit code 1 |
+| The open-trips limit (512) was reported but not enforced | Open until M2a, which stores the trips (a strict expected failure, TC-ALC-6) |
+| A leg that starts within `BRAKE_SLACK` of its stop passes it by up to 1e-7 floors | Written into the spec (D43); no visible effect |
+| Two test runs building the same C program at once could run a half-written file | `tools/c_build.py` writes a private file and renames it |
+
+**Checks, as run by the integrator before the push:** `python tools/test_report.py --no-save` GREEN (450 tests pass, 1 expected failure); the same with `EX3_SANITIZE=1` GREEN; ruff and mypy clean; contract hashes equal; 0 right-to-left problems; code lines sim/ 1,837 of 2,400, C core and host 2,105 of 3,000 (D39); `./run_demo.sh` exits 0 and writes `run-info.json`. The firmware links for ESP32, S3 and C3 with 107,664 bytes of static memory on the classic ESP32 (run `46764925718`, budget 118,000).
+
+**Not done in M1, on purpose:** the demo ladder's twin fallback and its known-answer self-check (they need the twin, M2a); the page (M3); the second method (M2b).
 
 ## 1 Dec 2026, entry 3: cut off by the usage limit, restarted leaner
 
@@ -29,6 +55,8 @@ Open for Maor at the end (never claimed before he did them): a real double-click
 - Two reviewers per milestone instead of three, and the second look after the fixes is the integrator's own run of every gate.
 - A scheduled check-in wakes this session a few minutes after each expected reset of the allowance (the first: 03:06 UTC on 2 Dec), so that the build goes on without Maor having to write "continue". Each check-in schedules the next one.
 - Workflows that can be resumed: M1 `wf_fcc8dcef-a27`, the looks `wf_56d3642c-d8a` (script files under the session's `workflows/scripts/` folder). Drafted and not started: M2a, the M2b traffic step, M3 page, M4 board (in the session's scratchpad folder `wf/`).
+
+**Unfinished work is backed up.** Asked on 1 Dec, Maor answered "yes": a snapshot of unfinished work is pushed to the side branch `claude/coursework-plan-review-tpypz2` on GitHub, marked "work in progress", with `[skip ci]`, scanned for keys first, never to `main` (decision D38). `main` gets only checked commits, built from the checked files.
 
 **Two changes to the spec, found by the first Python builder and by the C builder:**
 

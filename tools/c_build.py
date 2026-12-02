@@ -33,6 +33,9 @@ SOCKET_LIBS: tuple[str, ...] = (
 
 BASE_FLAGS = ["-std=c99", "-O1"]  # one language level and one optimisation level for every compiler
 NUMBER_FLAGS = ["-ffp-contract=off"]  # same floating-point results on the PC and on the chip (PLAN section 3)
+# Microsoft's C headers call strcpy, sprintf and the like "unsafe"; under -Werror that note would stop a
+# build that is plain C99. Only clang with those headers is affected (zig and MinGW gcc bring their own).
+WINDOWS_FLAGS = ["-D_CRT_SECURE_NO_WARNINGS"] if IS_WINDOWS else []
 STRICT_FLAGS = ["-Wall", "-Wextra", "-Wpedantic", "-Werror", "-Wdouble-promotion", "-Wfloat-conversion"]
 FRAME_FLAG = "-Wframe-larger-than=512"  # no big arrays on the stack: the chip's stack is 8 KB (D18)
 SANITIZER_FLAGS = [
@@ -182,7 +185,7 @@ def _flags(strict: bool, sanitize: bool, include_dirs: Sequence[Path], defines: 
     strict: add the warnings and make them errors. sanitize: add the sanitizers.
     include_dirs: folders for #include. defines: names for -D.
     """
-    flags = [*BASE_FLAGS, *NUMBER_FLAGS]
+    flags = [*BASE_FLAGS, *NUMBER_FLAGS, *WINDOWS_FLAGS]
     if strict:
         flags += STRICT_FLAGS
         if not sanitize:
@@ -251,7 +254,16 @@ def _compile(
         ZIG_GLOBAL_CACHE_DIR=str(cache_dir),
         ZIG_LOCAL_CACHE_DIR=str(cache_dir),
     )
-    command = [*compiler.command, *flags, *[_relative(source) for source in sources], "-o", _relative(output)]
+    # The compiler writes a private file first, which is then renamed: two test runs that build the same
+    # program at the same moment never run a half-written file.
+    partial = output.with_name(f"{output.stem}.part{os.getpid()}{output.suffix}")
+    command = [
+        *compiler.command,
+        *flags,
+        *[_relative(source) for source in sources],
+        "-o",
+        _relative(partial),
+    ]
     command += ["-l" + lib for lib in libs]
     try:
         done = subprocess.run(
@@ -265,12 +277,21 @@ def _compile(
             check=False,
         )
     except subprocess.TimeoutExpired:
+        partial.unlink(missing_ok=True)
         return f"gave no result within {timeout_s:g} s"
     except OSError as error:
         return f"could not be started ({error})"
-    if done.returncode == 0 and output.exists():
-        return None
-    return (done.stderr or done.stdout).strip() or f"exit code {done.returncode}"
+    if done.returncode != 0 or not partial.exists():
+        partial.unlink(missing_ok=True)
+        return (done.stderr or done.stdout).strip() or f"exit code {done.returncode}"
+    try:
+        os.replace(partial, output)
+    except OSError:
+        # Windows will not replace a program that is running; then another run already built it.
+        partial.unlink(missing_ok=True)
+        if not output.exists():
+            return "the built program could not be put in place"
+    return None
 
 
 def _relative(path: Path) -> str:
