@@ -8,8 +8,11 @@
         this PC builds it within 25 s and it proves itself (it prints its port within 5 s and gives every
         stored reply of the sessions in tests/vectors/streams/); otherwise the Python twin, as its own
         process. The console and run-info.json say which one answered and why, in one plain sentence.
-        Then it builds the race page DIR/demo.html (sim/page.py: these runs, DIR/comparison.json when it
-        is there, DIR/run-info.json) and opens it in the browser, unless --no-browser.
+        Then, through the same allocator, it compares both methods on the whole comparison set (what
+        `compare` does: one line says so first), prints the verdict and writes DIR/comparison.json, so
+        the page never shows an empty comparison. Then it builds the race page DIR/demo.html
+        (sim/page.py: these runs, DIR/comparison.json, DIR/run-info.json) and opens it in the browser,
+        unless --no-browser.
     python -m sim page [--publish] [--out DIR]
         rebuilds DIR/demo.html from the recordings in DIR (in the order of DIR/run-info.json), with
         DIR/comparison.json and DIR/run-info.json; --publish also writes the recorded copy
@@ -102,6 +105,8 @@ DEMO_SET = (  # the demo set of BUILD_SPEC section 9, in its order; each is a sc
     "tower_outage",
     "tower_overload",
 )
+COMPARE_ABOUT_S = 15  # seconds the demo's comparison takes with the C stand-in (12 s on the build PC)
+COMPARE_ABOUT_TWIN_S = 30  # the same with the Python twin, which answers more slowly (27 s on the build PC)
 GENERATE_LOAD = 10.0  # `generate`: requests per elevator per 5 minutes when no mean gap is named (D50)
 TABLE_HEADER = ("request", "elevator", "pickup", "drop-off", "total")  # the columns of the result table
 CELL_WIDTH = 10  # characters per column of the result table
@@ -408,7 +413,9 @@ def _run(arguments: argparse.Namespace, started: float) -> None:
 
 def _demo(out: Path, started: float, browse: bool) -> None:
     """Runs `demo`: every scenario of DEMO_SET with both methods and `explain`, through one allocator of
-    the ladder; prints one table per scenario, writes the files and run-info.json, then the race page.
+    the ladder; prints one table per scenario; then compares both methods on the whole comparison set
+    through the same allocator (as `compare` does) and prints its verdict; writes the files,
+    comparison.json and run-info.json, then the race page.
 
     out: the output folder. started: when the command began, monotonic seconds.
     browse: True opens the page in the browser (a file:// address).
@@ -421,20 +428,25 @@ def _demo(out: Path, started: float, browse: bool) -> None:
             settings = scenario.run_settings(loaded, method)
             settings.ask_explain = True
             jobs.append(Job(name, method, out / name / method, loaded.config, loaded.requests, settings))
+    chosen = scenario.load_comparison_set()
     opened = _open(LADDER, None)
     print(f"Allocator: {opened.why}")
     done: list[tuple[Job, Recording]] = []
     try:
         for job in jobs:
             done.append((job, _run_one(job, opened)))
+        for index in range(0, len(done), len(METHODS)):  # each scenario's runs follow each other
+            for line in _demo_lines(done[index : index + len(METHODS)]):
+                print(line)
+        about_s = COMPARE_ABOUT_S if opened.kind == KIND_C else COMPARE_ABOUT_TWIN_S
+        said = f"Comparing both methods on the {len(chosen)} scenarios of the comparison set"
+        print(f"{said}, about {about_s} s ...", flush=True)  # flushed: the person sees why the demo waits
+        table = _compare_on(opened, chosen)
     finally:
         _close(opened)
     _check_ended(opened)
-    for index in range(
-        0, len(done), len(METHODS)
-    ):  # each scenario's runs follow each other, in METHODS order
-        for line in _demo_lines(done[index : index + len(METHODS)]):
-            print(line)
+    metrics.write_comparison(out / metrics.COMPARISON_FILE, table)
+    print(metrics.comparison_lines(table)[-1])  # the verdict; the page shows the whole table
     print(f"Files: {out} ({time.monotonic() - started:.1f} s)")
     _write_run_info("demo", out, opened, done, started)
     made = _write_page(out, [result for _job, result in done])
@@ -490,22 +502,32 @@ def _compare(out: Path, quick: bool, started: float) -> None:
         chosen = [item for item in chosen if item.traffic is not None and item.traffic.seed == first.seed]
     opened = _open(LADDER, None)
     print(f"Allocator: {opened.why}")
-    runs: list[metrics.RunResult] = []
     try:
-        for loaded in chosen:
-            for method in METHODS:
-                settings = scenario.run_settings(loaded, method)
-                result = engine.run(loaded.config, loaded.requests, settings, opened.allocator)
-                runs.append(metrics.result_of(loaded, result))
+        table = _compare_on(opened, chosen)
     finally:
         _close(opened)
     _check_ended(opened)
-    table = metrics.compare(runs, LEAST)
     path = out / metrics.COMPARISON_FILE
     metrics.write_comparison(path, table)
     for line in metrics.comparison_lines(table):
         print(line)
     print(f"Files: {path} ({time.monotonic() - started:.1f} s)")
+
+
+def _compare_on(opened: Opened, chosen: list[scenario.Scenario]) -> dict[str, Any]:
+    """Runs both methods on every scenario given, through an open allocator, and returns the comparison
+    table of sim/metrics.py (the best method: LEAST). Shared by `compare` and `demo`.
+
+    opened: the allocator; it stays open. chosen: the scenarios, in the comparison set's order.
+    Raises engine.RunError and link.LinkError when a run stops.
+    """
+    runs: list[metrics.RunResult] = []
+    for loaded in chosen:
+        for method in METHODS:
+            settings = scenario.run_settings(loaded, method)
+            result = engine.run(loaded.config, loaded.requests, settings, opened.allocator)
+            runs.append(metrics.result_of(loaded, result))
+    return metrics.compare(runs, LEAST)
 
 
 def _generate(arguments: argparse.Namespace) -> None:

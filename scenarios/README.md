@@ -7,7 +7,7 @@
 
 | Building | Why it exists |
 |---|---|
-| `byhand_4_floors` | Round numbers and no randomness: every time can be checked with a calculator (the by-hand sheet) |
+| `byhand_4_floors` | Round numbers and no randomness: every time can be checked with a calculator, and the two methods choose differently (the by-hand sheet) |
 | `video_4_floors` | The teacher: make the video with 4 floors |
 | `check_7_floors` | The teacher: check the logic by eye on a building of 7 floors |
 | `ariel_tower` | The class contract's example: 23 floors, 2 elevators, one of them skips floors |
@@ -50,7 +50,7 @@ Within a kind, every trip (src, dst) that an elevator in service connects is equ
 
 | Scenario | Building | Requests | What it shows |
 |---|---|---|---|
-| `byhand_4_floors` | `byhand_4_floors` | 3, stored | The by-hand sheet: every time is a round number (below) |
+| `byhand_4_floors` | `byhand_4_floors` | 3, stored | The by-hand sheet: every time is a round number, and R3 rides E2 with Nearest elevator but E1 with Least added time, which lowers the mean total time from 14.5 s to 13.17 s (below) |
 | `video_4_floors` | `video_4_floors` | 12 in 86 s, stored | The video: four single trips, then 7 people at the lobby within 2.4 s for elevators of 6. With Nearest elevator all 7 go to one elevator: one is left behind and asks again. Least added time spreads them over both elevators, so nobody is left behind (`tests/test_scenario.py`, TC-GEN-37) |
 | `check_7_floors` | `check_7_floors` | 25 in 138 s, stored | A check by eye. Made once by the generator: profile `mixed`, 25 requests, mean gap 8 s, entry share 0.85, seed 7 (`tests/test_generator.py` makes it again and compares) |
 | `office_morning` | `ariel_tower` | 200, `morning_up` | Morning rush |
@@ -68,18 +68,20 @@ Loads, in requests per elevator in service per 5 minutes (`generator.mean_gap_fo
 
 ## The by-hand sheet: `byhand_4_floors`
 
-The building: floors 0 to 3; E1 stands at 0, E2 at 3. Both: top speed 1 floor/s, acceleration 1 floor/s², doors open in 2 s and close in 2 s, each passenger 1 s through the door (std 0). A trip of d floors from rest to rest takes d + 1 seconds (1 s to speed up over half a floor, d - 1 floors at full speed, 1 s to brake).
+The building: floors 0 to 3; E1 stands at 0, E2 at 3. Both: top speed 1 floor/s, acceleration 1 floor/s², doors open in 2 s and close in 2 s, each passenger 1 s through the door (std 0). A trip of d floors from rest to rest takes d + 1 seconds (1 s to speed up over half a floor, d - 1 floors at full speed, 1 s to brake). `docs/07_BY_HAND.md` derives every number below in Hebrew, step by step.
 
-| Request | Time | From | To | Elevator (Nearest elevator) | PICKUP | DROPOFF | Total |
-|---|---|---|---|---|---|---|---|
-| R1 | 1.00 | 0 | 3 | E1: it stands at floor 0 | 3.00 | 18.00 | 17.00 |
-| R2 | 2.00 | 3 | 0 | E2: it stands at floor 3 | 4.00 | 13.00 | 11.00 |
-| R3 | 6.50 | 1 | 3 | E1: it passes floor 1 on its way up | 10.00 | 18.00 | 11.50 |
+| Request | Time | From | To | Nearest elevator: elevator, PICKUP, DROPOFF, total | Least added time: elevator, PICKUP, DROPOFF, total |
+|---|---|---|---|---|---|
+| R1 | 1.00 | 0 | 3 | E1 (it stands at floor 0), 3.00, 12.00, 11.00 | E1, 3.00, 18.00, 17.00 |
+| R2 | 2.00 | 3 | 0 | E2 (it stands at floor 3), 4.00, 13.00, 11.00 | E2, 4.00, 13.00, 11.00 |
+| R3 | 6.50 | 2 | 3 | E2 (1 floor away), 21.00, 28.00, 21.50 | E1 (it passes floor 2 on its way up), 11.00, 18.00, 11.50 |
+| Mean total | | | | 14.50 | 13.17 |
 
-- Both elevators move. R3 waits for a passing elevator: at 6.50 E1 has just left floor 0 for floor 3 (it is at 0.125 floors, at 0.5 floors/s, and needs only 0.125 floors to brake), so floor 1 is still ahead. E1 reports floor 0 (1 floor from R3), E2 reports floor 3 (2 floors), so Nearest elevator picks E1.
-- E1: doors open at floor 0 from 1.00 to 3.00, R1 boards until 4.00, doors close until 6.00. It leaves for floor 3 at 6.00, takes the new stop at floor 1 and stands there at 8.00 (the same as a 1-floor trip from 6.00: 2 s). Doors open until 10.00, R3 boards until 11.00, doors close until 13.00. Floor 1 to 3 is 2 floors: 3 s, so it stands at floor 3 at 16.00 and the doors are open at 18.00. R1 and R3 get out until 20.00, doors closed at 22.00, the end of the run.
-- E2: R2 asks at its own floor, so the doors open at once: open at 4.00, R2 boards until 5.00, doors closed at 7.00. Floor 3 to 0 is 3 floors: 4 s, so it stands at floor 0 at 11.00, doors open at 13.00, R2 out until 14.00, doors closed at 16.00.
-- `tests/test_scenario.py` (TC-GEN-10) runs this scenario with Nearest elevator and checks every one of these times, and the five stops.
+- Up to 6.50 both runs are the same. E1: doors open at floor 0 from 1.00 to 3.00, R1 boards until 4.00, doors close until 6.00, and it leaves for floor 3. E2: R2 asks at its own floor, so the doors open at once: open at 4.00, R2 boards until 5.00, doors closed at 7.00; floor 3 to 0 is 3 floors (4 s), so it stands at floor 0 at 11.00, doors open at 13.00, R2 out until 14.00, doors closed at 16.00.
+- R3 asks at 6.50 on floor 2, to go up. E1 is at 0.125 floors, at 0.5 floors/s (it needs only 0.125 floors to brake, so floor 2 is ahead); it reports floor 0, 2 floors from R3. E2 is closing its doors at floor 3 with R2 inside, going down; it reports floor 3, 1 floor from R3.
+- Nearest elevator picks E2, the nearer one. But E2 goes down with R2 and does not take R3, who wants up, on the way down: it reaches floor 0 first, then rides up 2 floors (3 s) from 16.00 to 19.00; doors open at 21.00, R3 boards until 22.00, doors closed at 24.00, 1 floor up (2 s) to 26.00, doors open at 28.00, R3 out until 29.00, doors closed at 31.00. E1 rides straight to floor 3 (6.00 to 10.00), doors open at 12.00, R1 out until 13.00, doors closed at 15.00.
+- Least added time asks both elevators' plans. E1: the new stop at floor 2 is reached at 9.00 (from 0.125 floors at 0.5 floors/s: 0.5 s to full speed, 1 floor at full speed, 1 s to brake), doors open until 11.00, R3 boards until 12.00, doors close until 14.00, 1 floor up to 16.00, doors open at 18.00, R1 and R3 out until 20.00, doors closed at 22.00. R3's own time 18.00 - 6.50 = 11.50, and R1 now arrives at 18.00 instead of 12.00: 6 s added, cost 17.50. E2: R3's own time 28.00 - 6.50 = 21.50, nothing added, cost 21.50. So E1: 6 s more for R1 save 10 s for R3.
+- `tests/test_scenario.py` (TC-GEN-10) runs this scenario with both methods and checks every one of these times and every stop (6 with Nearest elevator, 5 with Least added time). `tests/test_handin.py` (TC-DOC-24) checks the tables of the Hebrew sheet against a run.
 
 ## The comparison set: `comparison_set.json`
 
