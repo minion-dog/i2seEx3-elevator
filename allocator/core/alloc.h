@@ -143,7 +143,8 @@ typedef struct
  * One open trip: a passenger who was assigned and has not arrived yet (BUILD_SPEC 4.1 and 7).
  * M1 only reserves the memory, so that the budget of 72 KB is real from the first day. M2a fills the
  * records in and may reshape the fields; model.c checks at compile time that the record still fits
- * LIMIT_TRIP_BYTES.
+ * LIMIT_TRIP_BYTES. Because M1 stores no trip, it does not yet refuse a request beyond
+ * LIMIT_OPEN_TRIPS open trips (rule V12): M2a must, and TC-ALC-6 (tests/test_c_core.py) waits for it.
  */
 typedef struct
 {

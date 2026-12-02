@@ -33,6 +33,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 CORE_DIR = REPO_ROOT / "allocator" / "core"
 STANDIN_SOURCE = REPO_ROOT / "allocator" / "host" / "standin.c"
 BAD_LINES_FILE = REPO_ROOT / "tests" / "vectors" / "bad_lines.jsonl"
+BAD_UTF8_FILE = REPO_ROOT / "tests" / "vectors" / "bad_utf8.jsonl"  # lines whose bytes are not UTF-8
 EXAMPLE_CONFIG = REPO_ROOT / "contract" / "example.config.json"
 
 MODES = ("tcp", "stdio")  # the two ways the stand-in talks
@@ -47,6 +48,8 @@ MIN_ROWS_PER_RULE = 2  # every rule is covered more than once
 RULES = ("V1", "V2", "V3", "V4", "V5", "V6", "V7", "V8", "V9", "V10", "V11", "V12")
 RULE_MADE_BY_THE_TEST = "V8"  # a line that is too long is built here, not stored
 USAGE_EXIT_CODE = 2  # what the stand-in returns for wrong arguments
+BROKEN_EXIT_CODE = 1  # what the stand-in returns when the other side hangs up early
+HANG_UP_LINES = 3000  # info lines sent before hanging up: far more replies than a socket buffer holds
 ACK: dict[str, Any] = {"type": "ack", "body": {}}
 
 # ---------------------------------------------------------------------------
@@ -445,3 +448,79 @@ def test_tc_net_11_wrong_arguments_and_end_of_input(standin_binary: Path) -> Non
         assert done.stdout.count(b"\n") == expected_replies, (
             given
         )  # a last line without a newline is not a line
+
+
+def test_tc_net_40_config_with_escapes_in_the_texts_that_are_dropped(standin_binary: Path) -> None:
+    """TC-NET-40: name, address, timezone and notes may hold any JSON escape, as json.dumps writes them."""
+    texts = [
+        'Migdal "Ariel"',
+        "line1\nline2",
+        "C:\\x",
+        "Asia/Jerusalem\t",
+        "\u05de\u05d2\u05d3\u05dc",
+        "a/b\x00",
+    ]
+    config = json.loads(EXAMPLE_CONFIG.read_text(encoding="utf-8"))
+    for mode in MODES:
+        with running(standin_binary, mode) as standin:
+            for text in texts:
+                building = config["building"]
+                building["name"] = text
+                building["address"] = text
+                building["metadata"]["timezone"] = text
+                building["metadata"]["notes"] = text
+                for ensure_ascii in (True, False):
+                    line = json.dumps({"type": "config", "body": config}, ensure_ascii=ensure_ascii)
+                    assert standin.ask_json(line.encode("utf-8")) == ACK, f"{mode}: {line[:120]}"
+            expected = {"type": "response", "body": {"request_id": "R1", "elevator_id": "E1"}}
+            assert standin.ask_json(R1_LINE) == expected
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_tc_net_41_a_client_that_hangs_up_early_gives_exit_code_1(standin_binary: Path, mode: str) -> None:
+    """TC-NET-41: the other side hangs up while replies are still due: exit code 1, not a signal."""
+    lines = CONFIG_LINE + b"\n" + (INFO_LINE + b"\n") * HANG_UP_LINES
+    if mode == "tcp":
+        process = subprocess.Popen([str(standin_binary), "--port", "0"], stdout=subprocess.PIPE)
+        assert process.stdout is not None
+        port = int(process.stdout.readline().split()[1])
+        with socket.create_connection(("127.0.0.1", port), timeout=WAIT_FOR_ANSWER_S) as connection:
+            connection.sendall(lines)  # closed without reading a single reply
+    else:
+        process = subprocess.Popen(
+            [str(standin_binary), "--stdio"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+        )
+        assert process.stdin is not None and process.stdout is not None
+        process.stdout.close()  # nobody will ever read a reply
+        try:
+            process.stdin.write(lines)
+            process.stdin.close()
+        except BrokenPipeError:
+            pass  # the stand-in already ended, as it should
+    try:
+        exit_code = process.wait(timeout=WAIT_FOR_ANSWER_S)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+    assert exit_code == BROKEN_EXIT_CODE, f"{mode}: exit code {exit_code}"
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_tc_net_42_lines_that_are_not_utf8_are_refused(standin_binary: Path, mode: str) -> None:
+    """TC-NET-42: every line of tests/vectors/bad_utf8.jsonl gets one error and changes nothing."""
+    rows = [json.loads(row) for row in BAD_UTF8_FILE.read_text(encoding="utf-8").splitlines()]
+    assert len(rows) >= MIN_ROWS_PER_RULE
+    with running(standin_binary, mode) as standin:
+        assert standin.ask_json(CONFIG_LINE) == ACK
+        assert json.loads(standin.ask(R1_LINE))["type"] == "response"
+        expected_probe = standin.ask(PROBE_LINE)
+        for row in rows:
+            assert list(row) == ["rule", "why", "hex", "needs_config"], row
+            line = bytes.fromhex(row["hex"])
+            with pytest.raises(UnicodeDecodeError):
+                line.decode("utf-8")
+            reply = standin.ask(line)
+            assert reply.decode("utf-8") != "", row["why"]  # the reply itself is always UTF-8
+            assert is_error(reply), f"{row['why']}: {reply!r}"
+            assert standin.ask(PROBE_LINE) == expected_probe, f"after {row['why']}"

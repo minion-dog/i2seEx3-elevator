@@ -7,10 +7,12 @@
  * The first problem it meets is kept as plain words in `error`; after that every call does nothing
  * and returns zero, so a caller can read a whole message and check `error` once at the end.
  *
- * What it refuses on purpose: a backslash or a byte below 0x20 inside a string (so a string is never
- * decoded: rule V7), a number that breaks the JSON number grammar (NaN, Infinity, 01, +1, .5),
- * a number outside the range the caller names (rules V4 and V5), words that are not spelled exactly
- * true, false or null (rule V6).
+ * What it refuses on purpose: a backslash in a string whose text is kept (an id, the message type, a
+ * name of ours), so such a string is never decoded (rule V7); a byte below 0x20 in any string, as JSON
+ * does; bytes that are not UTF-8 in any string (PLAN I1); a number that breaks the JSON number grammar
+ * (NaN, Infinity, 01, +1, .5), a number outside the range the caller names (rules V4 and V5), words
+ * that are not spelled exactly true, false or null (rule V6). A string whose text is dropped (the
+ * building's name, say) is stepped over with json_skip_string(), which takes every JSON escape.
  *
  * How to use: json_start(), then json_open(), json_next_key() or json_next_item(), the json_read_
  * functions, and json_finish() at the end. There is nothing to run; allocator/tests/test_json_reader.c
@@ -34,6 +36,7 @@ extern "C" {
 /* The problems the reader can meet, as the plain words that go into an `error` reply. */
 #define JSON_ERR_SYNTAX "not valid JSON, or not the kind of value that is expected"     /* rules V1, V2, V6 */
 #define JSON_ERR_STRING "a string holds a backslash or a control byte"                  /* rule V7 */
+#define JSON_ERR_UTF8 "a string holds bytes that are not UTF-8"                        /* PLAN I1 */
 #define JSON_ERR_WHOLE "a whole number is needed: no fraction and no exponent"          /* rule V4 */
 #define JSON_ERR_RANGE "a number is outside its allowed range"                          /* rules V4, V5 */
 #define JSON_ERR_LONG "a number has too many characters"                                /* rule V12 */
@@ -91,11 +94,21 @@ bool json_next_key(JsonReader *r, const char **key, size_t *key_length);
 bool json_next_item(JsonReader *r);
 
 /*
- * Reads a string. It is not copied and not decoded: the caller gets the bytes between the quotes.
+ * Reads a string whose text is kept: an id, the message type, a name of ours. It is not copied and not
+ * decoded: the caller gets the bytes between the quotes, so a backslash is refused (rule V7).
  * r: the reader. start: receives a pointer into the line.
  * Returns the number of bytes; 0 after a problem (an empty string also gives 0, without a problem).
  */
 size_t json_read_string(JsonReader *r, const char **start);
+
+/*
+ * Steps over a string whose text is not kept, checking it fully: it may hold any JSON escape
+ * (\" \\ \/ \b \f \n \r \t, or \u and four hex digits), which is checked and not decoded.
+ * r: the reader.
+ * Returns the number of bytes between the quotes, as they stand in the line; 0 after a problem
+ * (an empty string also gives 0, without a problem).
+ */
+size_t json_skip_string(JsonReader *r);
 
 /*
  * Reads a number that must lie in a range.

@@ -11,6 +11,7 @@
 /* PUBLIC                                                                    */
 /* ------------------------------------------------------------------------- */
 
+/* Makes a line reader empty (details in line_reader.h). */
 void line_reader_init(LineReader *reader)
 {
     reader->length = 0;
@@ -18,6 +19,7 @@ void line_reader_init(LineReader *reader)
     reader->skipping = false;
 }
 
+/* Takes one byte and tells whether a line is ready (details in line_reader.h). */
 LineEvent line_reader_push(LineReader *reader, char byte)
 {
     if (reader->given)                      /* the last line was handed out: this byte starts a new one */

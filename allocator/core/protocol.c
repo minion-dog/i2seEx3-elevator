@@ -31,7 +31,11 @@
 #define ACK_TEXT "{\"type\":\"ack\",\"body\":{}}"
 #define ERROR_HEAD "{\"type\":\"error\",\"body\":{\"message\":\""
 #define ERROR_TAIL "\"}}"
-#define REPLY_TOO_LONG ERROR_HEAD "reply too long" ERROR_TAIL "\n"  /* what a reply that does not fit becomes */
+#define WORDS_REPLY_TOO_LONG "reply too long"                    /* the reply does not fit the caller's buffer */
+#define REPLY_TOO_LONG ERROR_HEAD WORDS_REPLY_TOO_LONG ERROR_TAIL "\n"  /* what a reply that does not fit becomes */
+#define RESPONSE_HEAD "{\"type\":\"response\",\"body\":{\"request_id\":\""
+#define RESPONSE_MIDDLE "\",\"elevator_id\":\""
+#define RESPONSE_TAIL "\"}}"
 
 /* Our own problems, as the plain words that go into an `error` reply. None holds a quote or a backslash. */
 #define WORDS_LINE_TOO_LONG "line too long"                                             /* rule V8 */
@@ -66,30 +70,92 @@ static const char *const ERROR_WORDS[] = {
 
 /* The keys of every object that is read. Required keys come first; the enum names their places. */
 static const char *const ENVELOPE_KEYS[] = {"type", "body"};
-enum { ENVELOPE_TYPE, ENVELOPE_BODY };
+enum
+{
+    ENVELOPE_TYPE,
+    ENVELOPE_BODY
+};
 static const char *const CONFIG_KEYS[] = {"seed", "building"};
-enum { CONFIG_SEED, CONFIG_BUILDING };
+enum
+{
+    CONFIG_SEED,
+    CONFIG_BUILDING
+};
 static const char *const BUILDING_KEYS[] = {"name", "floors", "elevators", "address", "metadata"};
-enum { BUILDING_NAME, BUILDING_FLOORS, BUILDING_ELEVATORS, BUILDING_ADDRESS, BUILDING_METADATA };
+enum
+{
+    BUILDING_NAME,
+    BUILDING_FLOORS,
+    BUILDING_ELEVATORS,
+    BUILDING_ADDRESS,
+    BUILDING_METADATA
+};
 #define BUILDING_REQUIRED 3             /* name, floors and elevators */
 static const char *const METADATA_KEYS[] = {"building_type", "lobby_floor", "occupants", "timezone", "notes"};
-enum { METADATA_TYPE, METADATA_LOBBY, METADATA_OCCUPANTS, METADATA_TIMEZONE, METADATA_NOTES };
+enum
+{
+    METADATA_TYPE,
+    METADATA_LOBBY,
+    METADATA_OCCUPANTS,
+    METADATA_TIMEZONE,
+    METADATA_NOTES
+};
 static const char *const BUILDING_TYPES[] = {"office", "residential", "hotel", "hospital", "mixed"};
 static const char *const RANGE_KEYS[] = {"min", "max"};
-enum { RANGE_MIN, RANGE_MAX };
+enum
+{
+    RANGE_MIN,
+    RANGE_MAX
+};
 static const char *const ELEVATOR_KEYS[] = {
     "id",           "floors",       "initial_floor",          "max_weight_kg",              "max_persons",
     "door_open_s",  "door_close_s", "max_speed_floors_per_s", "acceleration_floors_per_s2", "boarding_time_s"};
-enum { EL_ID, EL_FLOORS, EL_INITIAL, EL_WEIGHT, EL_PERSONS, EL_OPEN, EL_CLOSE, EL_SPEED, EL_ACCEL, EL_BOARDING };
+enum
+{
+    EL_ID,
+    EL_FLOORS,
+    EL_INITIAL,
+    EL_WEIGHT,
+    EL_PERSONS,
+    EL_OPEN,
+    EL_CLOSE,
+    EL_SPEED,
+    EL_ACCEL,
+    EL_BOARDING
+};
 static const char *const BOARDING_KEYS[] = {"mean", "std", "min"};
-enum { BOARDING_MEAN, BOARDING_STD, BOARDING_MIN };
+enum
+{
+    BOARDING_MEAN,
+    BOARDING_STD,
+    BOARDING_MIN
+};
 static const char *const STATE_KEYS[] = {"elevator_id", "time_s", "floor", "queue", "persons", "load_kg"};
-enum { STATE_ELEVATOR, STATE_TIME, STATE_FLOOR, STATE_QUEUE, STATE_PERSONS, STATE_LOAD };
+enum
+{
+    STATE_ELEVATOR,
+    STATE_TIME,
+    STATE_FLOOR,
+    STATE_QUEUE,
+    STATE_PERSONS,
+    STATE_LOAD
+};
 #define STATE_REQUIRED 4                /* the contract makes persons and load_kg optional */
 static const char *const REQUEST_KEYS[] = {"request_id", "time_s", "src", "dst"};
-enum { REQUEST_ID, REQUEST_TIME, REQUEST_SRC, REQUEST_DST };
+enum
+{
+    REQUEST_ID,
+    REQUEST_TIME,
+    REQUEST_SRC,
+    REQUEST_DST
+};
 static const char *const SERVICE_KEYS[] = {"elevator_id", "time_s", "in_service"};
-enum { SERVICE_ELEVATOR, SERVICE_TIME, SERVICE_FLAG };
+enum
+{
+    SERVICE_ELEVATOR,
+    SERVICE_TIME,
+    SERVICE_FLAG
+};
 static const char *const METHOD_KEYS[] = {"name"};
 static const char *const METHOD_NAMES[] = {"nearest_elevator", "least_added_time"};    /* in AllocMethod order */
 
@@ -179,6 +245,34 @@ static size_t error_reply(Reply *reply, const char *words)
     put_text(reply, words);
     put_text(reply, ERROR_TAIL);
     return end_reply(reply);
+}
+
+/*
+ * Tells whether a reply of a given length still fits, its newline included. A handler that changes the
+ * allocator asks before the change, so that a change is never followed by a reply that does not fit.
+ * reply: the reply. count: the bytes still to come, without the newline.
+ */
+static bool has_room(const Reply *reply, size_t count)
+{
+    return count + 1 <= reply->cap - reply->length;
+}
+
+/*
+ * Returns the length in bytes of the longest elevator id of the building in use; 0 before a config.
+ * a: the allocator.
+ */
+static size_t longest_elevator_id(const Allocator *a)
+{
+    size_t longest = 0;
+    int i;
+
+    for (i = 0; i < a->config.elevator_count; i++)
+    {
+        size_t length = strlen(a->config.elevators[i].id);
+
+        longest = length > longest ? length : longest;
+    }
+    return longest;
 }
 
 /*
@@ -468,7 +562,7 @@ static void read_metadata(JsonReader *r, SimConfig *draft)
             read_int(r, PERSONS_MIN, PERSONS_MAX);
             break;
         default:
-            json_read_string(r, &text);         /* timezone and notes: any text */
+            json_skip_string(r);                /* timezone and notes: any text, escapes too */
             break;
         }
     }
@@ -480,7 +574,6 @@ static void read_metadata(JsonReader *r, SimConfig *draft)
  */
 static void read_building(JsonReader *r, SimConfig *draft)
 {
-    const char *text = NULL;
     unsigned seen = 0;
     int field;
 
@@ -490,7 +583,7 @@ static void read_building(JsonReader *r, SimConfig *draft)
         switch (field)
         {
         case BUILDING_NAME:
-            if (json_read_string(r, &text) == 0)
+            if (json_skip_string(r) == 0)       /* any text, escapes too; it is checked and dropped */
             {
                 json_fail(r, WORDS_NO_NAME);
             }
@@ -514,7 +607,7 @@ static void read_building(JsonReader *r, SimConfig *draft)
             }
             break;
         case BUILDING_ADDRESS:
-            json_read_string(r, &text);
+            json_skip_string(r);
             break;
         default:
             read_metadata(r, draft);
@@ -705,16 +798,21 @@ static const char *on_request(Allocator *a, JsonReader *r, Reply *reply)
     {
         return r->error;
     }
+    if (!has_room(reply, strlen(RESPONSE_HEAD RESPONSE_MIDDLE RESPONSE_TAIL) + strlen(rq.request_id)
+                             + longest_elevator_id(a)))
+    {
+        return WORDS_REPLY_TOO_LONG;        /* the elevator is not known yet: the longest id must fit */
+    }
     code = alloc_on_request(a, &rq, &chosen);
     if (code != ALLOC_OK)
     {
         return error_words(code);
     }
-    put_text(reply, "{\"type\":\"response\",\"body\":{\"request_id\":\"");
+    put_text(reply, RESPONSE_HEAD);
     put_text(reply, rq.request_id);
-    put_text(reply, "\",\"elevator_id\":\"");
+    put_text(reply, RESPONSE_MIDDLE);
     put_text(reply, a->config.elevators[chosen].id);
-    put_text(reply, "\"}}");
+    put_text(reply, RESPONSE_TAIL);
     return NULL;
 }
 
@@ -790,6 +888,10 @@ size_t protocol_handle_line(Allocator *a, const char *line, size_t line_len, cha
     reply.cap = out_cap;
     reply.length = 0;
     reply.cut = false;
+    if (!has_room(&reply, strlen(ACK_TEXT)))            /* the shortest reply there is: nothing is handled */
+    {
+        return error_reply(&reply, WORDS_REPLY_TOO_LONG);
+    }
     if (line_len >= LIMIT_LINE_BYTES)                   /* the limit counts the newline too (rule V8) */
     {
         return error_reply(&reply, WORDS_LINE_TOO_LONG);

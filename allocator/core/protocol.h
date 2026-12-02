@@ -33,8 +33,10 @@ extern "C" {
  * out: receives the reply, ended by a newline, with no zero byte behind it.
  * out_cap: the size of out in bytes; LIMIT_REPLY_BYTES holds every reply.
  * Returns the reply's length in bytes, never more than out_cap. A reply that does not fit becomes
- * a short error line; below PROTOCOL_SHORT_REPLY_BYTES even that line is cut off.
- * A line that gets an `error` reply has changed nothing in the allocator (BUILD_SPEC 8.3).
+ * the short error line "reply too long"; below PROTOCOL_SHORT_REPLY_BYTES even that line is cut off.
+ * A line that gets an `error` reply, whole or cut off, has changed nothing in the allocator
+ * (BUILD_SPEC 8.3): a message that would change it is refused before the change when its reply could
+ * not fit (a `request` needs room for its id and the longest elevator id of the building).
  */
 size_t protocol_handle_line(Allocator *a, const char *line, size_t line_len, char *out, size_t out_cap);
 

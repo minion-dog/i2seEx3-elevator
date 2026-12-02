@@ -35,6 +35,7 @@ typedef int socklen_type;
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <signal.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -282,12 +283,19 @@ static int read_port(const char *text)
 /* ENTRY                                                                     */
 /* ------------------------------------------------------------------------- */
 
+/*
+ * Starts the stand-in in the mode its arguments name (the file's header lists them).
+ * argc, argv: the command line. Returns the exit code: EXIT_OK, EXIT_BROKEN, EXIT_USAGE or EXIT_NOBODY.
+ */
 int main(int argc, char **argv)
 {
     int port = NO_PORT;
 
     alloc_init(&allocator);
     line_reader_init(&reader);
+#ifndef _WIN32
+    signal(SIGPIPE, SIG_IGN);       /* a reader that hangs up: send() and fwrite() fail, exit code 1, no signal */
+#endif
     if (argc == 2 && strcmp(argv[1], "--stdio") == 0)
     {
         return serve_stdio();

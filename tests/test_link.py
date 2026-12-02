@@ -19,11 +19,11 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+import helpers
 import pytest
 
 from sim import contract_io, link
 from sim.model import Request, StateReport
-from tests import helpers
 
 # ---------------------------------------------------------------------------
 # CONSTANTS

@@ -8,5 +8,7 @@
 - What must happen: the line gets exactly one reply, of type `error`, and changes nothing. A valid request sent afterwards gets the same answer as if the bad line had never come.
 - Rule V8 (a line of 16,384 bytes or more) has no row here: the tests build that line themselves.
 - Who reads it: `tests/test_standin.py` (TC-NET-7, TC-NET-8) sends every row to the C stand-in; the twin's tests and the C-against-twin check send the same rows.
-- A row is only added when the line is bad by the written rules for every allocator. Lines that only one side refuses (for example bytes that are not UTF-8) do not belong here.
+- A row is only added when the line is bad by the written rules for every allocator.
+- Strings whose text is kept (ids, the message type, a method name, a building type) are never decoded: a backslash in them is refused (rule V7 for ids; an escaped spelling of a known word is not that word). Strings that are only checked and dropped (the building's name and address, the metadata's timezone and notes) may hold any JSON escape, as `json.dumps` writes them; a bad escape or a raw control byte there is not JSON (rule V1). TC-NET-40 sends such configs and expects `ack`.
+- `bad_utf8.jsonl`: lines whose bytes are not UTF-8 (PLAN I1: the lines are UTF-8), which `bad_lines.jsonl` cannot hold because its lines are UTF-8 text. Same keys, except that `hex` holds the line's bytes in hexadecimal instead of `line`. Every allocator refuses each of them with one `error` and changes nothing (TC-NET-42).
 - `prototype_answers.json`: the stored answers of check P5; `tools/make_prototype_answers.py` writes it.

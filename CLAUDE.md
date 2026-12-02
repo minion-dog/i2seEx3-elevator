@@ -7,7 +7,7 @@ Read this file first in every session. Then read `CONSTITUTION.md` (Maor's rules
 - Assignment 3 of Intro to Software Engineering, Ariel University, fall 2026: an end-to-end smart elevator system.
 - Pair work: Maor (GitHub `minion-dog`) does the build with the assistant; Noam is his partner.
 - What gets built: a Python simulator on the PC, one allocation method in C that also runs on a real ESP32, a browser replay page as the GUI, tests, short Hebrew documents, a video under one minute.
-- State: M0 is built. On 1 Dec 2026 Maor asked for the whole build in one go (`CONSTITUTION.md` §9). `plans/BUILD_LOG.md` says what is done and what is next.
+- State: M0 and M1 are built. On 1 Dec 2026 Maor asked for the whole build in one go (`CONSTITUTION.md` §9). `plans/BUILD_LOG.md` says what is done and what is next.
 
 ## Where things are
 
@@ -72,13 +72,14 @@ def travel_time(distance_floors: float, v_max: float, accel: float) -> float:
 
 ## Commands
 
-- For Maor, on Windows (double-click): `Setup.bat` once, then `Run Tests.bat`.
-- Linux twins: `./setup.sh`, `./run_tests.sh` (`--quick` skips the planted bugs, `--no-save` only prints; `EX3_SANITIZE=1` builds the C code with the sanitizers).
+- For Maor, on Windows (double-click): `Run Demo.bat` (needs nothing installed but Python), `Setup.bat` once for the tests, then `Run Tests.bat`.
+- Linux twins: `./run_demo.sh`, `./setup.sh`, `./run_tests.sh` (`--quick` skips the planted bugs, `--no-save` only prints; `EX3_SANITIZE=1` builds the C code with the sanitizers).
+- The simulator's command line: `python -m sim demo [--no-browser]`, `python -m sim run --config FILE --requests FILE --method nearest_elevator --allocator standin|tcp://HOST:PORT --out DIR`.
 - One tool at a time: `python tools/word_count.py`, `python tools/rtl_check.py`, `python tools/planted_bugs.py`, `python tools/tool_check.py`.
 - The two reference checks, from the repo root:
     - `python3 reference/contract_checks.py contract/elevator-contract.schema.json contract/example.config.json` (needs `jsonschema`)
     - `python3 reference/rules_prototype.py contract/example.config.json`
-- M1 adds `Run Demo.bat`; M4 adds `Flash Board.bat`. List each one here, with its Linux twin, when it exists. Keep every `.bat` working at all times: they are the only way Maor runs anything.
+- M4 adds `Flash Board.bat`. List each starter here, with its Linux twin, when it exists. Keep every `.bat` working at all times: they are the only way Maor runs anything.
 
 ## Talking with Maor
 

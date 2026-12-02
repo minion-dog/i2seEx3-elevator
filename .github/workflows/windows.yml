@@ -68,3 +68,16 @@ jobs:
         run: |
           cd /d C:\Windows\System32
           call "%EX3_DIR%\Run Tests.bat" --no-save < NUL
+      - name: Run Demo.bat, started from another folder
+        shell: cmd
+        run: |
+          cd /d C:\Windows\System32
+          call "%EX3_DIR%\Run Demo.bat" < NUL
+      - name: Check that the demo ran and says which allocator answered
+        shell: pwsh
+        run: |
+          $info = Get-Content -Raw "$env:EX3_DIR\out\run-info.json" | ConvertFrom-Json
+          Write-Host "allocator: $($info.allocator.kind), why: $($info.allocator.why)"
+          if (-not $info.allocator.kind) { throw "run-info.json names no allocator" }
+          if (-not (Test-Path "$env:EX3_DIR\out\contract_example\nearest_elevator\output.csv")) { throw "no output.csv" }
+          if ("${{ matrix.mode }}" -eq "zig" -and $info.allocator.why -notmatch "zig") { throw "zig mode did not build the stand-in with Zig" }

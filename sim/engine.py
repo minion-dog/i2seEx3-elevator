@@ -28,6 +28,7 @@ from sim.recording import ElevatorInfo, PassengerRecord, Recording, StopRow
 MAX_QUEUE_REPORT = 32  # the most floors in the queue of a state report (BUILD_SPEC section 6)
 NEAR_TIE_S = 1e-6  # a request this close, in seconds, to an elevator event counts as a near tie
 DEFAULT_WEIGHT_KG = 80.0  # the weight of one passenger when the scenario names none, in kilograms
+LIMIT_ID_BYTES = 31  # the longest id the allocator takes, in UTF-8 bytes (BUILD_SPEC 8.3 V7)
 
 Answer = TypeVar("Answer")  # what one call to the allocator returns
 
@@ -89,6 +90,8 @@ class RunSettings:
     method: the method to ask the allocator for; None leaves the allocator's own choice.
     scenario_name, scenario_title: copied into the recording; the titles are keyed "he" and "en".
     ask_explain: True asks the allocator to explain each answer and keeps it with the passenger.
+    ask_predict: True asks for the allocator's forecast right after each answer (and its explanation)
+    and keeps it in World.predicts, for the forecast checks (BUILD_SPEC 5, check P2).
     on_departure: called after each departure report, with the world and the elevator that left.
     on_response: called after each answer was checked and the passenger assigned. Both are for tests.
     """
@@ -99,6 +102,7 @@ class RunSettings:
     scenario_name: str = ""
     scenario_title: dict[str, str] = field(default_factory=dict)
     ask_explain: bool = False
+    ask_predict: bool = False
     on_departure: Callable[["World", ElevatorMachine], None] | None = None
     on_response: Callable[["World", Trip], None] | None = None
 
@@ -108,10 +112,12 @@ class World:
 
     config, settings, allocator: what run() was given. machines: one per elevator, in config order.
     time_s: the clock, in seconds; it never goes back. trips: every request sent so far, by number.
-    explains: the allocator's explanation of each of them, or None. retries: new requests of passengers
-    who were left behind, not sent yet, in the order they were made. taken_ids: every request id in use.
-    rows: how many requests the file has; nobody can be left behind more often than that.
-    events: elevator events handled so far. last_event_s: the time of the latest one, seconds.
+    explains, predicts: the allocator's explanation and forecast after each of them, or None.
+    retries: new requests of passengers who were left behind, not sent yet, in the order they were made.
+    taken_ids: every request id in use. rows: how many requests the file has; nobody can be left behind
+    more often than that. events: elevator events handled so far. last_event_s: the time of the latest
+    one, seconds. play_events, play_limits: per elevator, in config order, its events since its last new
+    passenger and the most it may have (the look-ahead guard, BUILD_SPEC 4.3).
     recording: what the run leaves.
     """
 
@@ -125,11 +131,14 @@ class World:
         self.time_s: float = 0.0
         self.trips: list[Trip] = []
         self.explains: list[object | None] = []
+        self.predicts: list[object | None] = []
         self.retries: list[Trip] = []
         self.taken_ids: set[str] = set()
         self.rows: int = 0
         self.events: int = 0
         self.last_event_s: float = -math.inf
+        self.play_events: list[int] = []
+        self.play_limits: list[int] = []
         self.recording: Recording = Recording(
             scenario_name=settings.scenario_name,
             scenario_title=dict(settings.scenario_title),
@@ -140,6 +149,8 @@ class World:
         )
         for model in building.elevators:
             self.machines.append(ElevatorMachine(model, settings.passenger_weight_kg, True))
+            self.play_events.append(0)
+            self.play_limits.append(max_play_events(0))
             in_service = model.id not in settings.out_of_service
             self.recording.tracks.append([])
             limits = (model.max_persons, model.max_weight_kg, model.v_max, model.accel)
@@ -242,15 +253,17 @@ def _first_machine(world: World, t_event: float) -> ElevatorMachine:
 def _elevator_event(world: World, machine: ElevatorMachine) -> None:
     """Handles one elevator's own event at the clock's time; at a departure reports it and makes the retries.
 
-    world: the run. machine: the elevator. Raises RunError when the run has more events than it can need,
-    and when one passenger is left behind more often than there are requests in the file.
+    world: the run. machine: the elevator. Raises RunError when the elevator has more events since its last
+    new passenger than a look-ahead copy may have, and when one passenger is left behind more often than
+    there are requests in the file.
     """
     world.events += 1
-    limit = max_play_events(len(world.trips))
-    if world.events > limit:
+    index = world.machines.index(machine)
+    world.play_events[index] += 1
+    if world.play_events[index] > world.play_limits[index]:  # its plan with no new passenger never ends
         raise RunError(
-            f"the run did not end: more than {limit} elevator events for {len(world.trips)} requests; "
-            f"stopped at {world.time_s:.2f} s"
+            f'the run did not end: elevator "{machine.model.id}" had more than {world.play_limits[index]} '
+            f"events since its last new passenger; stopped at {world.time_s:.2f} s"
         )
     machine.on_event(world.time_s)
     world.last_event_s = world.time_s
@@ -294,10 +307,18 @@ def _request(world: World, trip: Trip) -> None:
     trip.elevator_id = chosen.model.id
     world.trips.append(trip)
     world.explains.append(None)
+    world.predicts.append(None)
     chosen.assign(trip, now)
     _collect(world, chosen)
+    # From here on the elevator plays like a look-ahead copy until its next new passenger, so it gets
+    # the copy's guard (BUILD_SPEC 4.3); a guard over the whole run would stop a long, finite run.
+    index = world.machines.index(chosen)
+    world.play_events[index] = 0
+    world.play_limits[index] = max_play_events(len(chosen.riders) + len(chosen.waiting) + len(chosen.left))
     if world.settings.ask_explain:
         world.explains[len(world.explains) - 1] = _tell("explain", world.allocator.explain)
+    if world.settings.ask_predict:
+        world.predicts[len(world.predicts) - 1] = _tell("predict", world.allocator.predict)
     if world.settings.on_response is not None:
         world.settings.on_response(world, trip)
 
@@ -357,8 +378,13 @@ def _check_scenario(config: SimConfig, requests: list[Request], settings: RunSet
 
     config: the building. requests: the request list. settings: our own settings.
     Raises RunError for an unknown elevator in out_of_service, an elevator that cannot carry one
-    passenger, a request id used twice, and a request that no elevator in service can serve.
+    passenger, a request id used twice or with no room for a retry number, and a request that no
+    elevator in service can serve.
     """
+    # A retry id is the first id, "~" and the attempt, at most rows + 1 (_elevator_event stops the run
+    # beyond it). It gets one more "~" only when a file id took the name, and that file id fits here
+    # too, so every id ever sent stays within V7.
+    longest = LIMIT_ID_BYTES - 1 - len(str(len(requests) + 1))
     elevators = config.building.elevators
     for name in settings.out_of_service:
         if all(elevator.id != name for elevator in elevators):
@@ -375,6 +401,12 @@ def _check_scenario(config: SimConfig, requests: list[Request], settings: RunSet
     for request in requests:
         if request.request_id in seen:
             raise RunError(f'the request id "{request.request_id}" is used twice')
+        size = len(request.request_id.encode("utf-8"))
+        if size > longest:
+            raise RunError(
+                f'the request id "{request.request_id}" has {size} bytes; an id may have at most {longest} '
+                f'bytes here, so that "~" and a retry number still fit in the allocator\'s {LIMIT_ID_BYTES}'
+            )
         seen.add(request.request_id)
         served = False
         for elevator in elevators:

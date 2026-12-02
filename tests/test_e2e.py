@@ -23,12 +23,12 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import helpers
 import pytest
 
 from sim import contract_io, engine, link, recording
 from sim.__main__ import DEMO_NAME, DEMO_REQUESTS, RUN_INFO_FILE, RUN_LOG_FILE
 from sim.model import Request, SimConfig
-from tests import helpers
 from tools import c_build
 
 # ---------------------------------------------------------------------------
@@ -52,7 +52,7 @@ WORST_ROUND_TRIP_S = 0.050  # the slowest of them must stay under this (proves T
 SPEED_ATTEMPTS = 3  # a busy test machine can stall once; the best of this many runs counts
 SHORT_WAIT_S = 0.3  # the reply timeout in the test with a silent allocator, seconds
 COMMAND_WAIT_S = 600.0  # the longest one `python -m sim` may take; a first C build can be slow
-LONG_ID = "R" + "x" * 31  # 32 bytes: one more than the allocator takes for an id (PLAN D18)
+BAD_ID = "R\\1"  # a backslash: the allocator refuses this id (BUILD_SPEC 8.3 V7); the engine sends it
 
 # ---------------------------------------------------------------------------
 # HELPERS
@@ -90,12 +90,14 @@ def scripted(answer: Callable[[dict[str, Any]], str | None]) -> link.WireAllocat
     """Returns a real WireAllocator whose other end is a fake inside this process.
 
     answer: gets the body of each request and returns the elevator id, or None to stay silent.
-    Every other message is acked.
+    info, explain and predict get an error ("not supported"); every other message is acked.
     """
 
     def handle(line: str) -> str | None:
         """Returns the fake's reply to one line."""
         message = json.loads(line)
+        if message["type"] in ("info", "explain", "predict"):
+            return '{"type":"error","body":{"message":"not supported"}}'
         if message["type"] != "request":
             return '{"type":"ack","body":{}}'
         chosen = answer(message["body"])
@@ -183,7 +185,9 @@ def test_tc_e2e_1_the_contract_example_comes_out_exactly(tmp_path: Path) -> None
     assert result.allocator_info["build"] == "pc"  # the C code answered, not a fake
     assert result.allocator_info["method"] == NEAREST
     assert result.allocator_info["counters"]["contradictions"] == 0
-    sent = [json.loads(row) for row in (tmp_path / link.SESSION_FILE).read_text(encoding="utf-8").splitlines()]
+    sent = [
+        json.loads(row) for row in (tmp_path / link.SESSION_FILE).read_text(encoding="utf-8").splitlines()
+    ]
     kinds = [json.loads(row["text"])["type"] for row in sent if row["direction"] == "sent"]
     assert kinds == ["config", "method", "state", "state", "request", "state", "state", "info"]
 
@@ -218,7 +222,7 @@ def test_tc_e2e_3_round_trips_over_local_tcp_are_fast() -> None:
             break
     worst_ms = max(best) * 1000.0
     median_ms = statistics.median(best) * 1000.0
-    print(f"{ROUND_TRIPS} request round trips over local TCP: worst {worst_ms:.3f} ms, median {median_ms:.3f} ms")
+    print(f"{ROUND_TRIPS} round trips over local TCP: worst {worst_ms:.3f} ms, median {median_ms:.3f} ms")
     assert len(best) == ROUND_TRIPS
     assert max(best) < WORST_ROUND_TRIP_S
 
@@ -248,7 +252,7 @@ def test_tc_e2e_4_stdio_and_tcp_write_the_same_bytes(tmp_path: Path, which: str)
 
 
 def test_tc_e2e_5_the_real_allocator_keeps_off_an_elevator_out_of_service(tmp_path: Path) -> None:
-    """TC-E2E-5: with E2 out of service the stand-in gives a request next to E2 to E1 (the `service` message)."""
+    """TC-E2E-5: with E2 out of service the stand-in gives a request near E2 to E1 (the `service` message)."""
     near_e2 = Request("R1", 3.1, 12, 0)  # E2 stands at floor 10, E1 at floor 0
     result = run_with_standin("tcp", helpers.example_config(), [near_e2], tmp_path / "all")
     assert result.passengers[0].elevator == "E2"
@@ -272,7 +276,9 @@ def test_tc_e2e_6_a_wrong_elevator_is_caught() -> None:
     from_floor_3 = Request("R1", 3.1, 3, 0)  # E2 does not stop at floor 3
     with pytest.raises(engine.RunError, match='"E2", but that elevator does not stop at floor 3'):
         engine.run(config, [from_floor_3], engine.RunSettings(), scripted(lambda body: "E2"))
-    result = engine.run(config, [R1], engine.RunSettings(), scripted(lambda body: "E1"))  # the fake can be right
+    result = engine.run(
+        config, [R1], engine.RunSettings(), scripted(lambda body: "E1")
+    )  # the fake can be right
     assert result.passengers[0].elevator == "E1"
 
 
@@ -294,7 +300,9 @@ def test_tc_e2e_8_an_allocator_that_never_answers_ends_the_run(tmp_path: Path) -
     rows = helpers.read_csv(tmp_path / recording.OUTPUT_FILE)
     assert [(row["request_id"], row["event"]) for row in rows] == [("R1", "ASSIGN"), ("R1", "PICKUP")]
 
-    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)  # a real peer that takes the line and says nothing
+    listener = socket.socket(
+        socket.AF_INET, socket.SOCK_STREAM
+    )  # a real peer that takes the line and says nothing
     listener.bind(("127.0.0.1", 0))
     listener.listen(1)
     release = threading.Event()
@@ -357,7 +365,7 @@ def test_tc_e2e_9_demo_command_runs_and_names_its_allocator(tmp_path: Path) -> N
 
 
 def test_tc_e2e_10_run_command_gives_the_contract_example(tmp_path: Path) -> None:
-    """TC-E2E-10: `python -m sim run` with files and the stand-in: exit code 0 and the example's output.csv."""
+    """TC-E2E-10: `python -m sim run` with files and the stand-in: exit code 0, the example's output.csv."""
     out = tmp_path / "out"
     scenario = write_scenario(tmp_path, [R1])
     done = sim_command(["run", *scenario, "--method", NEAREST, "--allocator", "standin", "--out", str(out)])
@@ -391,7 +399,9 @@ def test_tc_e2e_11_run_command_talks_to_an_allocator_at_a_tcp_address(tmp_path: 
         assert first_line[:1] == [b"PORT"], first_line
         address = f"tcp://127.0.0.1:{int(first_line[1])}"
         out = tmp_path / "out"
-        done = sim_command(["run", *write_scenario(tmp_path, [R1, R2]), "--allocator", address, "--out", str(out)])
+        done = sim_command(
+            ["run", *write_scenario(tmp_path, [R1, R2]), "--allocator", address, "--out", str(out)]
+        )
         assert done.returncode == 0, done.stdout + done.stderr
         assert table_row(done.stdout, "R2") == ["R2", "E1", "39.33", "62.70", "52.85"]
         info = json.loads((out / RUN_INFO_FILE).read_text(encoding="utf-8"))
@@ -442,11 +452,11 @@ def test_tc_e2e_13_wrong_words_on_the_command_line_fail_plainly(tmp_path: Path) 
 
 
 def test_tc_e2e_14_a_run_that_stops_keeps_its_files(tmp_path: Path) -> None:
-    """TC-E2E-14: the allocator refuses the second request (its id is too long): the files so far stay."""
+    """TC-E2E-14: the allocator refuses the second request (a backslash in its id): the files so far stay."""
     out = tmp_path / "out"
-    scenario = write_scenario(tmp_path, [R1, Request(LONG_ID, 9.85, 0, 12)])
+    scenario = write_scenario(tmp_path, [R1, Request(BAD_ID, 9.85, 0, 12)])
     done = sim_command(["run", *scenario, "--allocator", "standin", "--out", str(out), "--wire-log"])
-    assert_three_plain_lines(done, out, f'request "{LONG_ID}" at 9.85 s')
+    assert_three_plain_lines(done, out, f'request "{BAD_ID}" at 9.85 s')
     rows = helpers.read_csv(out / recording.OUTPUT_FILE)
     assert [(row["request_id"], row["event"]) for row in rows] == [("R1", "ASSIGN"), ("R1", "PICKUP")]
     for name in (*RUN_FILES, link.SESSION_FILE):

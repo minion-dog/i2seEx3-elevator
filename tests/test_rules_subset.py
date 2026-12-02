@@ -3,7 +3,9 @@
 Why: the same rules exist in C, ported line for line. A construct that C does not have (a sort, a dict,
 a sum with its own rounding) would make the two sides drift apart without anybody seeing it.
 The checker reads the syntax tree of each file in RULES_FILES; a builder who adds a rules file adds it there.
-What it cannot see without the types (`%` on floats, a comprehension that adds floats) is left to review.
+It cannot see types, so it bans `%` everywhere (floors are whole numbers; no rule needs it) and allows
+only math.sqrt, math.floor, math.ceil and math.inf from math. A comprehension that adds floats is left to
+review.
 
 Run: python -m pytest tests/test_rules_subset.py
 """
@@ -24,13 +26,13 @@ RULES_FILES = (
 )  # every Python rules file, by its path under the repo root
 BANNED_CALLS = (
     "sum",
-    "fsum",
     "round",
     "sorted",
     "dict",
     "set",
 )  # C has no such thing with the same rounding or order
 KEYED_CALLS = ("min", "max")  # fine on plain numbers, banned with a key= argument
+MATH_ALLOWED = ("sqrt", "floor", "ceil", "inf")  # the only names of math that C has with the same result
 
 GOOD_SNIPPETS = (
     "total = 0.0\nfor value in values:\n    total = total + value\n",
@@ -40,13 +42,23 @@ GOOD_SNIPPETS = (
     "def run(**options: int) -> None:\n    go(**options)\n",
     "class Leg:\n    def __init__(self, t0: float) -> None:\n        self.t0: float = t0\n",
     "summary = 1\nrounded = 2\nsettings = [summary, rounded]\n",
+    "import math\n\nx = math.sqrt(d) + math.floor(y) + math.ceil(z)\nnext_time = math.inf\n",
+    "from math import ceil, floor, inf, sqrt\n",
 )
 
 # (the snippet, the line the finding must name, a word of the construct the finding must name)
 BAD_SNIPPETS = (
     ("total = sum(values)\n", 1, "sum"),
     ("import math\n\ntotal = math.fsum(values)\n", 3, "fsum"),
-    ("from math import fsum\n\n\ntotal = fsum(values)\n", 4, "fsum"),
+    ("from math import fsum\n\n\ntotal = fsum(values)\n", 1, "fsum"),
+    ("from math import fsum as add\n\ntotal = add(values)\n", 1, "fsum"),
+    ("import math\n\nx = math.fmod(t, 2.0)\n", 3, "fmod"),
+    ("import math\n\nx = math.pow(v, 2)\n", 3, "pow"),
+    ("import math as m\n", 1, "math"),
+    ("x = builtins.sum(values)\n", 1, "sum"),
+    ("from builtins import sum as add\n\nx = add(values)\n", 1, "sum"),
+    ("x = t % 2.0\n", 1, "%"),
+    ("x = 7\nx %= 2\n", 2, "%"),
     ("x = 1\ny = round(x, 2)\n", 2, "round"),
     ("order = sorted(waiting)\n", 1, "sorted"),
     ("waiting.sort()\n", 1, ".sort"),
@@ -95,6 +107,13 @@ def _forbidden_construct(node: ast.AST) -> str:
     """
     if isinstance(node, (ast.BinOp, ast.AugAssign)) and isinstance(node.op, ast.Pow):
         return "the ** operator (write x * x)"
+    if isinstance(node, (ast.BinOp, ast.AugAssign)) and isinstance(node.op, ast.Mod):
+        return "the % operator (C's fmod rounds differently; floors need no %)"
+    if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "math":
+        if node.attr not in MATH_ALLOWED:
+            return f"math.{node.attr} (only {', '.join(MATH_ALLOWED)} of math)"
+    if isinstance(node, (ast.Import, ast.ImportFrom)):
+        return _forbidden_import(node)
     if isinstance(node, ast.Dict):
         return "a dict display {...}"
     if isinstance(node, ast.Set):
@@ -117,8 +136,9 @@ def _forbidden_call(node: ast.Call) -> str:
     if isinstance(function, ast.Attribute):
         if function.attr == "sort":
             return "a .sort() call (write the loop)"
-        if function.attr == "fsum":
-            return "math.fsum() (add in a plain loop, in a stated order)"
+        named = isinstance(function.value, ast.Name) and function.value.id == "builtins"
+        if named and function.attr in BANNED_CALLS:
+            return f"builtins.{function.attr}() (not in the C-shaped subset)"
         return ""
     if not isinstance(function, ast.Name):
         return ""
@@ -128,6 +148,31 @@ def _forbidden_call(node: ast.Call) -> str:
         for keyword in node.keywords:
             if keyword.arg == "key":
                 return f"{function.id}() with a key (write the loop)"
+    return ""
+
+
+def _forbidden_import(node: ast.Import | ast.ImportFrom) -> str:
+    """Returns the plain name of a forbidden import, or "" when it is allowed.
+
+    node: one import in the syntax tree. Banned: a name of math outside MATH_ALLOWED, also under another
+    name, a banned builtin imported by name, and math itself under another name (the other checks could
+    not see through the new name).
+    """
+    if isinstance(node, ast.Import):
+        for alias in node.names:
+            if alias.name == "math" and alias.asname is not None:
+                return f"import math as {alias.asname} (write math.)"
+        return ""
+    if node.module == "builtins":
+        for alias in node.names:
+            if alias.name in BANNED_CALLS:
+                return f"from builtins import {alias.name} (not in the C-shaped subset)"
+        return ""
+    if node.module != "math":
+        return ""
+    for alias in node.names:
+        if alias.name not in MATH_ALLOWED:
+            return f"from math import {alias.name} (only {', '.join(MATH_ALLOWED)} of math)"
     return ""
 
 

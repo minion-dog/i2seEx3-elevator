@@ -937,3 +937,112 @@ def test_tc_eng_49_a_passenger_who_is_left_behind_again_and_again_stops_the_run(
     assert "did not end" in message and '"R1"' in message and "left behind 2 times" in message
     assert caught.value.recording is not None
     assert [p.id for p in caught.value.recording.passengers] == ["R1", "R1~2"]
+
+
+def test_tc_eng_50_many_empty_stops_do_not_trip_the_event_guard() -> None:
+    """TC-ENG-50: 40 cycles, each with an empty stop (P4 allows it), end normally: the guard does not fire.
+
+    Each cycle k: D_k at 300 (k + 1) s from floor 10 to 0, and U_k from floor 11 to 12 one second after
+    E1 reaches floor 10. U_k arrives while the doors open, so the next leg turns up and nobody boards at
+    that stop. That is 19 events for 2 trips; a guard of 8 per trip over the whole run stopped it.
+    """
+    cycles = 40  # enough empty stops to use up the 64 spare events of a guard that never resets
+    requests: list[Request] = []
+    for k in range(cycles):
+        start = 300.0 * (k + 1)
+        requests.append(helpers.ask(f"D{k}", start, 10, 0))
+        requests.append(helpers.ask(f"U{k}", start + ride_s(10.0) + 1.0, 11, 12))
+    recording = play(requests, helpers.Always("E1"), config=helpers.example_config(only=("E1",)))
+    empty = [stop for stop in recording.stops if stop.off + stop.on + stop.left == 0]
+    assert len(empty) == cycles
+    assert all(stop.floor == 10 for stop in empty)
+    assert len(recording.passengers) == 2 * cycles
+    assert all(p.dropoff_s is not None for p in recording.passengers)
+
+
+def test_tc_eng_51_the_event_guard_counts_each_elevator_from_its_last_new_passenger(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TC-ENG-51: the guard is the look-ahead guard (BUILD_SPEC 4.3), counted per elevator from its last
+    new passenger, with that elevator's open trips. Each trip here takes 7 events (open, board, close,
+    arrive, open, leave, close). A guard of trips + 6 lets each pass; over the whole run (14 events for
+    2 trips, limit 8) it would not. A guard of trips + 5 stops the first trip at its 7th event."""
+    requests = [helpers.ask("R1", 3.10, 0, 7), helpers.ask("R2", 100.0, 7, 0)]
+    config = helpers.example_config(only=("E1",))
+    seen: list[int] = []
+
+    def tight(trips: int) -> int:
+        """Allows 6 events plus one per open trip, and notes each limit asked for."""
+        seen.append(trips)
+        return trips + 6
+
+    monkeypatch.setattr(engine, "max_play_events", tight)
+    play(requests, helpers.Always("E1"), config=config)
+    assert seen == [0, 1, 1]  # at the start, then once per new passenger with its elevator's open trips
+    monkeypatch.setattr(engine, "max_play_events", lambda trips: trips + 5)
+    with pytest.raises(engine.RunError, match='elevator "E1" had more than 6 events'):
+        play(requests, helpers.Always("E1"), config=config)
+
+
+def test_tc_eng_52_a_request_id_with_no_room_for_a_retry_number_is_refused_before_the_run() -> None:
+    """TC-ENG-52: a retry id is the first id, "~" and the attempt (V7: at most 31 bytes). With 2 rows the
+    attempt is at most 3, so a first id may have 29 bytes; 30 bytes are refused up front, in plain words."""
+    config = small_elevator(1)
+    longest = "P" * 29
+    recording = play(
+        [helpers.ask("R1", 1.0, 0, 5), helpers.ask(longest, 1.0, 0, 5)], helpers.Always("E1"), config
+    )
+    retry = trip(recording, longest + "~2")
+    assert len(retry.id.encode("utf-8")) == 31 and retry.dropoff_s is not None
+    too_long = "P" * 30
+    with pytest.raises(engine.RunError) as caught:
+        play([helpers.ask("R1", 1.0, 0, 5), helpers.ask(too_long, 1.0, 0, 5)], helpers.Always("E1"), config)
+    assert caught.value.recording is None
+    assert f'"{too_long}" has 30 bytes' in str(caught.value) and "at most 29 bytes" in str(caught.value)
+    wide = "א" * 15  # 15 Hebrew letters: 15 characters, but 30 bytes in UTF-8
+    with pytest.raises(engine.RunError, match="has 30 bytes"):
+        play([helpers.ask(wide, 1.0, 0, 5)], helpers.Always("E1"), config)
+
+
+def test_tc_eng_53_left_behind_counts_per_passenger_so_a_small_crowd_ends_normally() -> None:
+    """TC-ENG-53: E1 for 1 person, R1 to R4 at 1.00 from floor 0: 6 retries for 4 rows, a finite run.
+
+    The guard of TC-ENG-49 stops a passenger left behind more often than the file has rows; it does not
+    count all passengers together (that would stop this run). BUILD_SPEC 4.3 says "in all": reported.
+    """
+    recording = play(same_time(4, 1.0, 0, 5), helpers.Always("E1"), small_elevator(1))
+    ids = [p.id for p in recording.passengers]
+    assert ids == ["R1", "R2", "R3", "R4", "R2~2", "R3~2", "R4~2", "R3~3", "R4~3", "R4~4"]
+    arrived = [p.id for p in recording.passengers if p.dropoff_s is not None]
+    assert arrived == ["R1", "R2~2", "R3~3", "R4~4"]
+
+
+class Forecaster(helpers.FirstFit):
+    """FirstFit that also answers `predict` with the number of the last request, as a forecast stand-in."""
+
+    def predict(self) -> object | None:
+        """Returns {"number": n}, n the count of requests so far."""
+        self.calls.append(("predict", None))
+        return {"number": len(self.requests())}
+
+
+def test_tc_eng_54_predict_is_asked_right_after_explain_only_when_switched_on() -> None:
+    """TC-ENG-54: BUILD_SPEC 5: when switched on, `explain` and `predict` come right after the response;
+    the engine keeps each forecast next to the explanations, where on_response can read it."""
+    requests = [helpers.ask("R1", 3.10, 0, 7), helpers.ask("R2", 5.50, 0, 12)]
+    quiet = Forecaster()
+    play(requests, quiet)
+    assert "predict" not in quiet.kinds()
+    seen: list[object | None] = []
+
+    def on_response(world: engine.World, passenger: Trip) -> None:
+        """Notes the forecast kept for the passenger just assigned."""
+        seen.append(world.predicts[passenger.number - 1])
+
+    talking = Forecaster()
+    settings = engine.RunSettings(ask_explain=True, ask_predict=True, on_response=on_response)
+    play(requests, talking, settings=settings)
+    assert seen == [{"number": 1}, {"number": 2}]
+    kinds = talking.kinds()
+    after = [kinds[index + 1 : index + 3] for index, kind in enumerate(kinds) if kind == "request"]
+    assert after == [["explain", "predict"], ["explain", "predict"]]

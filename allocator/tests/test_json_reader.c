@@ -3,7 +3,7 @@
  *
  * Run: python -m pytest tests/test_c_core.py -k tc_alc_1
  * (that builds this file together with the core, with every warning as an error, and runs it).
- * Test ids: TC-ALC-101 to TC-ALC-117.
+ * Test ids: TC-ALC-101 to TC-ALC-119.
  */
 
 #include <stdbool.h>
@@ -614,6 +614,109 @@ static void test_tc_alc_117_peek(void)
     CHECK(r.error == NULL);
 }
 
+/* TC-ALC-118: a string that is only checked may hold every JSON escape; it is stepped over, never decoded. */
+static void test_tc_alc_118_checked_strings_take_escapes(void)
+{
+    static const char *const GOOD[] = {
+        "\"\"", "\"abc\"", "\"Tower \\\"A\\\"\"", "\"C:\\\\x\"", "\"Asia\\/Jerusalem\"", "\"line1\\nline2\"",
+        "\"\\b\\f\\n\\r\\t\"", "\"\\u05de\\u05D2\\u0000\\uFFFF\"", "\"\\ud83d\\ude97\"", "\"\\ud800\"",
+        "\"\xd7\x9e\xd7\x92\"", LIST_END};
+    static const size_t LENGTHS[] = {0, 3, 11, 5, 15, 12, 10, 24, 12, 6, 4};
+    static const char *const BAD_ESCAPES[] = {
+        "\"\\a\"", "\"\\x41\"", "\"\\U0041\"", "\"\\u004\"", "\"\\u00G1\"", "\"\\u\"", "\"\\'\"", "\"\\ \"",
+        "\"abc\\\"", "\"\\", LIST_END};
+    static const char *const BAD_BYTES[] = {"\"a\tb\"", "\"\x01\"", "\"a\x1f\"", "\"a\nb\"", "\"\r\"", LIST_END};
+    JsonReader r;
+    int i;
+
+    for (i = 0; GOOD[i] != LIST_END; i++)
+    {
+        r = reader_on(GOOD[i]);
+        CHECK_INT(json_skip_string(&r), LENGTHS[i]);
+        json_finish(&r);
+        if (r.error != NULL)
+        {
+            printf("this string should be taken: %s\n", GOOD[i]);
+        }
+        CHECK(r.error == NULL);
+    }
+    for (i = 0; BAD_ESCAPES[i] != LIST_END; i++)
+    {
+        r = reader_on(BAD_ESCAPES[i]);
+        CHECK_INT(json_skip_string(&r), 0);
+        CHECK(r.error != NULL && strcmp(r.error, JSON_ERR_SYNTAX) == 0);
+    }
+    for (i = 0; BAD_BYTES[i] != LIST_END; i++)
+    {
+        r = reader_on(BAD_BYTES[i]);
+        CHECK_INT(json_skip_string(&r), 0);
+        CHECK(r.error != NULL && strcmp(r.error, JSON_ERR_STRING) == 0);
+    }
+    r = reader_on("{\"a\":\"x\\\"}\"} ");                 /* an escaped quote does not end the string */
+    json_skip_object(&r);
+    json_finish(&r);
+    CHECK(r.error == NULL);
+    r = reader_on("{\"a\":\"x\\\\\"}");                   /* an escaped backslash does not escape the quote */
+    json_skip_object(&r);
+    json_finish(&r);
+    CHECK(r.error == NULL);
+}
+
+/* TC-ALC-119: every string must be UTF-8: lead and continuation bytes, no overlong form, no surrogate. */
+static void test_tc_alc_119_strings_must_be_utf8(void)
+{
+    static const char *const GOOD[] = {
+        "\"\x7f\"", "\"\xc2\x80\"", "\"\xdf\xbf\"", "\"\xe0\xa0\x80\"", "\"\xed\x9f\xbf\"", "\"\xee\x80\x80\"",
+        "\"\xef\xbf\xbf\"", "\"\xf0\x90\x80\x80\"", "\"\xf4\x8f\xbf\xbf\"", "\"a\xd7\xa2z\"", LIST_END};
+    static const char *const BAD[] = {
+        "\"\x80\"",             /* a continuation byte with no lead byte */
+        "\"\xbf\"",
+        "\"\xc0\xaf\"",         /* overlong forms */
+        "\"\xc1\xbf\"",
+        "\"\xe0\x9f\xbf\"",
+        "\"\xf0\x8f\xbf\xbf\"",
+        "\"\xed\xa0\x80\"",     /* a surrogate */
+        "\"\xed\xbf\xbf\"",
+        "\"\xf4\x90\x80\x80\"", /* above U+10FFFF */
+        "\"\xf5\x80\x80\x80\"",
+        "\"\xfe\"",
+        "\"\xff\xfe\"",
+        "\"\xd7\"",             /* a sequence cut short by the quote */
+        "\"\xe0\xa0\"",
+        "\"\xf0\x90\x80\"",
+        "\"\xd7z\"",            /* a lead byte followed by a plain byte */
+        "\"R\xff\xc0\"",
+        LIST_END};
+    JsonReader r;
+    const char *text = NULL;
+    int i;
+
+    for (i = 0; GOOD[i] != LIST_END; i++)
+    {
+        r = reader_on(GOOD[i]);
+        CHECK_INT(json_read_string(&r, &text), strlen(GOOD[i]) - 2);
+        CHECK(r.error == NULL);
+        r = reader_on(GOOD[i]);
+        CHECK_INT(json_skip_string(&r), strlen(GOOD[i]) - 2);
+        CHECK(r.error == NULL);
+    }
+    for (i = 0; BAD[i] != LIST_END; i++)
+    {
+        r = reader_on(BAD[i]);
+        CHECK_INT(json_read_string(&r, &text), 0);
+        CHECK(r.error != NULL && strcmp(r.error, JSON_ERR_UTF8) == 0);
+        r = reader_on(BAD[i]);
+        CHECK_INT(json_skip_string(&r), 0);
+        CHECK(r.error != NULL && strcmp(r.error, JSON_ERR_UTF8) == 0);
+    }
+    json_start(&r, "\"\xe0\xa0\x80\"", 3);              /* the line ends inside a sequence: nothing behind it is read */
+    CHECK_INT(json_read_string(&r, &text), 0);
+    CHECK(r.error != NULL);
+    json_start(&r, "\"\xe0\xa0\x80\"", 3);
+    CHECK_INT(json_skip_string(&r), 0);
+    CHECK(r.error != NULL);
+}
+
 /* ------------------------------------------------------------------------- */
 /* ENTRY                                                                     */
 /* ------------------------------------------------------------------------- */
@@ -637,5 +740,7 @@ int main(void)
     test_tc_alc_115_skip_object();
     test_tc_alc_116_nothing_after_the_end();
     test_tc_alc_117_peek();
+    test_tc_alc_118_checked_strings_take_escapes();
+    test_tc_alc_119_strings_must_be_utf8();
     return ctest_result();
 }

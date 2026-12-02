@@ -3,7 +3,7 @@
  * exactly one reply line out. Every message of BUILD_SPEC 8.3 and every validation rule V1 to V12.
  *
  * Run: python -m pytest tests/test_c_core.py -k tc_alc_4
- * Test ids: TC-ALC-401 to TC-ALC-422.
+ * Test ids: TC-ALC-401 to TC-ALC-425.
  *
  * The test building is the contract's own example: floors -2 to 20, elevator E1 stops at every
  * floor and starts at floor 0, elevator E2 stops at 0 and at 10 to 20 and starts at floor 10.
@@ -762,7 +762,7 @@ static void test_tc_alc_414_v7_ids(void)
                                           "R\t1",      "R\x01" "1", "R\x1F",    "R\r1",  "\x7F\x1F",  NULL};
     static const char *const ODD_IDS[] = {"R 1",  " ",   "r1",   "~",          "R1~2",  "R1~2~", "{}",    "[1,2]",
                                           "null", "0",   "'",    "R/1",        "a:b,c", "\x7F",  "\xD7\xA2\xD7\x9C\xD7\x99",
-                                          "\xF0\x9F\x9B\x97", "\xFF\xFE", NULL};
+                                          "\xF0\x9F\x9B\x97", NULL};
     static char zero_inside[SMALL_TEXT];
     char part[SMALL_TEXT];
     size_t length;
@@ -793,9 +793,7 @@ static void test_tc_alc_414_v7_ids(void)
     CHECK(refused_bytes(zero_inside, length));
     strcpy(zero_inside, REQUEST_R1);                                            /* a zero byte behind the object */
     CHECK(refused_bytes(zero_inside, length + 1));
-    CHECK(refused(swap(CONFIG, "Ariel Tower", "Ariel\\nTower")));               /* no string is ever decoded */
-    CHECK(refused(swap(CONFIG, "Ariel Tower", "Ariel\tTower")));
-    CHECK(refused(swap(CONFIG, "Asia/Jerusalem", "Asia\\/Jerusalem")));
+    CHECK(refused(swap(CONFIG, "Ariel Tower", "Ariel\tTower")));               /* a raw control byte: not JSON */
     CHECK(refused(swap(CONFIG, "\"name\":\"Ariel Tower\"", "\"name\":\"\"")));  /* the contract wants a name */
     CHECK(refused(swap(CONFIG, "\"office\"", "\"castle\"")));                   /* not one of the contract's types */
     CHECK(refused(swap(CONFIG, "\"office\"", "\"\"")));
@@ -1091,6 +1089,115 @@ static void test_tc_alc_422_bad_lines_never_change_the_state(void)
 }
 
 /* ------------------------------------------------------------------------- */
+/* TESTS: strings, and a reply buffer that is too small                     */
+/* ------------------------------------------------------------------------- */
+
+/* TC-ALC-423: the strings that are only checked (name, address, timezone, notes) may hold any JSON escape. */
+static void test_tc_alc_423_dropped_strings_take_escapes(void)
+{
+    static const char *const GOOD_NAMES[] = {
+        "Tower \\\"A\\\"", "line1\\nline2", "C:\\\\x", "Ariel\\/Tower", "\\u05de\\u05d2\\u05d3\\u05dc",
+        "tab\\tend", "\\b\\f\\r\\u0000", NULL};
+    static const char *const BAD_NAMES[] = {"\\x41", "\\u12", "\\u12G4", "\\U0041", "a\\", "\\'", NULL};
+    static const char NOTES[] = "\"timezone\":\"Asia/Jerusalem\"";
+    char part[SMALL_TEXT];
+    int i;
+
+    start_building();
+    CHECK_TEXT(send(REQUEST_R1), RESPONSE_R1_E1);
+    for (i = 0; GOOD_NAMES[i] != NULL; i++)
+    {
+        CHECK_TEXT(send(swap(CONFIG, "Ariel Tower", GOOD_NAMES[i])), ACK);
+        CHECK_TEXT(send(swap(CONFIG, "1 Science Park, Ariel", GOOD_NAMES[i])), ACK);
+        CHECK_TEXT(send(swap(CONFIG, "Asia/Jerusalem", GOOD_NAMES[i])), ACK);
+        sprintf(part, "%s,\"notes\":\"%s\"", NOTES, GOOD_NAMES[i]);
+        CHECK_TEXT(send(swap(CONFIG, NOTES, part)), ACK);
+        CHECK_TEXT(send(REQUEST_R1), RESPONSE_R1_E1);                           /* the config was taken */
+    }
+    for (i = 0; BAD_NAMES[i] != NULL; i++)                                      /* not JSON at all */
+    {
+        CHECK(refused(swap(CONFIG, "Ariel Tower", BAD_NAMES[i])));
+        CHECK(refused(swap(CONFIG, "1 Science Park, Ariel", BAD_NAMES[i])));
+        sprintf(part, "%s,\"notes\":\"%s\"", NOTES, BAD_NAMES[i]);
+        CHECK(refused(swap(CONFIG, NOTES, part)));
+    }
+    CHECK(refused(swap(CONFIG, "1 Science Park, Ariel", "a\nb")));             /* raw control bytes */
+    CHECK(refused(swap(CONFIG, "Asia/Jerusalem", "Asia\t")));
+    CHECK(refused(swap(CONFIG, "\"office\"", "\"\\u006ffice\"")));          /* words we match stay strict */
+    CHECK(refused(swap(METHOD_NEAREST, "nearest_elevator", "nearest\\u005felevator")));
+    CHECK(refused("{\"type\":\"\\u0069nfo\",\"body\":{}}"));
+}
+
+/* TC-ALC-424: bytes that are not UTF-8 are refused in every string, so a reply never echoes them. */
+static void test_tc_alc_424_strings_must_be_utf8(void)
+{
+    static const char *const BAD[] = {"R\xFF\xC0", "\xFF\xFE", "\x80", "\xC0\xAF", "\xED\xA0\x80", "\xF4\x90\x80\x80",
+                                      "\xD7", NULL};
+    char part[SMALL_TEXT];
+    int i;
+
+    start_building();
+    for (i = 0; BAD[i] != NULL; i++)
+    {
+        sprintf(part, "\"%s\"", BAD[i]);
+        CHECK(refused_saying(swap(REQUEST_R1, "\"R1\"", part), JSON_ERR_UTF8));
+        CHECK(refused(swap(STATE_E1, "\"E1\"", part)));
+        CHECK(refused(swap(CONFIG, "\"id\":\"E1\"", swap_again("\"id\":X", "X", part))));
+        CHECK(refused(swap(CONFIG, "Ariel Tower", BAD[i])));
+        CHECK(refused(swap(CONFIG, "Asia/Jerusalem", BAD[i])));
+        CHECK(refused(swap(METHOD_NEAREST, "nearest_elevator", BAD[i])));
+    }
+    CHECK_TEXT(send(request("\xD7\xA2\xF0\x9F\x9B\x97", "3.1", 0, 7)), response("\xD7\xA2\xF0\x9F\x9B\x97", "E1"));
+}
+
+/*
+ * Hands one line to the test allocator with a reply buffer of a given size.
+ * line: zero-ended. cap: the buffer's size in bytes, at most SMALL_TEXT.
+ * Returns the reply's length; the reply itself is copied into `reply`, zero-ended.
+ */
+static size_t send_with_cap(const char *line, size_t cap)
+{
+    static char small[SMALL_TEXT];
+    size_t got = protocol_handle_line(&alloc, line, strlen(line), small, cap);
+
+    memcpy(reply, small, got);
+    reply[got] = '\0';
+    return got;
+}
+
+/* TC-ALC-425: a line whose reply does not fit the buffer gets the short error line and changes nothing. */
+static void test_tc_alc_425_a_reply_that_does_not_fit_changes_nothing(void)
+{
+    static const char ID_31[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ01234";
+    static const char LATE_STATE[] =
+        "{\"type\":\"state\",\"body\":{\"elevator_id\":\"E1\",\"time_s\":60.0,\"floor\":3,\"queue\":[]}}";
+    size_t full;
+    size_t cap;
+
+    start_building();
+    full = strlen(response(ID_31, "E1")) + 1;
+    for (cap = PROTOCOL_SHORT_REPLY_BYTES; cap < full; cap++)
+    {
+        memcpy(&before, &alloc, sizeof(alloc));
+        send_with_cap(request(ID_31, "50", 0, 7), cap);
+        CHECK(strstr(reply, "reply too long") != NULL);
+        CHECK(state_unchanged());
+    }
+    CHECK_INT(send_with_cap(request(ID_31, "50", 0, 7), full), full);           /* just enough room */
+    CHECK_INT(alloc.requests, 1);
+    for (cap = 0; cap < strlen(ACK) + 1; cap++)                                 /* an ack that does not fit */
+    {
+        memcpy(&before, &alloc, sizeof(alloc));
+        CHECK(send_with_cap(LATE_STATE, cap) <= cap);
+        CHECK(state_unchanged());
+        send_with_cap(CONFIG, cap);
+        CHECK(state_unchanged());
+    }
+    CHECK_INT(send_with_cap(LATE_STATE, strlen(ACK) + 1), strlen(ACK) + 1);
+    CHECK_NUMBER(alloc.elevators[0].last.time_s, 60.0);
+}
+
+/* ------------------------------------------------------------------------- */
 /* ENTRY                                                                     */
 /* ------------------------------------------------------------------------- */
 
@@ -1118,5 +1225,8 @@ int main(void)
     test_tc_alc_420_largest_replies();
     test_tc_alc_421_writer_never_passes_the_buffer();
     test_tc_alc_422_bad_lines_never_change_the_state();
+    test_tc_alc_423_dropped_strings_take_escapes();
+    test_tc_alc_424_strings_must_be_utf8();
+    test_tc_alc_425_a_reply_that_does_not_fit_changes_nothing();
     return ctest_result();
 }
