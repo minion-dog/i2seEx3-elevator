@@ -5,7 +5,10 @@ Python function (for fast tests). WireAllocator turns the engine's calls into th
 BUILD_SPEC section 8.3 and reads the replies; it is what sim/engine.py gets as its allocator.
 The bodies of the class's own messages come from sim/contract_io.py (decision D4).
 launch_standin() builds the allocator's C code for this PC, starts it as its own process and ends it
-again on close. A wire log (session.jsonl) can keep every line sent and every reply.
+again on close; launch_twin() starts the Python twin (python -m allocator.twin) the same way, so the
+simulator never imports the allocator. A wire log (session.jsonl) can keep every line sent and every
+reply; read_session() reads it back and replay_session() sends it to any allocator and compares the
+replies by the rules of check P6 (BUILD_SPEC 8.3 and 11).
 
 Not run on its own. Its tests: python -m pytest tests/test_link.py
 """
@@ -14,10 +17,13 @@ import json
 import queue
 import re
 import socket
+import struct
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from types import TracebackType
 from typing import IO, Any, Protocol
@@ -33,6 +39,8 @@ from tools import c_build
 REPO_ROOT = Path(__file__).resolve().parent.parent
 CORE_DIR = REPO_ROOT / "allocator" / "core"  # the allocator's portable C code
 STANDIN_SOURCE = REPO_ROOT / "allocator" / "host" / "standin.c"  # its wrapper for the PC
+MATH_LIBS: tuple[str, ...] = () if c_build.IS_WINDOWS else ("m",)  # sqrt lives in libm with gcc and clang
+TWIN_COMMAND = (sys.executable, "-m", "allocator.twin")  # the twin runs on the Python that runs the simulator
 WAIT_FOR_ANSWER_S = 5.0  # the allocator must answer within this many seconds (PLAN I1)
 EXIT_WAIT_S = 2.0  # how long a child process gets to end by itself before it is ended, in seconds
 SESSION_FILE = "session.jsonl"  # the name of the wire log in a run's folder (BUILD_SPEC section 10)
@@ -44,11 +52,14 @@ TCP_ADDRESS = re.compile(r"tcp://([^:/\s]+):([0-9]{1,5})")  # how an allocator's
 MAX_PORT = 65535  # the largest TCP port number
 CHUNK_BYTES = 4096  # how many bytes are read from a socket at once
 MAX_LINE_BYTES = 1 << 20  # a reply longer than this is not a reply: the read gives up
-MAX_PREDICT_PAGES = 64  # a forecast with more pages than this never ends: the read gives up
+MAX_PREDICT_PAGES = 128  # 512 open trips need 64 pages of 8 (D45); more than twice that never ends
 SHOWN_CHARS = 80  # how much of a bad reply an error message shows
 SENT = "sent"  # direction of a wire-log row: simulator to allocator
 RECEIVED = "received"  # direction of a wire-log row: allocator to simulator
 ERROR = "error"  # the reply type that refuses a line
+INFO = "info"  # a reply whose build, memory and timing may differ between two allocators
+INFO_KEYS = ("method", "limits", "counters")  # the parts of `info` that must be equal (check P6)
+FLOAT_BITS = "<d"  # a float is compared by these 8 bytes, its bits
 
 # ---------------------------------------------------------------------------
 # PUBLIC: the transports
@@ -412,11 +423,14 @@ def start_allocator(
     if mode not in MODES:
         raise LinkError(f'the mode of an allocator program must be tcp or stdio; found "{mode}"')
     try:
+        # the project folder as the current folder, so that `python -m allocator.twin` is found from anywhere
         if mode == STDIO:
-            process = subprocess.Popen([*command, "--stdio"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            process = subprocess.Popen(
+                [*command, "--stdio"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=REPO_ROOT
+            )
         else:
             process = subprocess.Popen(
-                [*command, "--port", "0"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE
+                [*command, "--port", "0"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, cwd=REPO_ROOT
             )
     except OSError as error:
         raise LinkError(f"the allocator's program could not be started ({error})") from error
@@ -446,16 +460,146 @@ def launch_standin(
     compiler, in seconds. A program built before is reused.
     Raises c_build.BuildError when no compiler here builds it, LinkError when it does not start.
     """
+    build = build_standin(strict, build_wait_s)
+    return start_allocator([str(build.output)], mode, build)
+
+
+def build_standin(
+    strict: bool = True, build_wait_s: float = c_build.COMPILE_TIMEOUT_S
+) -> c_build.BuildResult:
+    """Builds the C stand-in (standin.c and the whole core) for this PC and returns the build.
+
+    strict: True makes every compiler warning an error. build_wait_s: the longest wait for one compiler,
+    in seconds. A program built before from the same sources and flags is reused.
+    Raises c_build.BuildError when no compiler here builds it.
+    """
     sources = [STANDIN_SOURCE, *sorted(CORE_DIR.glob("*.c"))]
-    build = c_build.build(
+    return c_build.build(
         sources,
         "standin",
         include_dirs=[CORE_DIR],
-        libs=c_build.SOCKET_LIBS,
+        libs=(*c_build.SOCKET_LIBS, *MATH_LIBS),
         strict=strict,
         timeout_s=build_wait_s,
     )
-    return start_allocator([str(build.output)], mode, build)
+
+
+def launch_twin(mode: str = TCP, start_wait_s: float = WAIT_FOR_ANSWER_S) -> AllocatorProcess:
+    """Starts the Python twin (python -m allocator.twin) as its own process and returns it with its transport.
+
+    mode: TCP or STDIO. start_wait_s: in TCP mode, how long it has to print its port, in seconds.
+    The twin runs on the Python that runs this simulator; nothing of allocator/ is imported here.
+    Raises LinkError when it does not start right.
+    """
+    return start_allocator(list(TWIN_COMMAND), mode, None, start_wait_s)
+
+
+# ---------------------------------------------------------------------------
+# PUBLIC: a stored wire log, sent again to an allocator
+# ---------------------------------------------------------------------------
+
+
+class SessionError(ValueError):
+    """A file is not a whole wire log. The message names the row and what is wrong."""
+
+
+@dataclass
+class ReplayResult:
+    """What one replay of a stored session found.
+
+    lines: the lines of the session. answered: how many were sent and answered before the replay ended.
+    line: the number (from 1) of the first line whose reply differs, or None when every reply was equal.
+    difference: what differs in that reply, in plain words, or None.
+    sent, stored, got: that line, the stored reply and the reply that came now ("" when all were equal).
+    """
+
+    lines: int
+    answered: int
+    line: int | None = None
+    difference: str | None = None
+    sent: str = ""
+    stored: str = ""
+    got: str = ""
+
+
+def read_session(path: Path | str) -> list[tuple[str, str]]:
+    """Returns a stored wire log as (line sent, reply) pairs, in order.
+
+    path: a session.jsonl that WireAllocator wrote: each row {"direction", "text"}, sent and received in
+    turn. Raises SessionError for a row that is not such an object, a reply without its line or a line
+    without its reply (a run that stopped there), or a file with no line; OSError when it cannot be read.
+    """
+    rows = Path(path).read_text(encoding="utf-8").splitlines()
+    if len(rows) == 0:
+        raise SessionError(f"{Path(path).name} holds no line")
+    pairs: list[tuple[str, str]] = []
+    sent = ""
+    for index in range(len(rows)):
+        expected = SENT if index % 2 == 0 else RECEIVED
+        try:
+            row = json.loads(rows[index])
+        except json.JSONDecodeError:
+            raise SessionError(f"row {index + 1} of {Path(path).name} is not JSON") from None
+        if (
+            not isinstance(row, dict)
+            or sorted(row) != ["direction", "text"]
+            or not isinstance(row["text"], str)
+        ):
+            raise SessionError(f'row {index + 1} of {Path(path).name} is not {{"direction", "text"}}')
+        if row["direction"] != expected:
+            raise SessionError(f'row {index + 1} of {Path(path).name} should be "{expected}"')
+        if expected == SENT:
+            sent = row["text"]
+        else:
+            pairs.append((sent, row["text"]))
+    if len(rows) % 2 == 1:
+        raise SessionError(f"row {len(rows)} of {Path(path).name} was sent and never answered")
+    return pairs
+
+
+def reply_difference(stored: str, got: str) -> str | None:
+    """Returns what differs between two reply lines, in plain words, or None when they count as equal.
+
+    stored, got: the reply lines, without their newlines. The rule of check P6 (BUILD_SPEC 11): both
+    parse as JSON objects with the same "type"; an `error` is compared by its type only, an `info` by
+    method, limits and counters only; everything else must have the same keys, equal texts and whole
+    numbers, and every float equal bit for bit. A 5 and a 5.0 differ: one is a whole number, one a float.
+    """
+    try:
+        first = json.loads(stored)
+        second = json.loads(got)
+    except json.JSONDecodeError as error:
+        return f"a reply is not JSON ({error.msg})"
+    if not isinstance(first, dict) or not isinstance(second, dict):
+        return "a reply is not a JSON object"
+    if first.get("type") != second.get("type"):
+        return f"the types differ: {first.get('type')!r} and {second.get('type')!r}"
+    if first.get("type") == ERROR:
+        return None
+    if first.get("type") == INFO:
+        first = _info_part(first)
+        second = _info_part(second)
+    return _value_difference(first, second, "")
+
+
+def replay_session(
+    transport: Transport, pairs: list[tuple[str, str]], timeout_s: float = WAIT_FOR_ANSWER_S
+) -> ReplayResult:
+    """Sends the lines of a stored session one by one and compares each reply with the stored one.
+
+    transport: open to the allocator. pairs: from read_session. timeout_s: the longest wait per reply,
+    in seconds. Stops at the first reply that differs. A session starts with `config`, which resets the
+    allocator, so the same transport can be used for a run afterwards.
+    Raises LinkTimeout or LinkError when the allocator does not answer.
+    """
+    for index in range(len(pairs)):
+        sent, stored = pairs[index]
+        transport.send_line(sent)
+        got = transport.read_line(timeout_s)
+        difference = reply_difference(stored, got)
+        if difference is not None:
+            return ReplayResult(len(pairs), index + 1, index + 1, difference, sent, stored, got)
+    return ReplayResult(len(pairs), len(pairs))
 
 
 # ---------------------------------------------------------------------------
@@ -527,3 +671,41 @@ def _to_text(line: bytes) -> str:
 def _no_answer(timeout_s: float) -> str:
     """Returns the words of a timeout error. timeout_s: how long the wait was, in seconds."""
     return f"no answer within {timeout_s:g} s"
+
+
+def _info_part(reply: dict[str, Any]) -> dict[str, Any]:
+    """Returns the parts of an `info` reply that two allocators must share. reply: the parsed reply."""
+    body = reply.get("body")
+    part: dict[str, Any] = {}
+    for key in INFO_KEYS:
+        part[key] = body.get(key) if isinstance(body, dict) else None
+    return part
+
+
+def _value_difference(x: Any, y: Any, where: str) -> str | None:
+    """Returns what differs between two parsed JSON values, or None. x, y: the values. where: their path."""
+    if type(x) is not type(y):
+        return f"{where}: {x!r} and {y!r} are of different kinds"
+    if isinstance(x, dict):
+        if sorted(x) != sorted(y):
+            return f"{where}: the keys differ: {sorted(x)} and {sorted(y)}"
+        for key in sorted(x):
+            found = _value_difference(x[key], y[key], f"{where}.{key}")
+            if found is not None:
+                return found
+        return None
+    if isinstance(x, list):
+        if len(x) != len(y):
+            return f"{where}: {len(x)} and {len(y)} items"
+        for index in range(len(x)):
+            found = _value_difference(x[index], y[index], f"{where}[{index}]")
+            if found is not None:
+                return found
+        return None
+    if isinstance(x, float):
+        if struct.pack(FLOAT_BITS, x) != struct.pack(FLOAT_BITS, y):
+            return f"{where}: the floats {x!r} and {y!r} differ in their bits"
+        return None
+    if x != y:
+        return f"{where}: {x!r} and {y!r}"
+    return None

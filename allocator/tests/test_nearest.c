@@ -330,7 +330,7 @@ static void test_tc_alc_313_config_comes_first(void)
     CHECK_INT(info.counters.contradictions, 0);
 }
 
-/* TC-ALC-314: the methods: Nearest elevator is accepted; the parts of M2 answer "not supported yet". */
+/* TC-ALC-314: the methods: Nearest elevator is accepted; the parts of M2b answer "not supported yet". */
 static void test_tc_alc_314_methods_and_parts_not_built_yet(void)
 {
     AllocInfo info;
@@ -339,7 +339,6 @@ static void test_tc_alc_314_methods_and_parts_not_built_yet(void)
     CHECK_INT(alloc_set_method(&alloc, ALLOC_METHOD_NEAREST_ELEVATOR), ALLOC_OK);
     CHECK_INT(alloc_set_method(&alloc, ALLOC_METHOD_LEAST_ADDED_TIME), ALLOC_ERR_NOT_SUPPORTED);
     CHECK_INT(alloc_set_method(&alloc, (AllocMethod)7), ALLOC_ERR_UNKNOWN_METHOD);
-    CHECK_INT(alloc_predict(&alloc, NULL, 0, LIMIT_PREDICT_PAGE), ALLOC_ERR_NOT_SUPPORTED);
     CHECK_INT(alloc_explain(&alloc, NULL), ALLOC_ERR_NOT_SUPPORTED);
     alloc_info(&alloc, &info);
     CHECK_INT(info.method, ALLOC_METHOD_NEAREST_ELEVATOR);
@@ -453,7 +452,7 @@ static void test_tc_alc_318_memory_budget(void)
            LIMIT_TRIP_BYTES);
     CHECK(sizeof(Allocator) <= LIMIT_ALLOCATOR_BYTES);
     CHECK(sizeof(TripRecord) <= LIMIT_TRIP_BYTES);
-    CHECK(sizeof(alloc.trips) == sizeof(alloc.scratch));
+    CHECK(sizeof(alloc.trips) + sizeof(alloc.trips[0]) == sizeof(alloc.scratch));   /* and a new passenger */
     CHECK_INT(sizeof(alloc.trips) / sizeof(alloc.trips[0]), LIMIT_OPEN_TRIPS);
     alloc_init(&alloc);
     alloc_info(&alloc, &info);

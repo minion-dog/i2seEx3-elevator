@@ -4,21 +4,26 @@ The scripted allocators implement the engine's Allocator protocol inside the tes
 and no rules of their own, so a test decides every answer. Each one keeps a log of every call it got.
 The random maker is seeded: the same seed always gives the same building and the same request list.
 
-Not a test file and not run on its own. Used by tests/test_engine.py and tests/test_recording.py.
+Not a test file and not run on its own. Used by tests/test_engine.py, tests/test_recording.py,
+tests/test_model.py and tests/test_parity.py.
 """
 
 import csv
 import json
 import math
 import random
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from sim import contract_io
-from sim.model import ASSIGN, DROPOFF, PICKUP, ElevatorModel, Request, SimConfig, StateReport
+from allocator.twin.protocol import TwinAllocator
+from sim import contract_io, engine
+from sim.elevator_machine import ElevatorMachine
+from sim.link import CallableTransport, WireAllocator
+from sim.model import ASSIGN, DROPOFF, PICKUP, ElevatorModel, Request, SimConfig, StateReport, Trip
 
 # ---------------------------------------------------------------------------
 # CONSTANTS
@@ -409,6 +414,60 @@ def check_run_files(
         recording = json.load(file)
     _check_p4(recording, stops, config, requests, weight_kg, facts)
     return facts
+
+
+# ---------------------------------------------------------------------------
+# PUBLIC: the engine against the twin in this process (checks P1 and P2, BUILD_SPEC section 11)
+# ---------------------------------------------------------------------------
+
+
+def run_twin(
+    config: SimConfig,
+    requests: list[Request],
+    ask_predict: bool = False,
+    on_departure: Callable[[engine.World, ElevatorMachine], None] | None = None,
+    twin: TwinAllocator | None = None,
+    passenger_weight_kg: float = engine.DEFAULT_WEIGHT_KG,
+) -> tuple[engine.World, TwinAllocator]:
+    """Runs the engine with the twin behind an in-process line transport, and returns the world and the twin.
+
+    config: the building. requests: the request list (at least one). ask_predict: True asks for the twin's
+    forecast right after every answer (world.predicts). on_departure: called after each departure report.
+    twin: the twin to use, so that on_departure can read it during the run; None makes a new one.
+    passenger_weight_kg: the weight of every passenger in the run, in kilograms.
+    The twin's model can be read afterwards through twin.a.
+    """
+    if twin is None:
+        twin = TwinAllocator()
+    allocator = WireAllocator(CallableTransport(twin.handle_line))
+    worlds: list[engine.World] = []
+
+    def keep_world(world: engine.World, trip: Trip) -> None:
+        """Keeps the world of the run at the first answer. world: the run. trip: not read."""
+        if len(worlds) == 0:
+            worlds.append(world)
+
+    settings = engine.RunSettings(
+        passenger_weight_kg=passenger_weight_kg,
+        ask_predict=ask_predict,
+        on_departure=on_departure,
+        on_response=keep_world,
+    )
+    engine.run(config, requests, settings, allocator)
+    allocator.close()
+    return worlds[0], twin
+
+
+def forecast_of(prediction: object, number: int) -> dict[str, Any]:
+    """Returns the row of one trip in a `prediction` body. prediction: the body. number: the trip's number.
+
+    Fails the test when the forecast does not list that trip.
+    """
+    assert isinstance(prediction, dict), f"no forecast: {prediction!r}"
+    for row in prediction["trips"]:
+        if row["number"] == number:
+            return dict(row)
+    raise AssertionError(f"the forecast does not list trip {number}: {prediction}")
 
 
 # ---------------------------------------------------------------------------

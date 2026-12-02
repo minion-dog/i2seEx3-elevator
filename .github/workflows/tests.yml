@@ -23,3 +23,7 @@ jobs:
         env:
           EX3_SANITIZE: "1"
         run: python tools/test_report.py --no-save
+      - name: The C tests again with clang, strict warnings and the stack-frame limit (Windows builds with clang)
+        env:
+          EX3_CC: clang
+        run: python -m pytest -q -p no:cacheprovider tests/test_c_core.py
