@@ -17,9 +17,20 @@ What is done, what is next, and what was decided on the way. Newest entry first.
 | M3 The race page | built, reviewed twice, integrated (entry 8) |
 | Stand-out: a chip-like CPU (RISC-V, doubles in software) | built, passing (entry 8) |
 | M4 Board-ready, first part | built and reviewed (entry 7); the run on a real board waits for Maor |
-| M5 Wrap-up (README, conclusion, by-hand sheet, final docs, video, slides) | next |
+| M5 Wrap-up (README, conclusion, by-hand sheet, final docs, video, slides) | built, reviewed, integrated (entry 9) |
+| What waits for Maor | the list at the end of entry 9 |
 
 Open for Maor at the end (never claimed before he did them): a real double-click of `Run Demo.bat` on his PC; his read of the Hebrew files; the by-hand sheet; the board; the 3 clicks for the live link; the defence questions with Noam.
+
+## 2 Dec 2026, entry 9: M5, the hand-in
+
+**What was built.** `README.md` (English, as the pair's Ex2 README: what it is, the 3 run steps first, one picture, the result table, the 12 sheet items with their checks). `docs/06_CONCLUSION.md`: every number is written by `tools/make_conclusion.py` from a fresh `compare`, and a test compares them. `docs/07_BY_HAND.md`: the 4-floor scenario worked out with a calculator, where the two methods choose differently for R3 and the sheet shows why (E1 adds 6 s to R1 and saves R3 10 s); a test compares every number with a run. `tools/sheet_check.py`: the 12 items of the assignment sheet with the checks that cover them; item 11 stays OPEN until `board-report.txt` exists and says the board's answers equal the PC's. The video, `docs/video/ex3-demo.mp4` (46 s, made by `tools/make_video.py` from the real page with `?tour=1`, five beats with Hebrew captions). Four slides, `docs/slides/` (HTML and PDF, in the page's look). The final Hebrew docs 01 to 05, equal to the code (a test finds every name of `03_DESIGN.md` in the code). The board check in `Flash Board.bat` now writes `board-report.txt`. `Run Demo.bat` now also runs the comparison, so the page's table is never empty.
+
+**Reviews.** A reviewer in the lecturer's place graded the first version 81 of 100 and listed 15 points; a second reviewer checked the Hebrew against the code. Fixed: the empty comparison in the demo, a hand font whose ayin read like a 3, a by-hand sheet that could not show why the methods differ, the missing board report, wrong-direction Hebrew lines on GitHub, numbers that drifted between documents, and a sheet check that could say "0 failing" while a test was red. Not fixable here: the real board, and Maor's and Noam's own reading.
+
+**Checks, as run by the integrator on the exact tree of the commit:** `python tools/test_report.py --no-save` GREEN: 1,038 tests pass, 27 of 27 planted bugs caught, the 1,000-request run 9.9 s, the page's mean frame 16.7 ms; with `EX3_SANITIZE=1` and `--quick` GREEN (926 pass, 112 slow ones left out); ruff and mypy clean; 3,296 of 3,300 words in the spec documents; 0 right-to-left problems in 11 documents; code lines sim/ 3,249 of 3,500, C core and host 3,819 of 4,200, twin 1,057 of 1,100, web/ 1,692 of 1,700, esp32 199 of 200, tools/ 2,867 of 2,900; `./run_demo.sh` exits 0 (17.1 s with the C stand-in, the comparison included); `tools/sheet_check.py`: 10 of 12 covered, item 11 OPEN (no board yet), item 9 waiting for the saved full test report, which is made right after this commit on its exact tree and committed next.
+
+**What waits for Maor** (never claimed before he did it): a real double-click of `Run Demo.bat` on his PC; reading the Hebrew files and the decisions D23 to D57, and confirming or changing them; checking the by-hand sheet with a calculator; the board: `Flash Board.bat`, then sending back `board-report.txt`; GitHub Pages, three clicks, for a live link to `docs/demo/index.html`; with Noam, answering the defence questions without the code.
 
 ## 2 Dec 2026, entry 8: M3, the race page, and the chip-like CPU
 

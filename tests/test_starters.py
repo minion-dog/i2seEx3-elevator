@@ -7,7 +7,9 @@ Run: python -m pytest tests/test_starters.py
 
 import os
 import re
+import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -39,6 +41,11 @@ NOT_OUR_FILES = (
     ".mypy_cache",
     ".ruff_cache",
 )
+LIVE_RUN_FAILED = (  # what Run Demo says when the live run fails, before it opens the recorded page
+    "The live run did not work (exit {}). Opening a recorded run made on the build machine instead."
+    " Details: out{}run-log.txt"
+)
+FAILING_EXIT = 3  # the exit code of the fake live run of TC-BAT-11
 FORBIDDEN = (
     (re.compile(r"enabledelayedexpansion", re.I), "delayed expansion"),
     (re.compile(r"^\s*timeout\b", re.I | re.M), "the timeout command"),
@@ -170,3 +177,36 @@ def test_tc_bat_9_the_linux_setup_twin_refuses_an_old_python() -> None:
     )
     assert done.returncode == 1
     assert "Python 3.10 or newer was not found" in done.stdout
+
+
+def test_tc_bat_10_run_demo_says_plainly_why_it_opens_the_recorded_page() -> None:
+    """TC-BAT-10: when the live run fails, Run Demo.bat says so in one plain line, with the run's exit code
+    and where the details are, before it opens the recorded page (BUILD_SPEC 14: what failed, what
+    happens now, where the details are)."""
+    lines = (REPO_ROOT / "Run Demo.bat").read_text(encoding="ascii").splitlines()
+    said = "echo " + LIVE_RUN_FAILED.format("%EX3_RESULT%", "\\")
+    assert said in lines
+    assert lines[lines.index(said) - 1] == 'if "%EX3_RESULT%"=="0" goto done'
+
+
+@pytest.mark.skipif(os.name == "nt", reason="run_demo.sh is the Linux twin; Windows has Run Demo.bat")
+def test_tc_bat_11_the_linux_demo_twin_says_why_it_shows_the_recorded_page(tmp_path: Path) -> None:
+    """TC-BAT-11: run_demo.sh, whose live run ends with exit code 3, first prints the plain line with that
+    code and the details file, then the recorded page's path, and ends with exit code 0."""
+    shutil.copyfile(REPO_ROOT / "run_demo.sh", tmp_path / "run_demo.sh")
+    (tmp_path / "sim").mkdir()
+    (tmp_path / "sim" / "__init__.py").write_text("", encoding="utf-8")
+    (tmp_path / "sim" / "__main__.py").write_text(f"import sys\nsys.exit({FAILING_EXIT})\n", encoding="utf-8")
+    (tmp_path / "docs" / "demo").mkdir(parents=True)
+    (tmp_path / "docs" / "demo" / "index.html").write_text("<!doctype html>\n", encoding="utf-8")
+    done = subprocess.run(
+        ["bash", str(tmp_path / "run_demo.sh")],
+        capture_output=True,
+        encoding="utf-8",
+        env={"PYTHON": sys.executable, "PATH": os.environ.get("PATH", ""), "EX3_NO_BROWSER": "1"},
+        check=False,
+    )
+    lines = done.stdout.splitlines()
+    assert lines[0] == LIVE_RUN_FAILED.format(FAILING_EXIT, "/"), done.stdout + done.stderr
+    assert lines[-1].endswith("docs/demo/index.html"), done.stdout
+    assert done.returncode == 0

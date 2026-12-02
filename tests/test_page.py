@@ -4,7 +4,7 @@ Four kinds of checks:
 - Python only: the page is one file that loads nothing from outside, its data block holds exactly the
   recordings it was given (also a title with "</script>" in it), the texts, the lobby by the simulator's
   rule and the race to open on; the comparison's lines are made from the table; the simulator imports
-  nothing from web/, and making the page does not change what a run writes.
+  nothing from web/, and making the page does not change what a run writes; one font family.
 - Node (skipped when `node` is not installed): web/app.js loaded without a browser gives the same elevator
   positions as sim/motion.py, the same passenger states and live numbers as a slow Python computation and,
   at the end, as sim/metrics.py; the leader it shows never jumps or names the panel behind; every line of
@@ -16,8 +16,9 @@ Four kinds of checks:
   Recording.snapshot and no group is ever out of sight, at 1280x720, at 1100x700 and on a phone, where
   the panels stand one under the other; a moving elevator shows its direction and its next stop; the
   state words do not flicker; a scrubbed moment shows the same stamps whatever came before; "Why this
-  elevator?", the comparison and the tour show what the data says; both languages read right; nothing
-  overlaps or is cut. The two stills of docs/looks/ are made the same way.
+  elevator?", the comparison and the tour show what the data says; the tour's caption is a clear bar at
+  the bottom (the video); both languages read right; nothing overlaps or is cut. The two stills of
+  docs/looks/ are made the same way.
 - The command line: `page [--publish]` and the page at the end of `demo`, with EX3_OUT in a test folder.
 
 The stored recordings in tests/vectors/recordings/: web_tower6 and web_small4 come from the engine with the
@@ -74,6 +75,10 @@ EXPLAIN = "check_7_floors"  # stored: a real race of the demo set, both methods 
 COMPARISON = STORED_DIR / "comparison.json"  # stored: a real comparison table (python -m sim compare)
 HEBREW = re.compile(r"[\u0590-\u05FF]")  # a Hebrew letter or mark
 JPEG_SIZE = (2880, 1800)  # pixels of a still: 1440x900 at device scale factor 2
+PAGE_FONT = "IBM Plex Sans Hebrew"  # the page's one font family (TC-WEB-35)
+FONT_FILE_START = "ibm-plex-sans-hebrew-"  # the start of every font file's name in web/fonts/
+FONT_LICENCE = "OFL-IBM-Plex-Sans-Hebrew.txt"  # the licence of that family, beside its files
+FONT_DECLARATION = re.compile(r"\bfont(?:-family)?:([^;}]*)")  # a font or font-family declaration of CSS
 TOUR: list[dict[str, Any]] = [  # a three-step tour, played with ?tour=1 (TC-WEB-24); the video has its own
     {"at_s": 0.0, "scenario": EXPLAIN, "speed": 100, "caption": {"he": "צעד ראשון", "en": "Step one"}},
     {"at_s": 0.6, "time_s": 40.0, "select": "R3", "caption": {"he": "צעד שני", "en": "Step two"}},
@@ -101,6 +106,47 @@ LEAD_SWITCH_S = 1.0  # a new leader is named only when ahead by this much (web/a
 LEAD_CALM_S = 5.0  # seconds of the run between the shown leader and a new one on the other panel
 LEAD_STEP_S = 0.5  # seconds of the run between two counts of the leader check
 DOOR_WORDS = ("opening", "open", "closing")  # merged into one word from x10 on
+CAPTION_SIZES = [[1920, 1080], [1280, 720]]  # the windows of the caption check: the video, a small screen
+CAPTION_MIN_REM = 1.35  # the tour's caption is about 1.4 rem (web/style.css .tcap)
+CAPTION_MIN_PX = 20.0  # and never smaller than this, so it reads in a 720p video
+CAPTION_LINES = 2  # the most lines a caption may take
+CENTRE_PX = 2.0  # how far the caption's middle may be from the window's middle, pixels
+BOTTOM_PX = 24.0  # the most room under the caption bar, pixels
+CAPTION_JS = """
+const { chromium } = require("playwright");
+const ask = JSON.parse(process.argv[1]);
+(async () => {
+  const browser = await chromium.launch();
+  const seen = [];
+  for (const [width, height] of ask.sizes) {
+    for (const lang of ["he", "en"]) {
+      const tab = await browser.newPage({ viewport: { width: width, height: height } });
+      await tab.goto(ask.url + "?tour=1&lang=" + lang);
+      await tab.waitForSelector("#cap:not([hidden])");
+      for (const text of ask.captions[lang]) {
+        seen.push(await tab.$eval("#cap", (cap, said) => {
+          cap.textContent = said;
+          const range = document.createRange();
+          range.selectNodeContents(cap);
+          const tops = new Set(Array.from(range.getClientRects(), (box) => Math.round(box.top)));
+          const box = cap.getBoundingClientRect();
+          return {
+            width: innerWidth, height: innerHeight, lines: tops.size,
+            rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+            font_px: parseFloat(getComputedStyle(cap).fontSize),
+            left: box.left, right: box.right, top: box.top, bottom: box.bottom,
+            sheet_bottom: document.querySelector(".sheet").getBoundingClientRect().bottom,
+            cut: cap.scrollHeight > cap.clientHeight + 1 || cap.scrollWidth > cap.clientWidth + 1,
+          };
+        }, text));
+      }
+      await tab.close();
+    }
+  }
+  await browser.close();
+  console.log(JSON.stringify(seen));
+})();
+"""  # opens a page with ?tour=1 at each size and language, and measures the caption bar with each text
 OUTSIDE = re.compile(  # a reference to anything that is not inside the page itself
     r"""(?<![\w.-])(?:src|href|action|poster|data)\s*=\s*["']?(?!data:|#|["'])"""  # an HTML attribute
     r"""|url\(\s*["']?(?!data:|#|["'])|\.src\s*=|https?:|\bfetch\s*\(|XMLHttpRequest|@import"""
@@ -536,6 +582,25 @@ def test_tc_web_2_the_page_names_no_outside_address(tmp_path: Path) -> None:
     assert 'url("fonts/' not in html
 
 
+def test_tc_web_35_one_font_family_also_for_the_hand_notes() -> None:
+    """TC-WEB-35: every font the style names is IBM Plex Sans Hebrew, also for the hand notes (the
+    leader's stamp, the state words), which use its 600: the hand font drew the Hebrew ayin like a 3, so
+    "בעצירה" read "בעצ3רה" on the page and in the video. web/fonts/ holds exactly the font files
+    style.css names and the licence of that family."""
+    css = (page.WEB_DIR / page.STYLE_FILE).read_text(encoding="utf-8")
+    named: list[str] = []
+    for declaration in FONT_DECLARATION.findall(css):
+        named += re.findall(r'"([^"]+)"', declaration)
+    assert len(named) >= 1
+    assert set(named) == {PAGE_FONT}, set(named)
+    hand = re.search(r"^\.hand \{([^}]*)\}", css, re.MULTILINE)
+    assert hand is not None
+    assert re.search(rf'font: 600 [^;]*"{PAGE_FONT}"', hand.group(1)), hand.group(1)
+    held = sorted(path.name for path in (page.WEB_DIR / page.FONTS_DIR).iterdir())
+    assert held == sorted([*page.font_files(), FONT_LICENCE])
+    assert all(name.startswith(FONT_FILE_START) for name in page.font_files())
+
+
 def test_tc_web_3_a_script_end_in_a_title_does_not_break_the_page(tmp_path: Path) -> None:
     """TC-WEB-3: a title with "</script>", "<!--" and a line separator survives in the data block."""
     tricky = all_stored()
@@ -761,8 +826,9 @@ def test_tc_web_17_the_page_command_rebuilds_the_page_from_out(
 @pytest.mark.slow
 def test_tc_web_18_the_demo_ends_with_the_page_open(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """TC-WEB-18: `demo` (the twin: EX3_CC hides every compiler) builds demo.html from the runs it wrote,
-    comparison.json when it is there and run-info.json, and opens it in the browser as a file:// address;
-    with --no-browser it opens nothing. The console table stays."""
+    the comparison.json it wrote (the whole comparison set: it equals the stored table of a real
+    `compare`) and run-info.json, and opens it in the browser as a file:// address; with --no-browser it
+    opens nothing. The console table stays."""
     opened: list[str] = []
 
     def fake_open(url: str) -> bool:
@@ -773,9 +839,8 @@ def test_tc_web_18_the_demo_ends_with_the_page_open(tmp_path: Path, monkeypatch:
     monkeypatch.setattr(webbrowser, "open", fake_open)
     monkeypatch.setenv("EX3_CC", "none")
     out = tmp_path / "out"
-    out.mkdir()
-    shutil.copyfile(COMPARISON, out / metrics.COMPARISON_FILE)
     assert cli.main(["demo", "--out", str(out)]) == 0
+    assert json.loads((out / metrics.COMPARISON_FILE).read_text(encoding="utf-8")) == stored_comparison()
     made = out / cli.PAGE_FILE
     assert opened == [made.resolve().as_uri()]
     data = page.read_data(made)
@@ -1522,6 +1587,39 @@ def test_tc_web_34_a_scrubbed_moment_shows_the_same_stamps(browser_report: dict[
     assert len(moments) == RESCRUB_MOMENTS
     for t, (from_start, from_end) in zip(moments, browser_report["rescrub"], strict=True):
         assert from_start == from_end, (t, from_start, from_end)
+
+
+@pytest.mark.slow
+@slow_browser
+def test_tc_web_36_the_tour_caption_is_a_clear_bar_at_the_bottom(tmp_path: Path) -> None:
+    """TC-WEB-36: with ?tour=1 (the video), every caption of web/tour.json, in Hebrew and in English, at
+    1920x1080 and at 1280x720, stands in a bar at the bottom centre of the window: its type is about
+    1.4 rem (never under 20 px), it holds at most two lines and nothing of it is cut, and it is below the
+    sheet, so it hides no part of the race. Without ?tour=1 there is no caption (TC-WEB-24)."""
+    tour = page.read_tour()
+    assert tour is not None
+    captions = {lang: [step["caption"][lang] for step in tour if "caption" in step] for lang in ("he", "en")}
+    made = tmp_path / "tour page.html"
+    page.make_page(all_stored(), stored_comparison(), None, made, tour=[tour[0]])
+    ask = {"url": made.resolve().as_uri(), "sizes": CAPTION_SIZES, "captions": captions}
+    done = subprocess.run(
+        ["node", "-e", CAPTION_JS, json.dumps(ask)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=BROWSER_WAIT_S,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    seen: list[dict[str, Any]] = json.loads(done.stdout)
+    assert len(seen) == len(CAPTION_SIZES) * (len(captions["he"]) + len(captions["en"]))
+    for bar in seen:
+        assert bar["font_px"] >= CAPTION_MIN_REM * bar["rem"] and bar["font_px"] >= CAPTION_MIN_PX, bar
+        assert bar["lines"] <= CAPTION_LINES and not bar["cut"], bar
+        assert abs((bar["left"] + bar["right"]) / 2.0 - bar["width"] / 2.0) <= CENTRE_PX, bar
+        assert bar["left"] >= 0.0 and bar["right"] <= bar["width"], bar
+        assert bar["bottom"] <= bar["height"] and bar["height"] - bar["bottom"] <= BOTTOM_PX, bar
+        assert bar["top"] >= bar["sheet_bottom"], bar
 
 
 if __name__ == "__main__":

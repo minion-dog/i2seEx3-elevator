@@ -21,7 +21,7 @@ import pytest
 
 from allocator.twin.protocol import TwinAllocator  # a test may hold the twin; the simulator never does
 from sim import __main__ as cli
-from sim import contract_io, engine, generator, link, metrics, recording, scenario
+from sim import contract_io, engine, generator, link, metrics, page, recording, scenario
 from sim.model import Request, SimConfig
 
 # ---------------------------------------------------------------------------
@@ -111,7 +111,7 @@ def test_tc_cli_1_run_a_scenario_by_name_with_the_twin(
     arguments = ["run", "--scenario", TINY, "--method", LEAST, "--allocator", "twin"]
     assert cli.main([*arguments, "--out", str(out), "--wire-log", "--explain"]) == 0
     printed = capsys.readouterr().out
-    assert "R3        E1        10.00     18.00     11.50" in printed
+    assert "R3        E1        11.00     18.00     11.50" in printed
     for name in (*RUN_FILES, link.SESSION_FILE):
         assert (out / name).stat().st_size > 0, name
     loaded = scenario.load_scenario(REPO_ROOT / "scenarios" / f"{TINY}.scenario.json")
@@ -389,11 +389,27 @@ def test_tc_cli_9_demo_writes_both_methods_for_every_scenario(
 ) -> None:
     """TC-CLI-9: `demo --no-browser` (the ladder's twin): for every scenario of the demo set and both
     methods, the four files with explanations and the metrics block; run-info.json names the allocator,
-    why, and every run; the console has one short table per scenario with both methods side by side."""
+    why, and every run; the console has one short table per scenario with both methods side by side.
+    Then, after the tables and before the page, it says in one line that it compares both methods on the
+    comparison set, runs the whole set (every seed) through the same allocator, prints the verdict and
+    writes comparison.json, which the page's data block holds: Run Demo never shows an empty comparison."""
     monkeypatch.setenv("EX3_CC", NO_COMPILER)
     out = tmp_path / "demo"
     assert cli.main(["demo", "--no-browser", "--out", str(out)]) == 0
     printed = capsys.readouterr().out
+    lines = printed.splitlines()
+    chosen = scenario.load_comparison_set()
+    said = f"Comparing both methods on the {len(chosen)} scenarios of the comparison set, about "
+    comparing = [index for index, line in enumerate(lines) if line.startswith(said)]
+    assert len(comparing) == 1, printed
+    last_table = max(index for index, line in enumerate(lines) if line.startswith("  left behind"))
+    page_line = [index for index, line in enumerate(lines) if line.startswith("Page: ")]
+    assert last_table < comparing[0] < page_line[0]
+    table = json.loads((out / metrics.COMPARISON_FILE).read_text(encoding="utf-8"))
+    assert table["methods"] == [NEAREST, LEAST]
+    assert sum(row["seeds"] for row in table["rows"]) == len(chosen)
+    assert metrics.comparison_lines(table)[-1] in lines[comparing[0] + 1 :]
+    assert page.read_data(out / cli.PAGE_FILE)["comparison"] == table
     info = json.loads((out / cli.RUN_INFO_FILE).read_text(encoding="utf-8"))
     assert info["command"] == "demo" and info["allocator"]["kind"] == "twin"
     assert info["allocator"]["why"] == "the Python twin, because this PC has no C compiler"

@@ -426,11 +426,11 @@ Order: M0 (done), M1, M2a, M2b, the hand-in skeleton, M3, M4, M5, the tag `handi
 ### M4. Board-ready
 
 - **Builds:** the firmware wrapper: the same lines over the USB serial port and over a Wi-Fi TCP server; the Wi-Fi name and password arrive at run time over the cable and are stored on the board. CI builds one image per chip family and publishes the images on a branch of this repo.
-- **Builds:** `tools/flash_board.py` and `Flash Board.bat`: find the port, read the chip type, fetch the image and check its hash, flash, then run the board check over the cable and print one verdict. `board-check` replays the stored streams to the board and compares every reply with the stand-in's.
+- **Builds:** `tools/flash_board.py` and `Flash Board.bat`: find the port, read the chip type, fetch the image and check its hash, flash, then run the board check over the cable and print one verdict. The board check (in `Flash Board.bat`, also alone with `--check-only`, D57) replays the stored streams to the board and compares every reply with the stand-in's.
 - **Check:** the firmware builds for ESP32, ESP32-S3 and ESP32-C3 and stays under the memory budget.
 - **Check:** the flash script's decisions are unit-tested without a board: which port, which image for which chip, which advice for which error. On Windows CI `Flash Board.bat` with no board ends with a clear message and a known exit code.
 - **Check:** every stored bad line on the PC build under the sanitizers; a seeded mutation of all stored lines with a fixed number of rounds: always exactly one valid reply line, and a valid request afterwards still gets the right answer.
-- **OPEN until Maor's board has run it** (never claimed before that): the board gives the same answers as the stand-in on the stored streams; the worst answer time is under 1 second; the board's free memory is printed. `Run Board Check.bat` writes `board-report.txt`; only that file turns sheet item 11 green.
+- **OPEN until Maor's board has run it** (never claimed before that): the board gives the same answers as the stand-in on the stored streams; the worst answer time is under 1 second; the board's free memory is printed. `Flash Board.bat` writes `board-report.txt`; only that file, when it says the answers are equal, turns sheet item 11 green.
 - If there is no working board by the hand-in: the docs say plainly that no board ran it. The TA is asked about a course board first.
 
 ### M5. Wrap-up
