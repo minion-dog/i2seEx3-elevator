@@ -40,7 +40,7 @@ BUDGETS: tuple[Budget, ...] = (
     Budget("sim/", ("sim",), (".py",), 3500),
     Budget("allocator/core + host", ("allocator/core", "allocator/host"), (".c", ".h"), 4200),
     Budget("allocator/twin/", ("allocator/twin",), (".py",), 1100),
-    Budget("web/", ("web",), (".js", ".css"), 1300),
+    Budget("web/", ("web",), (".js", ".css"), 1700),
     Budget("allocator/esp32/", ("allocator/esp32",), (".c", ".h", ".cpp", ".ino"), 200),
     Budget("tools/", ("tools",), (".py",), 2600),
 )

@@ -548,7 +548,7 @@ The demo ladder (decision D30). The aim: a first picture within about 30 seconds
 | `sim/` | 3,500 (raised from 2,400 to 3,200 after M2a, D44, and to 3,500 after M2b, D53: the command line of M2b took about 450 lines, and the page maker of M3 needs about 150) |
 | `allocator/core/` + `allocator/host/` | 4,200 (raised from 1,900 to 3,000 on 2 Dec, D39, and to 4,200 after M2a, D44: the machine port and the tracked model used about 1,400 lines; room is left for Least added time and `explain`) |
 | `allocator/twin/` | 1,100 (raised from 600 after M2a, D44: the twin mirrors the C model line for line, so it grows with it) |
-| `web/` (JavaScript and CSS) | 1,300 |
+| `web/` (JavaScript and CSS) | 1,700 (raised from 1,300 after M3, D55: the reviewed page needed about 1,470 lines; at 1,300 the tour player, the motion cues and the phone layout had been cut) |
 | `allocator/esp32/` (our wrapper) | 200 |
 | `tools/` | 2,600 (raised from 1,900 after M2b and M4, D54: the planted bugs, the report's stress line and the flash tool of M4, about 500 lines; and for M5's conclusion, sheet, video and RISC-V tools) |
 
