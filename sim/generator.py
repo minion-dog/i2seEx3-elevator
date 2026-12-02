@@ -35,6 +35,7 @@ LUNCH_WAVES = 4  # lunch: out, back, out, back; each wave is an equal part of th
 DEFAULT_ENTRY_SHARE = 0.85  # the share of trips that use an entry floor when a scenario names none
 LOAD_WINDOW_S = 300.0  # a load is counted in requests per elevator per 5 minutes (300 s)
 TICKS_PER_SECOND = 100  # times are whole hundredths of a second: 2 decimals, as in requests.csv
+MIN_GAP_TICKS = 1  # the shortest gap, in hundredths of a second: no two requests share a time
 ID_PREFIX = "R"  # request ids are R1, R2, ... in time order
 
 # ---------------------------------------------------------------------------
@@ -113,7 +114,7 @@ def generate_requests(
     ticks = 0
     for index in range(count):
         gap_ticks = round(rng.expovariate(1.0 / mean_gap_s) * TICKS_PER_SECOND)
-        ticks += max(1, gap_ticks)  # at least one hundredth: no two requests share a time
+        ticks += max(MIN_GAP_TICKS, gap_ticks)
         trips = kinds[0][1]
         if profile == LUNCH and (index * LUNCH_WAVES // count) % 2 == 1:
             trips = kinds[1][1]  # an odd wave: back from lunch

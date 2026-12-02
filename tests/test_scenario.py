@@ -110,6 +110,16 @@ CONTENT_BROKEN: list[tuple[str, dict[str, Any], str]] = [
         'out_of_service: the building has no elevator "E9"',
     ),
     ("nobody serves a request", changed(GOOD, out_of_service=["E1", "E2"]), "no elevator in service"),
+    (  # ariel_tower without E1: E2 skips floors 1 to 9, and R1 of this list goes from 1 to 4
+        "only the elevator out of service serves a request",
+        changed(
+            GOOD,
+            config="ariel_tower.config.json",
+            requests="check_7_floors.requests.csv",
+            out_of_service=["E1"],
+        ),
+        'request "R1" (floor 1 to 4): no elevator in service',
+    ),
     ("elevator too weak", changed(GOOD, passenger_weight_kg=700), "passenger_weight_kg"),
     ("no such config", changed(GOOD, config="nowhere.config.json"), "config"),
     ("no such list", changed(GOOD, requests="nowhere.requests.csv"), "requests"),

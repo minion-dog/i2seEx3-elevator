@@ -40,7 +40,7 @@ Open for Maor at the end (never claimed before he did them): a real double-click
 | The firmware built the core without the strict warnings | `allocator/esp32/strict_core.py` adds the PC's strict flags to the core's files; the CI checks that all six got them |
 | `--quick` still ran the slow tests | It leaves them out and says how many |
 
-**Checks, as run by the integrator on the exact tree of the commit:** CHECKS_PLACEHOLDER
+**Checks, as run by the integrator on the exact tree of the commit:** `python tools/test_report.py --no-save` GREEN (652 tests pass, 2 of 2 planted bugs caught); the same with `EX3_SANITIZE=1` and `--quick` GREEN (594 pass, 58 slow tests left out; the last fix agent's full sanitizer run passed every test of M2a); ruff and mypy clean; contract files unchanged; 0 right-to-left problems; code lines sim/ 2,069 of 3,200, C core and host 3,496 of 4,200, the twin 863 of 1,100 (D44); `./run_demo.sh` exits 0 with the C stand-in, which proved itself on the stored answers; `sizeof(Allocator)` is 50,392 bytes on the PC (budget 73,728). The simulator side of M2b was left out of this commit: it was still being built.
 
 **Not done in M2a, on purpose:** `explain` and the work counters `events` and `visits` (M2b, check P9).
 
