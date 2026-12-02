@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Scenario file of the I2SE Ex3 smart elevator (plans/BUILD_SPEC.md section 9)",
+  "description": "For readers and for a test. The simulator checks the same shape with its own code (sim/scenario.py) and also what a schema cannot see: that the config and the stored list exist, that every elevator out of service is in the config, that every request has an elevator in service that stops at both floors, and that every elevator can carry one passenger. Our code is also stricter in two places a JSON Schema cannot tell apart (decision D42): a whole number written with a fraction, such as 20.0, is refused, and so is a number too large for a double, such as 1e999, which a reader turns into infinity.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "title", "config"],
+  "oneOf": [
+    {"required": ["requests"]},
+    {"required": ["traffic"]}
+  ],
+  "properties": {
+    "name": {
+      "description": "The scenario's name; also the folder of its runs under out/. The pattern ends with (?!\\n) because Python's re, which tools use for JSON Schema patterns, also lets $ match before a final newline.",
+      "type": "string",
+      "pattern": "^[a-z0-9_]{1,64}$(?!\\n)"
+    },
+    "title": {
+      "description": "The title shown on the page, in Hebrew and in English.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["he", "en"],
+      "properties": {
+        "he": {"type": "string", "minLength": 1},
+        "en": {"type": "string", "minLength": 1}
+      }
+    },
+    "config": {
+      "description": "A class config file next to this file, read untouched.",
+      "type": "string",
+      "minLength": 1
+    },
+    "requests": {
+      "description": "A stored request list next to this file, in the class format (requests.csv).",
+      "type": "string",
+      "minLength": 1
+    },
+    "traffic": {
+      "description": "A generated request list (sim/generator.py).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["profile", "requests", "mean_gap_s", "seed"],
+      "properties": {
+        "profile": {"enum": ["morning_up", "lunch", "afternoon_down", "mixed"]},
+        "requests": {"description": "How many requests; 20.0 is refused by our code (D42).", "type": "integer", "minimum": 1, "maximum": 10000},
+        "mean_gap_s": {"description": "Mean seconds between two requests: from 0.1 s, below which the lists come out slower than asked, to one hour, so that 10,000 requests stay far below the allocator's time limit of 1e9 s.", "type": "number", "minimum": 0.1, "maximum": 3600},
+        "entry_share": {"description": "Share of trips that use an entry floor; 0.85 when left out.", "type": "number", "minimum": 0, "maximum": 1},
+        "seed": {"description": "The seed of every draw, 0 or more: Python's random takes -3 as 3. 3.0 is refused by our code (D42).", "type": "integer", "minimum": 0}
+      }
+    },
+    "passenger_weight_kg": {
+      "description": "The weight of every passenger; 80 when left out.",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "out_of_service": {
+      "description": "Elevators that are out of service for the whole run (decision D12).",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string", "minLength": 1}
+    }
+  }
+}

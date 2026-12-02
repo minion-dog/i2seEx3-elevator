@@ -1,0 +1,6 @@
+{
+  "name": "office_lunch",
+  "title": {"he": "מגדל משרדים, הפסקת צהריים", "en": "Office tower, lunch break"},
+  "config": "ariel_tower.config.json",
+  "traffic": {"profile": "lunch", "requests": 200, "mean_gap_s": 15.0, "entry_share": 0.85, "seed": 1}
+}

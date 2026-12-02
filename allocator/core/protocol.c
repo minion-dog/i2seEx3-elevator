@@ -25,6 +25,7 @@
 
 #define NO_FIELD (-1)                   /* no key is left in an object, or a word is not in a list */
 #define WHOLE_TEXT_BYTES 24             /* room for the digits of the longest whole number in a reply */
+#define NUMBER_TEXT_BYTES 32            /* room for a double written with 17 digits, its sign, point and exponent */
 #define COUNT_OF(list) ((int)(sizeof(list) / sizeof((list)[0])))    /* how many words a list holds */
 #define FIRST_KEYS(count) ((1u << (count)) - 1u)                    /* the bits of the first keys of a list */
 
@@ -49,6 +50,7 @@
 #define WORDS_FLOOR_TWICE "a list of floors names a floor twice"                        /* the contract */
 #define WORDS_NO_FLOORS "a list of floors is empty"                                     /* the contract */
 #define WORDS_RANGE "a range of floors has its max below its min (contract rule 4)"     /* rule V11 */
+#define WORDS_FROM_BEYOND "from lies beyond the last candidate"                         /* `explain` (D49) */
 
 /* What each AllocError means, in plain words; the place in the list is the error's number without its sign. */
 static const char *const ERROR_WORDS[] = {
@@ -66,7 +68,9 @@ static const char *const ERROR_WORDS[] = {
     "time_s goes back",
     "src and dst are the same floor (contract rule 6)",
     "no elevator in service stops at both floors (contract rule 6)",
-    "unknown method"};
+    "unknown method",
+    "too many open trips",
+    "no request was answered since the config"};
 
 /* The keys of every object that is read. Required keys come first; the enum names their places. */
 static const char *const ENVELOPE_KEYS[] = {"type", "body"};
@@ -157,6 +161,8 @@ enum
     SERVICE_FLAG
 };
 static const char *const METHOD_KEYS[] = {"name"};
+static const char *const FROM_KEYS[] = {"from"};      /* the body of `predict` and of `explain` */
+static const char *const STATUS_WORDS[] = {"idle", "moving", "at_stop"};   /* by Tracked.status (model.h) */
 static const char *const METHOD_NAMES[] = {"nearest_elevator", "least_added_time"};    /* in AllocMethod order */
 
 /* Where one reply is written: the one writer that can never pass the end of its buffer. */
@@ -167,6 +173,8 @@ typedef struct
     size_t length;          /* bytes written so far, never more than cap */
     bool cut;               /* true when something did not fit */
 } Reply;
+
+static Prediction prediction;           /* one page of the forecast; static: too big for the stack */
 
 /* The build stops here if the short error line no longer fits the size that protocol.h promises. */
 typedef char short_reply_fits[(sizeof(REPLY_TOO_LONG) - 1 <= PROTOCOL_SHORT_REPLY_BYTES) ? 1 : -1];
@@ -215,6 +223,55 @@ static void put_whole(Reply *reply, const char *before, long value)
 
     put_text(reply, before);
     put_bytes(reply, digits, (size_t)count);
+}
+
+/*
+ * Adds a text and then a number with a fraction: one `"key":1.5` piece. %.17g gives back the same
+ * double when read; a value it writes as a whole number gets ".0", so that every reader takes it as a
+ * float, as Python's repr writes it (BUILD_SPEC 8.3).
+ * reply: the reply. before: the text in front of the number. value: a finite number.
+ */
+static void put_number(Reply *reply, const char *before, double value)
+{
+    char digits[NUMBER_TEXT_BYTES];
+    int count = snprintf(digits, sizeof(digits), "%.17g", value);
+
+    put_text(reply, before);
+    put_bytes(reply, digits, (size_t)count);
+    if (strpbrk(digits, ".e") == NULL)
+    {
+        put_text(reply, ".0");
+    }
+}
+
+/*
+ * Adds a text and then a time, or null for a time that will not happen.
+ * reply: the reply. before: the text in front. known: false writes null. time_s: the time, seconds.
+ */
+static void put_time(Reply *reply, const char *before, bool known, double time_s)
+{
+    if (!known)
+    {
+        put_text(reply, before);
+        put_text(reply, "null");
+        return;
+    }
+    put_number(reply, before, time_s);
+}
+
+/*
+ * Adds the counters object, in the order `info` and `predict` write them (the twin's _counters).
+ * reply: the reply. before: the text in front of the object. counters: the numbers.
+ */
+static void put_counters(Reply *reply, const char *before, const AllocCounters *counters)
+{
+    put_text(reply, before);
+    put_whole(reply, "{\"contradictions\":", counters->contradictions);
+    put_whole(reply, ",\"early_replays\":", counters->early_replays);
+    put_whole(reply, ",\"play_overruns\":", counters->play_overruns);
+    put_whole(reply, ",\"events\":", counters->events);
+    put_whole(reply, ",\"visits\":", counters->visits);
+    put_text(reply, "}");
 }
 
 /*
@@ -839,34 +896,176 @@ static const char *on_info(Allocator *a, JsonReader *r, Reply *reply)
     put_whole(reply, ",\"reply_bytes\":", LIMIT_REPLY_BYTES);
     put_whole(reply, ",\"id_bytes\":", LIMIT_ID_BYTES);
     put_whole(reply, ",\"predict_page\":", LIMIT_PREDICT_PAGE);
-    put_whole(reply, "},\"counters\":{\"contradictions\":", info.counters.contradictions);
-    put_whole(reply, ",\"early_replays\":", info.counters.early_replays);
-    put_whole(reply, ",\"play_overruns\":", info.counters.play_overruns);
-    put_whole(reply, ",\"events\":", info.counters.events);
-    put_whole(reply, ",\"visits\":", info.counters.visits);
-    put_whole(reply, "},\"memory\":{\"allocator_bytes\":", info.allocator_bytes);
+    put_whole(reply, ",\"explain_page\":", LIMIT_EXPLAIN_PAGE);
+    put_counters(reply, "},\"counters\":", &info.counters);
+    put_whole(reply, ",\"memory\":{\"allocator_bytes\":", info.allocator_bytes);
     put_text(reply, ",\"free_heap\":null,\"min_free_stack\":null}");            /* the firmware fills these in M4 */
     put_text(reply, ",\"timing\":{\"last_request_us\":null,\"worst_request_us\":null}}}");
     return NULL;
 }
 
 /*
- * Handles `predict` and `explain`: built in M2a and M2b. Until then the body is not read, and the
- * reply is the allocator's own "not supported yet".
+ * Handles `predict`: one page of the forecast, from the open trip `from` (BUILD_SPEC 8.3). A page holds at
+ * most LIMIT_PREDICT_PAGE trips in the model's order; `next` is where the next page starts, null on the
+ * last; `elevators` comes only on the first page; a time that will not happen is null; the counters come
+ * on every page. A page that does not fit the reply puts the counters back (protocol.h).
  */
-static const char *on_not_built(Allocator *a, JsonReader *r, Reply *reply)
+static const char *on_predict(Allocator *a, JsonReader *r, Reply *reply)
 {
-    (void)r;
-    (void)reply;
-    return error_words(alloc_predict(a, NULL, 0, LIMIT_PREDICT_PAGE));
+    AllocCounters counters = a->counters;
+    unsigned seen = 0;
+    int from = 0;
+    int count;
+    int end;
+    int k;
+    int e;
+
+    json_open(r, '{');
+    while (next_field(r, FROM_KEYS, COUNT_OF(FROM_KEYS), &seen) != NO_FIELD)
+    {
+        from = read_int(r, 0, LIMIT_OPEN_TRIPS);
+    }
+    need_keys(r, seen, COUNT_OF(FROM_KEYS));
+    if (r->error != NULL)
+    {
+        return r->error;
+    }
+    count = alloc_predict(a, &prediction, from, LIMIT_PREDICT_PAGE);
+    if (count < 0)
+    {
+        return error_words(count);
+    }
+    end = from + prediction.rows;
+    put_number(reply, "{\"type\":\"prediction\",\"body\":{\"time_s\":", a->time_s);
+    put_text(reply, ",\"trips\":[");
+    for (k = 0; k < prediction.rows; k++)
+    {
+        const PredictedTrip *row = &prediction.trips[k];
+        const TripRecord *item = &a->trips[row->trip];
+
+        put_whole(reply, k == 0 ? "{\"number\":" : ",{\"number\":", (long)item->number);
+        put_text(reply, ",\"elevator_id\":\"");
+        put_text(reply, a->config.elevators[item->elevator].id);
+        put_text(reply, row->riding ? "\",\"riding\":true" : "\",\"riding\":false");
+        put_time(reply, ",\"pickup_s\":", row->has_pickup, row->pickup_s);
+        put_time(reply, ",\"dropoff_s\":", row->has_dropoff, row->dropoff_s);
+        put_text(reply, "}");
+    }
+    if (end < count)
+    {
+        put_whole(reply, "],\"next\":", end);
+    }
+    else
+    {
+        put_text(reply, "],\"next\":null");
+    }
+    for (e = 0; from == 0 && e < a->config.elevator_count; e++)
+    {
+        put_text(reply, e == 0 ? ",\"elevators\":[{\"elevator_id\":\"" : ",{\"elevator_id\":\"");
+        put_text(reply, a->config.elevators[e].id);
+        put_text(reply, "\",\"status\":\"");
+        put_text(reply, STATUS_WORDS[a->tracked[e].status]);
+        put_time(reply, "\",\"next_open_s\":", prediction.opens[e], prediction.open_s[e]);
+        if (prediction.opens[e])
+        {
+            put_whole(reply, ",\"next_open_floor\":", prediction.open_floor[e]);
+        }
+        else
+        {
+            put_text(reply, ",\"next_open_floor\":null");
+        }
+        put_text(reply, e + 1 == a->config.elevator_count ? "}]" : "}");
+    }
+    put_counters(reply, ",\"counters\":", &a->counters);
+    put_text(reply, "}}");
+    if (!has_room(reply, 0))
+    {
+        a->counters = counters;         /* the reply will be the short error line: nothing may change */
+    }
+    return NULL;
+}
+
+/*
+ * Handles `explain`: one page of the numbers kept when the last request was answered, from the candidate
+ * `from` (BUILD_SPEC 8.3, D49). A page holds at most LIMIT_EXPLAIN_PAGE candidates in config order; `next`
+ * is where the next page starts, null on the last. A number the method did not measure, or a time that
+ * will not happen, is null. `from` at or beyond the last candidate is an error. Nothing changes.
+ */
+static const char *on_explain(Allocator *a, JsonReader *r, Reply *reply)
+{
+    const Explanation *explanation = &a->explanation;
+    int page[LIMIT_EXPLAIN_PAGE];
+    unsigned seen = 0;
+    int from = 0;
+    int rows = 0;
+    int count;
+    int k;
+
+    json_open(r, '{');
+    while (next_field(r, FROM_KEYS, COUNT_OF(FROM_KEYS), &seen) != NO_FIELD)
+    {
+        from = read_int(r, 0, LIMIT_ELEVATORS);
+    }
+    need_keys(r, seen, COUNT_OF(FROM_KEYS));
+    if (r->error != NULL)
+    {
+        return r->error;
+    }
+    count = alloc_explain(a, page, &rows, from, LIMIT_EXPLAIN_PAGE);
+    if (count < 0)
+    {
+        return error_words(count);
+    }
+    if (from >= count)
+    {
+        return WORDS_FROM_BEYOND;
+    }
+    put_whole(reply, "{\"type\":\"explanation\",\"body\":{\"number\":", explanation->number);
+    put_text(reply, ",\"method\":\"");
+    put_text(reply, METHOD_NAMES[explanation->method]);
+    put_text(reply, "\",\"chosen\":\"");
+    put_text(reply, a->config.elevators[explanation->chosen].id);
+    put_text(reply, "\",\"candidates\":[");
+    for (k = 0; k < rows; k++)
+    {
+        const Candidate *c = &explanation->candidates[page[k]];
+
+        put_text(reply, k == 0 ? "{\"elevator_id\":\"" : ",{\"elevator_id\":\"");
+        put_text(reply, a->config.elevators[page[k]].id);
+        put_text(reply, c->has_room ? "\",\"has_room\":true" : "\",\"has_room\":false");
+        put_time(reply, ",\"cost_s\":", c->has_cost, c->cost_s);
+        put_time(reply, ",\"own_s\":", c->has_cost, c->own_s);
+        put_time(reply, ",\"added_s\":", c->has_cost, c->added_s);
+        put_time(reply, ",\"pickup_s\":", c->has_pickup, c->pickup_s);
+        put_time(reply, ",\"arrival_s\":", c->has_arrival, c->arrival_s);
+        if (c->has_new_left)
+        {
+            put_whole(reply, ",\"new_left\":", c->new_left);
+        }
+        else
+        {
+            put_text(reply, ",\"new_left\":null");
+        }
+        put_text(reply, "}");
+    }
+    if (from + rows < count)
+    {
+        put_whole(reply, "],\"next\":", from + rows);
+    }
+    else
+    {
+        put_text(reply, "],\"next\":null");
+    }
+    put_text(reply, "}}");
+    return NULL;
 }
 
 /* The message types, and the handler of each in the same order. */
 typedef const char *(*Handler)(Allocator *a, JsonReader *r, Reply *reply);
 static const char *const MESSAGE_TYPES[] = {"config", "method",  "service", "state",
                                             "request", "info",   "predict", "explain"};
-static const Handler HANDLERS[] = {on_config,  on_method, on_service,   on_state,
-                                   on_request, on_info,   on_not_built, on_not_built};
+static const Handler HANDLERS[] = {on_config,  on_method, on_service, on_state,
+                                   on_request, on_info,   on_predict, on_explain};
 
 /* ------------------------------------------------------------------------- */
 /* PUBLIC                                                                    */

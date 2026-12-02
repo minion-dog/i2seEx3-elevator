@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "note": "The fixed comparison set of PLAN M2b. Written on 2 Dec 2026, before Least added time existed, and never tuned afterwards. One load rule for every building and every profile: 10 requests per elevator in service per 5 minutes, so mean_gap_s = 300 / (10 x elevators in service): 15 s on ariel_tower (2 elevators), 7.5 s on tower_20_floors (4 elevators). Why 10: about half of what one elevator of these buildings carries in 5 minutes of a morning rush, estimated by hand from the buildings' numbers alone (a round trip of about 2 minutes with about 8 passengers is about 20 passengers per 5 minutes), not from any run of any method. 200 requests per scenario, entry share 0.85, seeds 1 to 5. sim/scenario.py expands it into 40 scenarios in this order: building, then profile, then seed.",
+  "requests": 200,
+  "entry_share": 0.85,
+  "load_per_elevator_per_5_min": 10,
+  "seeds": [1, 2, 3, 4, 5],
+  "profiles": [
+    {"profile": "morning_up", "title": {"he": "עומס בוקר", "en": "morning rush"}},
+    {"profile": "lunch", "title": {"he": "הפסקת צהריים", "en": "lunch break"}},
+    {"profile": "afternoon_down", "title": {"he": "סוף יום העבודה", "en": "end of the working day"}},
+    {"profile": "mixed", "title": {"he": "תנועה לכל הכיוונים", "en": "traffic in every direction"}}
+  ],
+  "buildings": [
+    {"building": "ariel_tower", "title": {"he": "מגדל משרדים", "en": "Office tower"}},
+    {"building": "tower_20_floors", "title": {"he": "מגדל של 20 קומות", "en": "20-floor tower"}}
+  ]
+}
