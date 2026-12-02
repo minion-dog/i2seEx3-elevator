@@ -54,15 +54,10 @@ STRESS_GAP_S = 3.0  # their mean gap, seconds: the small elevators overload, pas
 STRESS_SEED = 9  # the seed of the stress run
 TICKS_PER_SECOND = 100  # request times have 2 decimals, as in requests.csv
 LOBBY_SHARE = 0.5  # share of seeded requests from the lobby, so that lines form there
-# Work budget per request (check P9): the machine events and trip copies of all look-ahead copies for
-# one request. Least added time plays each candidate twice, and one play of an elevator with k open
-# trips copies k trips and runs at most 8 * k + 64 events (BUILD_SPEC 4.3), so the work follows the
-# trips of the candidates, not of the building. The stress run below (4 elevators for 6 persons, 300
-# requests 1 to 5 s apart, 20 left behind) measured at most 530 events and 124 copies for one request;
-# a look-ahead that copies every open trip of the building (the planted bug) copied 491 there. The
-# budgets leave about 60 percent of room above the measured work and stay far under the planted bug.
-WORK_EVENTS_BUDGET = 900  # machine events played for one request
-WORK_VISITS_BUDGET = 200  # trip records copied into the scratch for one request
+# The work budget of check P9 is one rule for every test: helpers.work_budget (D53). The stress run below
+# (4 elevators for 6 persons, 300 requests 1 to 5 s apart, 20 left behind) measured at most 530 events
+# and 124 visits for one request, and at most 31 events and 5 visits over the rule's share of its open
+# trips; a look-ahead that copies every open trip of the building (the planted PB-21) breaks it.
 CANDIDATE_KEYS = [
     "elevator_id",
     "has_room",
@@ -74,7 +69,7 @@ CANDIDATE_KEYS = [
     "new_left",
 ]
 EXPLAIN_KEYS = ["number", "method", "chosen", "candidates", "next"]
-RESCUE_SEEDS = (1, 5)  # contradiction streams of TC-LAT-15 that hold the case (5 is check P6's own)
+RESCUE_SEEDS = (1, 5)  # contradiction streams of TC-LAT-15 that each hold the case (5 is check P6's own)
 
 # ---------------------------------------------------------------------------
 # HELPERS
@@ -104,6 +99,23 @@ class ExplainingTwin(TwinAllocator):
             self.explains.append(candidates)
             counters = json.loads(super().handle_line('{"type":"info","body":{}}'))["body"]["counters"]
             self.work.append((counters["events"], counters["visits"]))
+        return reply
+
+
+class CountingTwin(ExplainingTwin):
+    """The explaining twin that also notes, after every response, how many trips were open when the
+    request came (open_trips), read from its own model: the measure of the work budget of check P9."""
+
+    def __init__(self) -> None:
+        """Makes an explaining twin with no notes of open trips yet."""
+        super().__init__()
+        self.open_trips: list[int] = []
+
+    def handle_line(self, line: str) -> str:
+        """Returns the twin's reply to one line; after a response, notes the open trips but the new one."""
+        reply = super().handle_line(line)
+        if json.loads(reply)["type"] == "response":
+            self.open_trips.append(len(self.a.trips) - 1)
         return reply
 
 
@@ -570,39 +582,45 @@ def test_tc_lat_11_the_work_of_one_request_by_hand() -> None:
     assert (counters["events"], counters["visits"]) == (0, 1)
 
 
-def stress_work() -> tuple[list[tuple[int, int]], int, dict[str, int], list[list[dict[str, Any]]]]:
-    """Runs the stress run of check P9 and returns the work of every request, the passengers left behind,
-    the twin's last counters and the candidates of every explanation. The building is
-    tower_small_elevators (4 elevators for 6 persons); STRESS_REQUESTS seeded requests (seeded_requests,
-    seed STRESS_SEED) come 1 to 5 s apart."""
+def stress_work() -> tuple[CountingTwin, int]:
+    """Runs the stress run of check P9 and returns the twin, with its notes (the work, the open trips
+    and the candidates of every request, its last counters in twin.a.counters), and the passengers left
+    behind. The building is tower_small_elevators (4 elevators for 6 persons); STRESS_REQUESTS seeded
+    requests (seeded_requests, seed STRESS_SEED) come 1 to 5 s apart."""
     config = contract_io.load_config(helpers.REPO_ROOT / "scenarios" / "tower_small_elevators.config.json")
     gap = (STRESS_GAP_S - 2.0, STRESS_GAP_S + 2.0)
     requests = seeded_requests(config, STRESS_SEED, STRESS_REQUESTS, gap)
-    recording, twin = run(config, requests)
+    twin = CountingTwin()
+    recording, _ = run(config, requests, twin=twin)
     left = 0
     for p in recording.passengers:
         if p.left_s is not None:
             left += 1
-    return twin.work, left, dataclasses.asdict(twin.a.counters), twin.explains
+    return twin, left
 
 
 def test_tc_lat_12_the_work_per_request_stays_under_its_budget() -> None:
     """TC-LAT-12: check P9: on the stress run (300 requests 1 to 5 s apart on the small elevators, which
-    leave passengers behind) every request plays at most WORK_EVENTS_BUDGET machine events and copies at
-    most WORK_VISITS_BUDGET trips; the counters that must stay 0 do. A look-ahead that copies every open
-    trip of the building, not only the elevator's own (the planted "scan every trip"), fails this test.
-    Not slow (under a second), so --quick keeps it. Also BUILD_SPEC 8.2: an elevator has room exactly
-    when nobody is newly left behind, for every candidate of every request, some without room."""
-    work, left, counters, explains = stress_work()
-    most_events = max(events for events, _ in work)
-    most_visits = max(visits for _, visits in work)
+    leave passengers behind) every request plays at most the machine events and copies at most the trips
+    that helpers.work_budget allows for the trips open when it came (the one rule of check P9, D53); the
+    counters that must stay 0 do. A look-ahead that copies every open trip of the building, not only the
+    elevator's own (the planted "scan every trip", PB-21), fails this test. Not slow (under a second), so
+    --quick keeps it. Also BUILD_SPEC 8.2: an elevator has room exactly when nobody is newly left behind,
+    for every candidate of every request, some without room."""
+    twin, left = stress_work()
+    counters = dataclasses.asdict(twin.a.counters)
+    most_events = max(events for events, _ in twin.work)
+    most_visits = max(visits for _, visits in twin.work)
     print(
-        f"stress: {len(work)} requests, {left} left behind, most events {most_events}, visits {most_visits}"
+        f"stress: {len(twin.work)} requests, {left} left behind, most events {most_events}, "
+        f"visits {most_visits}, most open trips {max(twin.open_trips)}"
     )
-    assert len(work) >= STRESS_REQUESTS and left >= 1
-    assert most_events <= WORK_EVENTS_BUDGET, most_events
-    assert most_visits <= WORK_VISITS_BUDGET, most_visits
+    assert len(twin.work) >= STRESS_REQUESTS and left >= 1
+    assert len(twin.open_trips) == len(twin.work) and most_events > 0 and most_visits > 0
+    found = helpers.over_work_budget(twin.work, twin.open_trips)
+    assert found == [], "\n".join(found[:20])
     assert (counters["contradictions"], counters["play_overruns"]) == (0, 0)
+    explains = twin.explains
     without_room = 0
     for rows in explains:
         for row in rows:
@@ -744,12 +762,13 @@ def test_tc_lat_15_added_counts_only_the_passengers_who_arrive_in_both_plans() -
     the new passenger arrive with it while nobody is newly left behind (2,000 seeded runs searched), but
     the contradiction stream of check P6 does. For every candidate with room, explain's added_s equals
     the sum over a separate before and after look-ahead of a copy of the allocator taken just before the
-    request; at least one candidate has a passenger left behind in before who arrives in after, and
-    there counting that passenger would give another sum."""
+    request; on each stream of RESCUE_SEEDS at least one candidate has a passenger left behind in before
+    who arrives in after, and there counting that passenger would give another sum."""
     checked = 0
     rescued = 0
     for seed in RESCUE_SEEDS:
         found = added_checks(seed)
+        assert found[1] >= 1, seed
         checked += found[0]
         rescued += found[1]
     print(
@@ -803,3 +822,39 @@ def added_checks(seed: int) -> tuple[int, int]:
             assert row["cost_s"] == row["own_s"] + row["added_s"]
             checked += 1
     return checked, rescued
+
+
+# ---------------------------------------------------------------------------
+# TESTS: the order of the sum of added times (BUILD_SPEC 8.2 and section 1 rule 7)
+# ---------------------------------------------------------------------------
+
+
+def test_tc_lat_16_added_times_are_summed_in_order_of_number() -> None:
+    """TC-LAT-16: BUILD_SPEC 8.2 and section 1 rule 7, the twin's half of TC-ALC-10: `added` is a plain
+    loop in order of `number`. On the stored stream number_order.txt (one elevator, passengers of 120 kg,
+    boarders moved to the end of the list by departures) the twin's added_s equals, bit for bit, the sum
+    in order of number over its own look-ahead of a copy taken just before the request, for every
+    candidate with room (helpers.added_sums); the sum in list order differs from it in the last bit at
+    helpers.NUMBER_ORDER_CASE and nowhere else: a twin-only slip to list order fails here."""
+    lines = helpers.NUMBER_ORDER_STREAM.read_text(encoding="utf-8").splitlines()
+    rows = helpers.added_sums(lines)
+    differ: list[tuple[int, int]] = []
+    for number, e, added, in_number_order, in_list_order in rows:
+        assert helpers.float_bits(added) == helpers.float_bits(in_number_order), (number, e, added)
+        if helpers.float_bits(in_list_order) != helpers.float_bits(in_number_order):
+            differ.append((number, e))
+    print(len(rows), "candidates with room of number_order.txt summed by the twin")
+    assert len(rows) >= len(lines) // 3
+    assert differ == [helpers.NUMBER_ORDER_CASE], differ
+
+
+def test_tc_lat_17_the_stored_order_stream_is_rebuilt_from_its_seed() -> None:
+    """TC-LAT-17: tests/vectors/streams/number_order.txt comes out of tracked code, byte for byte: the
+    search scenario of seed NUMBER_ORDER_SEED (helpers.search_scenario), run through the engine and the
+    twin, gives message lines whose first sum that depends on its order is at NUMBER_ORDER_CASE, and the
+    lines up to that request are the stored file (helpers.order_stream_text, which the search of
+    helpers.search_order_cases and the rebuild of helpers.save_order_stream use)."""
+    lines = helpers.search_run(helpers.NUMBER_ORDER_SEED)
+    assert helpers.order_case(lines) == helpers.NUMBER_ORDER_CASE
+    text = helpers.order_stream_text(helpers.NUMBER_ORDER_SEED)
+    assert text == helpers.NUMBER_ORDER_STREAM.read_text(encoding="utf-8")

@@ -1,0 +1,6 @@
+# Packages for "Flash Board.bat": the tool that writes the firmware to the board, and the serial port.
+# Installed by Setup.bat / setup.sh into this folder only, as its last step. The demo and the tests
+# do not need them. Exact versions, so every PC gets the same tools. esptool is published only as a
+# source package, so Setup allows a source build for that one package (tools/setup_env.py).
+esptool==5.7.0
+pyserial==3.5
