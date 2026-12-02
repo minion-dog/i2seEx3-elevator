@@ -2,8 +2,10 @@
 
 The port list, the runner of the flashing tool and the serial port are small fake objects handed to the
 tool through its World; the images come from a temporary folder through a file:// address, or through a
-small web server on 127.0.0.1 that answers 404 for a missing file, as the real site does. Nothing here
-needs a board, the internet or the flashing tool installed.
+small web server on 127.0.0.1 that answers 404 for a missing file, as the real site does. The board check
+(the stored streams sent to the board, every reply compared with the PC's) runs against a fake board whose
+core is the Python twin inside this process, with its floats spelt as the C core spells them; the PC's
+own allocator is a second twin. Nothing here needs a board, the internet, a compiler or the flashing tool.
 Run: python -m pytest tests/test_flash_board.py
 """
 
@@ -18,13 +20,16 @@ import json
 import re
 import threading
 import time
-from collections.abc import Iterator
+import types
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from tools import flash_board, setup_env
+from allocator.twin.protocol import TwinAllocator
+from sim import link
+from tools import c_build, flash_board, setup_env
 from tools.flash_board import PortInfo, RunResult, WifiDetails, World
 
 # ---------------------------------------------------------------------------
@@ -176,6 +181,10 @@ BOARD_PACKAGES = (
     "websockets",
 )
 PIN = re.compile(r"([A-Za-z0-9._-]+)==([0-9][0-9A-Za-z.]*)")  # one exact version, no range, no marker
+STREAMS = REPO_ROOT / "tests" / "vectors" / "streams"  # the stored sessions the board check sends
+# a number in a reply line, outside any string: after a colon, comma or bracket, before a comma or bracket
+NUMBER = re.compile(r"(?<=[:,\[])-?[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?(?=[,\]}])")
+BOARD_ADDRESS = ("192.168.1.50", 3333)  # where the fake board listens once it joined Wi-Fi (WIFI_YES)
 
 
 # ---------------------------------------------------------------------------
@@ -190,6 +199,8 @@ class FakeBoard:
     noise: lines waiting before any reply (the board's start-up text).
     deaf_writes: how many written lines are lost before the board listens (it is still starting).
     fail_on: a message type whose writing raises an error that holds the password (the worst case).
+    core: answers every other line, as the allocator's core on the board does (board_core), or None:
+    such lines get no reply. It also answers over Wi-Fi (connect).
     """
 
     def __init__(
@@ -198,13 +209,16 @@ class FakeBoard:
         noise: tuple[bytes, ...] = (),
         deaf_writes: int = 0,
         fail_on: str = "",
+        core: Callable[[str], str | None] | None = None,
     ) -> None:
         self.replies = replies
         self.queue: list[bytes] = list(noise)
         self.deaf_writes = deaf_writes
         self.fail_on = fail_on
+        self.core = core
         self.written: list[bytes] = []
         self.opened: list[tuple[str, int]] = []
+        self.connected: list[tuple[str, int]] = []
         self.closed = 0
 
     def open(self, port: str, baud: int) -> FakeBoard:
@@ -221,7 +235,12 @@ class FakeBoard:
         if self.deaf_writes > 0:
             self.deaf_writes -= 1
             return len(data)
-        self.queue.extend(self.replies.get(kind, []))
+        if kind in self.replies:
+            self.queue.extend(self.replies[kind])
+            return len(data)
+        reply = self.core(data.decode("utf-8").removesuffix("\n")) if self.core is not None else None
+        if reply is not None:
+            self.queue.append(reply.encode("utf-8") + b"\n")
         return len(data)
 
     def readline(self) -> bytes:
@@ -233,6 +252,13 @@ class FakeBoard:
     def close(self) -> None:
         """Counts the closes."""
         self.closed += 1
+
+    def connect(self, host: str, port: int) -> link.CallableTransport:
+        """Returns a link to the board's Wi-Fi server, with the same core, and records the address asked."""
+        self.connected.append((host, port))
+        if self.core is None:
+            return link.CallableTransport(lambda line: None)
+        return link.CallableTransport(self.core)
 
 
 class FakeRunner:
@@ -248,9 +274,71 @@ class FakeRunner:
         return self.results.pop(0)
 
 
-def answering_board() -> FakeBoard:
-    """Returns a fake board that answers `board`, `info` and `wifi` (connected)."""
-    return FakeBoard({"board": [BOARD_REPLY], "info": [INFO_REPLY], "wifi": [WIFI_YES]}, START_UP_TEXT)
+def respell(found: re.Match[str]) -> str:
+    """Returns a number of a reply as protocol.c writes it: a float with %.17g, ".0" added to a whole
+    one; a whole number as it is. found: the number in the reply line."""
+    text = found.group(0)
+    if "." not in text and "e" not in text.lower():
+        return text
+    spelt = format(float(text), ".17g")
+    if "." not in spelt and "e" not in spelt:
+        spelt += ".0"
+    return spelt
+
+
+def board_core(changed: str = "", silent_at: str = "") -> Callable[[str], str | None]:
+    """Returns the core of a fake board: a twin whose replies spell every float as the C core does and
+    whose `info` names the build "esp32", as on the board.
+
+    changed: a line whose reply names another elevator, E9. silent_at: a line that gets no reply.
+    """
+    twin = TwinAllocator()
+
+    def answer(line: str) -> str | None:
+        """Returns the board's reply to one line, or None for no reply. line: without its newline."""
+        if line == silent_at:
+            return None
+        reply = NUMBER.sub(respell, twin.handle_line(line)).replace('"build":"twin"', '"build":"esp32"')
+        if line == changed:
+            parsed = json.loads(reply)
+            parsed["body"]["elevator_id"] = "E9"
+            reply = json.dumps(parsed, separators=(",", ":"))
+        return reply
+
+    return answer
+
+
+def answering_board(wifi: bytes = WIFI_YES, core: Callable[[str], str | None] | None = None) -> FakeBoard:
+    """Returns a fake board that answers `board`, `wifi` (connected, unless another reply is given) and,
+    through its core, every other line. core: the core (board_core() when None)."""
+    if core is None:
+        core = board_core()
+    return FakeBoard({"board": [BOARD_REPLY], "wifi": [wifi]}, START_UP_TEXT, core=core)
+
+
+def twin_on_the_pc() -> tuple[Any, str]:
+    """Returns the fake PC allocator of make_world: a twin inside this process, and its name."""
+    transport = link.CallableTransport(TwinAllocator().handle_line)
+    process = types.SimpleNamespace(transport=transport, close=lambda: None)
+    return process, "the Python twin (test)"
+
+
+def stored_lines(name: str = "") -> list[str]:
+    """Returns the lines the board check sends: every stored stream's sent lines, streams in name order.
+
+    name: only this stream's lines (for example "example.jsonl"); "" for all.
+    """
+    lines: list[str] = []
+    for path in sorted(STREAMS.glob("*.jsonl")):
+        if name in ("", path.name):
+            for sent, _ in link.read_session(path):
+                lines.append(sent)
+    return lines
+
+
+def report_text(tmp_path: Path) -> str:
+    """Returns the board report the tool wrote at the root of the world rooted at tmp_path."""
+    return (tmp_path / "board-report.txt").read_text(encoding="utf-8")
 
 
 def make_site(folder: Path, image: bytes = IMAGE, listed: bytes = IMAGE, family: str = "esp32s3") -> str:
@@ -278,7 +366,8 @@ def make_world(
     """Returns a World of fakes rooted in a temporary folder, and the screen it prints to.
 
     tmp_path: the temporary folder (the project root of this world). ports: the ports the PC lists.
-    runner: the fake runner of the flashing tool. board: the fake board. modules: the packages installed.
+    runner: the fake runner of the flashing tool. board: the fake board (on the cable and over Wi-Fi).
+    modules: the packages installed. The PC's own allocator is a twin inside this process.
     """
     screen = io.StringIO()
     site = make_site(tmp_path / "site")
@@ -292,6 +381,8 @@ def make_world(
         open_serial=board.open,
         has_module=lambda name: name in modules,
         sleep=lambda seconds: None,
+        pc_allocator=twin_on_the_pc,
+        open_tcp=board.connect,
     )
     return world, screen
 
@@ -742,7 +833,7 @@ def test_tc_brd_64_details_the_board_would_refuse_are_never_sent(
     board = answering_board()
     world, screen = make_world(tmp_path, [CP2102], runner, board)
     assert flash_board.main([], world) == flash_board.EXIT_OK
-    assert [json.loads(line)["type"] for line in board.written] == ["board", "info"]
+    assert "wifi" not in [json.loads(line)["type"] for line in board.written]
     assert rule in screen.getvalue()
     assert password not in screen.getvalue() + log_text(tmp_path)
 
@@ -751,7 +842,7 @@ def test_tc_brd_65_details_the_board_refuses_are_called_refused(tmp_path: Path) 
     """TC-BRD-65: the board answers `error` to the Wi-Fi details: it "refused" them; no word on 2.4 GHz."""
     write_wifi_file(tmp_path, f"HomeNet\n{PASSWORD}\n")
     runner = FakeRunner([RunResult(0, ESP32S3_TEXT), RunResult(0, "ok\n")])
-    board = FakeBoard({"board": [BOARD_REPLY], "info": [INFO_REPLY], "wifi": [WIFI_REFUSED]})
+    board = answering_board(WIFI_REFUSED)
     world, screen = make_world(tmp_path, [CP2102], runner, board)
     assert flash_board.main([], world) == flash_board.EXIT_OK
     assert "refused" in screen.getvalue()
@@ -791,7 +882,7 @@ def test_tc_brd_55_wifi_that_does_not_connect_says_so(tmp_path: Path) -> None:
     """TC-BRD-55: the board cannot join the network: "not connected", no address file, still exit code 0."""
     write_wifi_file(tmp_path, f"HomeNet\n{PASSWORD}\n")
     runner = FakeRunner([RunResult(0, ESP32S3_TEXT), RunResult(0, "ok\n")])
-    board = FakeBoard({"board": [BOARD_REPLY], "info": [INFO_REPLY], "wifi": [WIFI_NO]})
+    board = answering_board(WIFI_NO)
     world, screen = make_world(tmp_path, [CP2102], runner, board)
     assert flash_board.main([], world) == flash_board.EXIT_OK
     assert "not connected" in screen.getvalue()
@@ -812,6 +903,166 @@ def test_tc_brd_56_an_error_that_holds_the_password_is_filtered(tmp_path: Path) 
     assert "the cable broke" in log
     assert PASSWORD not in log
     assert flash_board.redact(f"a {PASSWORD} b", [PASSWORD, ""]) == "a ***** b"
+
+
+# ---------------------------------------------------------------------------
+# TESTS: the board check and board-report.txt (sheet item 11, D35)
+# ---------------------------------------------------------------------------
+
+
+def test_tc_brd_67_a_board_that_answers_as_the_pc_gets_a_report_that_says_yes(tmp_path: Path) -> None:
+    """TC-BRD-67: after writing, every stored line goes to the board over the cable and each reply is
+    compared with the PC's own allocator (floats spelt as the C core spells them count as equal): exit
+    code 0, and board-report.txt at the root names the date, the chip, the image's SHA-256, the core
+    version, the lines sent, "answers equal: yes", the worst and the mean reply time, and no Wi-Fi."""
+    runner = FakeRunner([RunResult(0, ESP32S3_TEXT), RunResult(0, "ok\n")])
+    board = answering_board()
+    world, screen = make_world(tmp_path, [CP2102], runner, board)
+    assert flash_board.main([], world) == flash_board.EXIT_OK
+    lines = stored_lines()
+    report = report_text(tmp_path)
+    assert re.search(r"^Date: \d{4}-\d\d-\d\d \d\d:\d\d$", report, re.M)
+    assert "Chip: ESP32-S3 (free memory 201234 bytes)" in report
+    assert "Core version: 1 (build esp32)" in report
+    assert f"Firmware image SHA-256: {hashlib.sha256(IMAGE).hexdigest()}" in report
+    channel = rf"^USB cable: lines sent {len(lines)} of {len(lines)}; answers equal: yes; "
+    assert re.search(channel + r"worst reply \d+\.\d ms \(limit 1000 ms\), mean \d+\.\d ms$", report, re.M)
+    assert "Wi-Fi joined: no" in report and "TCP" not in report
+    written = [line.decode("utf-8").removesuffix("\n") for line in board.written]
+    assert written[-len(lines) :] == lines
+    verdict = screen.getvalue().splitlines()[-1]
+    assert verdict.startswith("DONE") and "board-report.txt" in verdict
+    twin = TwinAllocator()
+    core = board_core()
+    respelt = [line for line in lines if twin.handle_line(line) != core(line) and '"info"' not in line]
+    assert len(respelt) > 0  # the fake board's floats really are spelt otherwise, and still count as equal
+
+
+def test_tc_brd_68_a_board_that_answers_one_line_otherwise_gets_no(tmp_path: Path) -> None:
+    """TC-BRD-68: one reply names another elevator: exit code 10, "answers equal: no" with that line and
+    the difference, and the verdict says NOT DONE; a board that stops answering: "no answer" to the line."""
+    example = stored_lines("example.jsonl")
+    index = [json.loads(line)["type"] for line in example].index("request")
+    runner = FakeRunner([RunResult(0, ESP32S3_TEXT), RunResult(0, "ok\n")])
+    world, screen = make_world(tmp_path, [CP2102], runner, answering_board(core=board_core(example[index])))
+    assert flash_board.main([], world) == flash_board.EXIT_DIFFERENT == 10
+    report = report_text(tmp_path)
+    total = len(stored_lines())
+    assert f"lines sent {total} of {total}; answers equal: no (first difference at line {index + 1}" in report
+    assert f"line {index + 1} of example.jsonl: .body.elevator_id:" in report and "'E9'" in report
+    verdict = screen.getvalue().splitlines()[-1]
+    assert verdict.startswith("NOT DONE") and "board-report.txt" in verdict
+    runner = FakeRunner([RunResult(0, ESP32S3_TEXT), RunResult(0, "ok\n")])
+    board = answering_board(core=board_core(silent_at=example[index]))
+    world, screen = make_world(tmp_path, [CP2102], runner, board)
+    assert flash_board.main([], world) == flash_board.EXIT_DIFFERENT
+    silent = f"no answer to line {index + 1} of example.jsonl"
+    assert f"lines sent {index + 1} of {total}; answers equal: no ({silent})" in report_text(tmp_path)
+
+
+def test_tc_brd_73_a_reply_of_a_second_or_more_fails_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TC-BRD-73: PLAN M4 asks every answer within 1 second: a board whose worst reply reaches the limit
+    (here the limit is set to 0 s) gets exit code 10 and NOT DONE, although every answer is equal."""
+    monkeypatch.setattr(flash_board, "REPLY_LIMIT_S", 0.0)
+    runner = FakeRunner([RunResult(0, ESP32S3_TEXT), RunResult(0, "ok\n")])
+    world, screen = make_world(tmp_path, [CP2102], runner, answering_board())
+    assert flash_board.main([], world) == flash_board.EXIT_DIFFERENT
+    report = report_text(tmp_path)
+    assert "answers equal: yes" in report and "(limit 0 ms)" in report
+    assert screen.getvalue().splitlines()[-1].startswith("NOT DONE")
+
+
+def test_tc_brd_69_no_board_or_a_silent_board_writes_no_report(tmp_path: Path) -> None:
+    """TC-BRD-69: no board (also with --check-only), or a board that never answers after writing: no
+    board-report.txt is written, so sheet item 11 stays OPEN."""
+    world, _ = make_world(tmp_path, [BLUETOOTH], FakeRunner([]), answering_board())
+    assert flash_board.main([], world) == flash_board.EXIT_NO_BOARD
+    assert flash_board.main(["--check-only"], world) == flash_board.EXIT_NO_BOARD
+    runner = FakeRunner([RunResult(0, ESP32S3_TEXT), RunResult(0, "ok\n")])
+    world, _ = make_world(tmp_path, [CP2102], runner, FakeBoard({}, START_UP_TEXT))
+    assert flash_board.main([], world) == flash_board.EXIT_NO_ANSWER
+    assert not (tmp_path / "board-report.txt").exists()
+
+
+def test_tc_brd_70_over_wifi_the_streams_go_again_and_the_password_is_nowhere(tmp_path: Path) -> None:
+    """TC-BRD-70: Wi-Fi joined: the stored lines go to the board's TCP port 3333 too, and the report says
+    "Wi-Fi joined: yes" with the address; the password is in no file and no output. A TCP port that does
+    not answer: that channel says "no", and the run ends with exit code 10."""
+    write_wifi_file(tmp_path, f"HomeNet\n{PASSWORD}\n")
+    runner = FakeRunner([RunResult(0, ESP32S3_TEXT), RunResult(0, "ok\n")])
+    board = answering_board()
+    world, screen = make_world(tmp_path, [CP2102], runner, board)
+    assert flash_board.main([], world) == flash_board.EXIT_OK
+    assert board.connected == [BOARD_ADDRESS]
+    total = len(stored_lines())
+    report = report_text(tmp_path)
+    assert "Wi-Fi joined: yes, address 192.168.1.50 port 3333" in report
+    assert f"Wi-Fi TCP port 3333: lines sent {total} of {total}; answers equal: yes" in report
+    assert PASSWORD not in screen.getvalue()
+    for path in tmp_path.rglob("*"):
+        if path.is_file() and path.name != "wifi.local.txt":
+            assert PASSWORD.encode("utf-8") not in path.read_bytes(), path
+
+    def refuse(host: str, port: int) -> link.CallableTransport:
+        """Raises what a TCP port that nobody answers raises. host, port: the board's address."""
+        raise link.LinkError(f"no allocator answers at {host}:{port}")
+
+    runner = FakeRunner([RunResult(0, ESP32S3_TEXT), RunResult(0, "ok\n")])
+    world, screen = make_world(tmp_path, [CP2102], runner, answering_board())
+    world.open_tcp = refuse
+    assert flash_board.main([], world) == flash_board.EXIT_DIFFERENT
+    assert f"Wi-Fi TCP port 3333: lines sent 0 of {total}; answers equal: no (" in report_text(tmp_path)
+    assert f"USB cable: lines sent {total} of {total}; answers equal: yes" in report_text(tmp_path)
+    assert PASSWORD not in screen.getvalue() + report_text(tmp_path) + log_text(tmp_path)
+
+
+def test_tc_brd_71_check_only_writes_nothing_to_the_board_and_still_reports(tmp_path: Path) -> None:
+    """TC-BRD-71: --check-only skips reading the chip, the download and the writing (no internet needed),
+    checks the board's answers the same way, and the report says no image was written in this run."""
+    runner = FakeRunner([])
+    board = answering_board()
+    world, screen = make_world(tmp_path, [CP2102], runner, board)
+    world.env = {"EX3_FIRMWARE_URL": "http://127.0.0.1:9"}
+    assert flash_board.main(["--check-only"], world) == flash_board.EXIT_OK
+    assert runner.commands == []
+    assert not (tmp_path / "build").exists()
+    report = report_text(tmp_path)
+    assert "Firmware image SHA-256: not written in this run (--check-only)" in report
+    assert "answers equal: yes" in report
+    assert screen.getvalue().splitlines()[-1].startswith("DONE")
+
+
+def test_tc_brd_72_the_pc_answers_with_the_stand_in_or_else_the_twin(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TC-BRD-72: the PC's own answers come from the C stand-in built on this PC, through its standard
+    input and output; when no compiler builds it, from the Python twin, and the report says which."""
+    started: list[tuple[str, str]] = []
+
+    def standin(mode: str, strict: bool) -> str:
+        """Records a start of the stand-in. mode: tcp or stdio. strict: warnings as errors."""
+        started.append(("standin", mode))
+        return "the stand-in"
+
+    def twin(mode: str) -> str:
+        """Records a start of the twin. mode: tcp or stdio."""
+        started.append(("twin", mode))
+        return "the twin"
+
+    monkeypatch.setattr(link, "launch_standin", standin)
+    monkeypatch.setattr(link, "launch_twin", twin)
+    process, words = flash_board.open_pc_allocator()
+    assert process == "the stand-in" and "C stand-in" in words
+    assert started == [("standin", link.STDIO)]
+
+    def no_compiler(mode: str, strict: bool) -> str:
+        """Fails as the stand-in does on a PC with no compiler. mode, strict: as launch_standin."""
+        raise c_build.BuildError("no C compiler was found")
+
+    monkeypatch.setattr(link, "launch_standin", no_compiler)
+    process, words = flash_board.open_pc_allocator()
+    assert process == "the twin" and "twin" in words and "compiler" in words
+    assert started[-1] == ("twin", link.STDIO)
 
 
 # ---------------------------------------------------------------------------

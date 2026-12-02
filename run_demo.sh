@@ -20,12 +20,13 @@ if "$PY" -c "import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)" 2>/d
     if [ "$RESULT" -eq 0 ]; then
         exit 0
     fi
+    echo "The live run did not work (exit $RESULT). Opening a recorded run made on the build machine instead. Details: out/run-log.txt"
 else
     RESULT=1
-    echo "This machine has no Python 3.10 or newer, so the simulation cannot run here."
+    echo "This machine has no Python 3.10 or newer, so the simulation cannot run here. Opening a recorded run instead."
 fi
 if [ -f docs/demo/index.html ]; then
-    echo "Showing the recorded demo instead: docs/demo/index.html"
+    echo "Recorded page: docs/demo/index.html"
     if [ -z "${EX3_NO_BROWSER:-}" ]; then
         xdg-open docs/demo/index.html >/dev/null 2>&1
     fi

@@ -1,31 +1,39 @@
-"""Writes the ready firmware to the ESP32 board on the USB cable, then checks that the board answers.
+"""Writes the ready firmware to the ESP32 board on the USB cable, then checks the board's answers.
 
-Run by "Flash Board.bat" (Linux twin: ./flash_board.sh). Steps (decisions D15, D17, D28): find the
+Run by "Flash Board.bat" (Linux twin: ./flash_board.sh). Steps (decisions D15, D17, D28, D35): find the
 board's port; read its chip family with the flashing tool (esptool); download the image that CI
 published for that family and check its size and SHA-256; write it; then talk to the board over the
 cable (its chip, free memory and core version) and, when wifi.local.txt exists, send it the Wi-Fi
-name and password. Each step is a small function that tests/test_flash_board.py drives with a fake
-port list, a fake runner and a fake serial port, all reached through one World object.
+name and password. Last, the board check: every line of the stored streams (tests/vectors/streams) goes
+to the board over the cable, and over Wi-Fi (TCP port 3333) when it joined; each reply is compared with
+the reply of the PC's own allocator (the C stand-in, or the Python twin when no compiler builds it) by
+the rule of check P6, and timed on the PC (PLAN M4: each within 1 s). The result goes to
+board-report.txt at the repo root, which alone closes sheet item 11 (tools/sheet_check.py). Each step
+is a small function that tests/test_flash_board.py drives with fakes (ports, runner, serial port,
+board, PC allocator), all reached through one World object.
 The flashing tool is never imported here: it runs as "python -m esptool" with this same Python, so
 this file starts, and says what is missing, even when the board packages are not installed.
 The Wi-Fi password is never printed, logged or written to a file: every text passes redact().
 
-Run: python tools/flash_board.py [--port PORT] [--image FILE] [--dry-run]
+Run: python tools/flash_board.py [--port PORT] [--image FILE] [--dry-run] [--check-only]
     --port PORT    which board, when more than one is plugged in
     --image FILE   write this local image as it is, instead of downloading one
     --dry-run      read the list of published images and say what would be done; touch no port
+    --check-only   write nothing: only check the board's answers and write board-report.txt
     EX3_FIRMWARE_URL replaces the address of the published images (the tests use a file:// folder).
 CI's publishing step: python tools/flash_board.py --write-manifest FOLDER writes FOLDER/manifest.json
 for the merged images ex3-esp32.bin, ex3-esp32s3.bin and ex3-esp32c3.bin, in the shape read here.
-Exit codes: 0 written and answering; 1 something unexpected; 2 board packages missing; 3 no board
-found; 4 several boards; 5 no image for this chip; 6 download or hash problem, or nothing published
-yet; 7 writing failed; 8 written but the board does not answer; 9 the board could not be read
-(nothing was written). The details of every run go to out/flash-log.txt.
+Exit codes: 0 written, and every answer equal to the PC's and under 1 s; 1 something unexpected; 2 board
+packages missing; 3 no board found; 4 several boards; 5 no image for this chip; 6 download or hash
+problem, or nothing published yet; 7 writing failed; 8 written but the board does not answer; 9 the board
+could not be read (nothing was written); 10 the board answers, but not as the PC does or not within 1 s.
+The details of every run go to out/flash-log.txt.
 """
 
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import importlib
 import importlib.util
@@ -43,18 +51,29 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))  # lets "python tools/flash_board.py" import sim/ and the other tools
+
+from sim import link  # noqa: E402
+from tools import c_build  # noqa: E402
+
 # ---------------------------------------------------------------------------
 # CONSTANTS
 # ---------------------------------------------------------------------------
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
 # CI publishes to the branch "firmware"; the repo's name as GitHub itself spells it (checked 2 Dec 2026)
 FIRMWARE_URL = "https://raw.githubusercontent.com/minion-dog/i2seEx3-elevator/firmware"
 WIFI_FILE = "wifi.local.txt"  # next to the starters, never in the repo: line 1 the name, line 2 the password
 ADDRESS_FILE = "board.local.txt"  # the board's Wi-Fi address for later runs, as tcp://HOST:PORT
 LOG_FILE = os.path.join("out", "flash-log.txt")  # the details of the last run, in the project folder
+REPORT_FILE = "board-report.txt"  # at the repo root; only this file closes sheet item 11 (D35)
+STREAMS = tuple(sorted((REPO_ROOT / "tests" / "vectors" / "streams").glob("*.jsonl")))  # the known answers
+NOT_WRITTEN = "not written in this run (--check-only)"  # the report's image line when nothing was written
+MS_PER_S = 1000.0  # reply times are reported in milliseconds
+REPLY_LIMIT_S = 1.0  # PLAN M4: the board's worst answer must come within this many seconds
 
-EXIT_OK = 0  # written and answering
+EXIT_OK = 0  # written (or --check-only), and every answer equal to the PC's and within REPLY_LIMIT_S
 EXIT_UNEXPECTED = 1  # an error nobody planned for, or wrong arguments
 EXIT_SETUP = 2  # the board packages are missing: Setup has not run, or its last step failed
 EXIT_NO_BOARD = 3  # no board on a USB port
@@ -64,6 +83,7 @@ EXIT_DOWNLOAD = 6  # the image could not be downloaded, or its size or SHA-256 i
 EXIT_WRITE = 7  # the board could not be written
 EXIT_NO_ANSWER = 8  # written, but the board does not answer over the cable
 EXIT_NO_READ = 9  # the board's chip could not be read, so nothing was written
+EXIT_DIFFERENT = 10  # the board answers, but not as the PC does, or too slowly (board-report.txt says)
 
 ESPRESSIF_VID = 0x303A  # the chip's own USB port (ESP32-S3, ESP32-C3), any product id
 # (vendor id, product id) of the USB chips of common boards: CP210x, CH340, CH9102, FTDI FT232R
@@ -139,7 +159,7 @@ WIFI_NO_ANSWER = "the board did not answer about the network. Double-click this 
 WIFI_REFUSED = f"the board refused the network name or password of {WIFI_FILE}. Check lines 1 and 2."
 WIFI_NOT_JOINED = f"not connected. Check {WIFI_FILE} (spaces count) and that the network is a 2.4 GHz one."
 VERDICTS = {
-    EXIT_OK: "DONE: the board has the program and answers.",
+    EXIT_OK: f"DONE: the board answers every stored line as the PC does. Send {REPORT_FILE} back.",
     EXIT_UNEXPECTED: "NOT DONE: something unexpected went wrong.",
     EXIT_SETUP: "NOT DONE: the board packages are missing. Double-click Setup.bat first (needs internet).",
     EXIT_NO_BOARD: "NOT DONE: no board was found.",
@@ -149,10 +169,12 @@ VERDICTS = {
     EXIT_WRITE: "NOT DONE: writing to the board failed.",
     EXIT_NO_ANSWER: "NOT DONE: the program was written, but the board does not answer.",
     EXIT_NO_READ: "NOT DONE: the board could not be read, so nothing was written.",
+    EXIT_DIFFERENT: f"NOT DONE: the board answers, but not as the PC does, or too slowly. See {REPORT_FILE}.",
 }
 
 Pause = Callable[[float], None]  # waits this many seconds
 SerialOpener = Callable[[str, int], Any]  # (port, bits per second) -> an open port: write, readline, close
+Ask = Callable[[str], str | None]  # sends one line to the board, returns its reply line, or None: no reply
 ImageEntry = tuple[str, int, str]  # one image of the published list: file name, size in bytes, SHA-256
 
 
@@ -205,6 +227,22 @@ class BoardRecord:
     build: Any
 
 
+@dataclass
+class ChannelReport:
+    """What one channel of the board gave on the stored lines.
+
+    name: the channel in plain words. sent: lines sent. total: lines of the stored streams.
+    difference: the first difference from the PC's replies, in plain words ("" when there is none).
+    times_s: the time from each line sent to its reply read, measured on the PC, in seconds.
+    """
+
+    name: str
+    sent: int
+    total: int
+    difference: str
+    times_s: list[float]
+
+
 class FlashError(Exception):
     """A step that stops the run: the exit code, the plain lines to show, the details for the log."""
 
@@ -219,11 +257,14 @@ class FlashError(Exception):
 class World:
     """Everything the tool touches outside itself, so that a test can replace each part.
 
-    root: the project folder (wifi.local.txt, board.local.txt, build/, out/). python: the Python that
-    runs the flashing tool. env: the environment settings. screen: where the user's lines go.
-    list_ports, run, open_serial, has_module, sleep: the ports, the runner of the flashing tool
-    (command, timeout in seconds), the serial opener, the package check, and a pause in seconds.
+    root: the project folder (wifi.local.txt, board.local.txt, board-report.txt, build/, out/).
+    python: the Python that runs the flashing tool. env: the environment settings. screen: where the
+    user's lines go. list_ports, run, open_serial, has_module, sleep: the ports, the runner of the
+    flashing tool (command, timeout in seconds), the serial opener, the package check, and a pause in
+    seconds. pc_allocator: starts the PC's own allocator (open_pc_allocator). open_tcp: connects to the
+    board's Wi-Fi port (host, port) and returns a transport of sim/link.py.
     platform: the system's name as sys.platform gives it ("win32", "linux"): advice for that system only.
+    streams: the stored sessions the board check sends, in this order.
     """
 
     root: Path
@@ -235,7 +276,10 @@ class World:
     open_serial: SerialOpener
     has_module: Callable[[str], bool]
     sleep: Pause
+    pc_allocator: Callable[[], tuple[Any, str]]
+    open_tcp: Callable[[str, int], Any]
     platform: str = sys.platform
+    streams: tuple[Path, ...] = STREAMS
 
 
 class Screen:
@@ -491,8 +535,8 @@ def check_board(
     """Asks the board for `board` and `info` over the cable, and returns what it said.
 
     port: the board's port. opener: opens a port (open_serial, or a fake). sleep: pauses, in seconds.
-    Returns None when the core never answered `info`. The full check of the answers against the PC
-    is wired in by the integrator; this is the first exchange only.
+    Returns None when the core never answered `info`. The answers to the stored lines are checked
+    afterwards (replay).
     """
     link = _open(port, opener, sleep)
     if link is None:
@@ -544,6 +588,71 @@ def send_wifi(
     return (host, tcp_port), ""
 
 
+def open_pc_allocator() -> tuple[Any, str]:
+    """Starts the PC's own allocator, the one the board must equal, and returns it with its name.
+
+    The C stand-in built on this PC, through its standard input and output; the Python twin when no
+    compiler here builds it, or it does not start. Returns (link.AllocatorProcess, plain words).
+    Raises link.LinkError when the twin does not start either.
+    """
+    try:
+        return link.launch_standin(link.STDIO, strict=False), "the C stand-in built on this PC"
+    except (c_build.BuildError, link.LinkError):
+        return link.launch_twin(link.STDIO), "the Python twin (no C compiler builds the stand-in here)"
+
+
+def stream_lines(streams: tuple[Path, ...]) -> list[tuple[str, str]]:
+    """Returns every line the board check sends, as (where in plain words, the line), in order.
+
+    streams: stored sessions (session.jsonl files). Raises link.SessionError for a broken file.
+    """
+    lines: list[tuple[str, str]] = []
+    for path in streams:
+        pairs = link.read_session(path)
+        for index in range(len(pairs)):
+            lines.append((f"line {index + 1} of {path.name}", pairs[index][0]))
+    return lines
+
+
+def replay(name: str, ask: Ask, lines: list[tuple[str, str]], expected: list[str]) -> ChannelReport:
+    """Sends the stored lines over one channel and compares each reply with the PC's, and times it.
+
+    name: the channel. ask: sends a line, returns the reply or None. lines: from stream_lines.
+    expected: the PC's reply to each line. Replies are compared by the rule of check P6
+    (link.reply_difference): types, ids and whole numbers equal, floats equal once parsed. A missing
+    reply ends the replay. Returns what the channel gave; never raises for a wrong reply.
+    """
+    report = ChannelReport(name, 0, len(lines), "", [])
+    if len(lines) == 0:
+        report.difference = "the stored streams are missing"
+    for index in range(len(lines)):
+        where, line = lines[index]
+        start = time.perf_counter()
+        got = ask(line)
+        report.sent += 1
+        if got is None:
+            report.difference = report.difference or f"no answer to {where}"
+            return report
+        report.times_s.append(time.perf_counter() - start)
+        found = link.reply_difference(expected[index], got)
+        if found is not None and report.difference == "":
+            report.difference = f"first difference at {where}: {found}"
+    return report
+
+
+def channel_line(report: ChannelReport) -> str:
+    """Returns the report's line for one channel: lines sent, equal or not (with the first difference),
+    and the worst (with its limit) and the mean reply time in milliseconds. report: what the channel gave."""
+    equal = "yes" if report.difference == "" else f"no ({report.difference})"
+    text = f"{report.name}: lines sent {report.sent} of {report.total}; answers equal: {equal}"
+    if len(report.times_s) == 0:
+        return text
+    worst_ms = max(report.times_s) * MS_PER_S
+    limit_ms = REPLY_LIMIT_S * MS_PER_S
+    mean_ms = sum(report.times_s) / len(report.times_s) * MS_PER_S
+    return f"{text}; worst reply {worst_ms:.1f} ms (limit {limit_ms:.0f} ms), mean {mean_ms:.1f} ms"
+
+
 def main(argv: list[str] | None = None, world: World | None = None) -> int:
     """Runs every step, ends with one verdict line, writes the log, and returns the exit code.
 
@@ -552,7 +661,8 @@ def main(argv: list[str] | None = None, world: World | None = None) -> int:
     """
     if world is None:
         parts = (list_ports, run_command, open_serial, has_module, time.sleep)
-        world = World(REPO_ROOT, sys.executable, dict(os.environ), sys.stdout, *parts)
+        talk = (open_pc_allocator, link.TcpTransport)  # the PC's own allocator, and the board's Wi-Fi port
+        world = World(REPO_ROOT, sys.executable, dict(os.environ), sys.stdout, *parts, *talk)
     try:
         args = _parse_arguments(argv)
     except SystemExit as stop:  # argparse's own exit code 2 would read as "setup missing"
@@ -628,17 +738,118 @@ def _steps(args: argparse.Namespace, world: World, screen: Screen) -> int:
     screen.say(f"Board found on {choice.port}.")
     if args.dry_run:
         return _dry_run(args, world, screen, choice.port)
-    family = _read_family(world, screen, choice.port)
-    image = _get_image(args, world, screen, family)
-    _write(world, screen, family, choice.port, image)
+    image_sha256 = NOT_WRITTEN
+    if not args.check_only:
+        family = _read_family(world, screen, choice.port)
+        image = _get_image(args, world, screen, family)
+        _write(world, screen, family, choice.port, image)
+        image_sha256 = hashlib.sha256(image.read_bytes()).hexdigest()
     record = check_board(choice.port, world.open_serial, world.sleep)
     if record is None:
         raise FlashError(EXIT_NO_ANSWER, NO_ANSWER)
     screen.say(f"Chip: {record.chip}")
     screen.say(f"Free memory: {record.free_heap} bytes")
     screen.say(f"Core version: {record.core} (build {record.build})")
-    _wifi(world, screen, choice.port)
+    address = _wifi(world, screen, choice.port)
+    facts = [f"Chip: {record.chip} (free memory {record.free_heap} bytes)"]
+    facts.append(f"Core version: {record.core} (build {record.build})")
+    facts.append(f"Firmware image SHA-256: {image_sha256}")
+    return _board_check(world, screen, choice.port, address, facts)
+
+
+def _board_check(
+    world: World, screen: Screen, port: str, address: tuple[str, int] | None, facts: list[str]
+) -> int:
+    """Sends the stored lines to the PC's allocator, then to the board over the cable and over Wi-Fi
+    when it joined; writes board-report.txt; shows one line per channel. Returns EXIT_OK when every
+    answer was equal and within REPLY_LIMIT_S, else EXIT_DIFFERENT. facts: the report's lines about the
+    board and its image."""
+    screen.say("Checking the board's answers against the PC's, line by line (a minute or two) ...")
+    lines = stream_lines(world.streams)
+    process, source = world.pc_allocator()
+    expected: list[str] = []
+    try:
+        for _, line in lines:
+            process.transport.send_line(line)
+            expected.append(process.transport.read_line(link.WAIT_FOR_ANSWER_S))
+    finally:
+        process.close()
+    channels = [_cable_channel(world, port, lines, expected)]
+    joined = "no"
+    if address is not None:
+        channels.append(_tcp_channel(world, address, lines, expected))
+        joined = f"yes, address {address[0]} port {address[1]}"
+    report = [f"Board report: the allocator on the ESP32 (sheet item 11, D35), by {Path(__file__).name}"]
+    report += [f"Date: {time.strftime('%Y-%m-%d %H:%M')}", *facts, f"The PC's answers: {source}"]
+    report.append("Stored streams: " + ", ".join(path.name for path in world.streams))
+    report.append(channel_line(channels[0]))
+    report.append(f"Wi-Fi joined: {joined}")
+    for channel in channels[1:]:
+        report.append(channel_line(channel))
+    text = redact("\n".join(report) + "\n", screen.secrets)
+    (world.root / REPORT_FILE).write_text(text, encoding="utf-8")
+    for channel in channels:
+        screen.say(channel_line(channel))
+    for channel in channels:  # a channel with no difference answered every line, so it has times
+        if channel.difference != "" or max(channel.times_s) >= REPLY_LIMIT_S:
+            return EXIT_DIFFERENT
     return EXIT_OK
+
+
+def _cable_channel(
+    world: World, port: str, lines: list[tuple[str, str]], expected: list[str]
+) -> ChannelReport:
+    """Replays the stored lines over the USB cable and returns what the channel gave."""
+    cable = _open(port, world.open_serial, world.sleep)
+    if cable is None:
+        return ChannelReport("USB cable", 0, len(lines), "the port could not be opened again", [])
+    try:
+        exchange(cable, INFO_MESSAGE, "info", ASK_TRIES, ASK_READS)  # the board listens again after a reopen
+        return replay("USB cable", functools.partial(_cable_line, cable), lines, expected)
+    finally:
+        cable.close()
+
+
+def _cable_line(cable: Any, line: str) -> str | None:
+    """Sends one line over the open cable and returns the board's reply line, or None when no reply
+    came in ASK_READS reads or the port broke. A reply may come in pieces; other text is skipped."""
+    got = b""
+    try:
+        cable.write(line.encode("utf-8") + b"\n")
+        for _ in range(ASK_READS):
+            piece: bytes = cable.readline()
+            got += piece
+            if got.endswith(b"\n") and parse_reply(got) is not None:
+                return got.decode("utf-8", errors="replace").rstrip("\r\n")
+            if got.endswith(b"\n"):
+                got = b""
+    except OSError:
+        return None
+    return None
+
+
+def _tcp_channel(
+    world: World, address: tuple[str, int], lines: list[tuple[str, str]], expected: list[str]
+) -> ChannelReport:
+    """Replays the stored lines over the board's Wi-Fi TCP port and returns what the channel gave."""
+    name = f"Wi-Fi TCP port {address[1]}"
+    try:
+        transport = world.open_tcp(address[0], address[1])
+    except link.LinkError as error:
+        return ChannelReport(name, 0, len(lines), f"no connection: {error}", [])
+    try:
+        return replay(name, functools.partial(_transport_line, transport), lines, expected)
+    finally:
+        transport.close()
+
+
+def _transport_line(transport: Any, line: str) -> str | None:
+    """Sends one line over a transport of sim/link.py and returns the reply, or None when none came."""
+    try:
+        transport.send_line(line)
+        return str(transport.read_line(link.WAIT_FOR_ANSWER_S))
+    except link.LinkError:
+        return None
 
 
 def _dry_run(args: argparse.Namespace, world: World, screen: Screen, port: str) -> int:
@@ -655,7 +866,7 @@ def _dry_run(args: argparse.Namespace, world: World, screen: Screen, port: str) 
         screen.say("The project's page has ready programs for: " + (", ".join(chips) or "no chip") + ".")
         source = "the project's page on the internet"
     screen.say(f"Dry run: would read the chip, get its program from {source},")
-    screen.say("write it, check that the board answers, and send the Wi-Fi details if they are set up.")
+    screen.say("write it, send the Wi-Fi details if they are set up, and check its answers against the PC's.")
     screen.note("would run: " + " ".join(chip_id_command(world.python, port)))
     image = args.image or "<image>"
     screen.note("would run: " + " ".join(write_command(world.python, "<chip>", port, WRITE_BAUDS[0], image)))
@@ -703,20 +914,22 @@ def _write(world: World, screen: Screen, family: str, port: str, image: Path) ->
     raise FlashError(EXIT_WRITE, [first, *advice(failure_kind(text), world.platform)])
 
 
-def _wifi(world: World, screen: Screen, port: str) -> None:
-    """Sends the Wi-Fi details when wifi.local.txt exists, says the result, and keeps the address."""
+def _wifi(world: World, screen: Screen, port: str) -> tuple[str, int] | None:
+    """Sends the Wi-Fi details when wifi.local.txt exists, says the result, keeps the address, and
+    returns it as (host, TCP port); None when the board did not join a network."""
     details, problem = read_wifi_file(world.root / WIFI_FILE)
     if details is None:
         screen.say(f"Wi-Fi: {problem}")
-        return
+        return None
     screen.secrets.extend([details.password, json.dumps(details.password)[1:-1]])  # also its JSON spelling
     screen.say(f"Wi-Fi: sending the details of the network {details.name} (up to 20 seconds) ...")
     address, problem = send_wifi(port, details, world.open_serial, world.sleep)
     if address is None:
         screen.say(f"Wi-Fi: {problem}")
-        return
+        return None
     screen.say(f"Wi-Fi: connected, address {address[0]} port {address[1]}")
     (world.root / ADDRESS_FILE).write_text(f"tcp://{address[0]}:{address[1]}\n", encoding="utf-8")
+    return address
 
 
 def _run(world: World, screen: Screen, command: list[str], timeout_s: float) -> RunResult:
@@ -770,6 +983,7 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--port", help="which board, when more than one is plugged in")
     parser.add_argument("--image", help="write this local image as it is, instead of downloading one")
     parser.add_argument("--dry-run", action="store_true", help="say what would be done; touch no port")
+    parser.add_argument("--check-only", action="store_true", help="write nothing; only check the answers")
     parser.add_argument("--write-manifest", metavar="FOLDER", help="CI: list the merged images of FOLDER")
     return parser.parse_args(argv)
 

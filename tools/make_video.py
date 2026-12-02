@@ -2,9 +2,9 @@
 be made again after any change.
 
 What it does:
-1. Runs `python -m sim compare` and `python -m sim demo` into a temporary folder, so the page holds every
-   race and the comparison; or takes a page given with --page, which must hold web/tour.json as its
-   tour (python -m sim page puts it in).
+1. Runs `python -m sim demo` into a temporary folder (it also runs the comparison), so the page holds
+   every race and the comparison; or takes a page given with --page, which must hold web/tour.json as
+   its tour (python -m sim page puts it in).
 2. Opens the page with ?tour=1 in headless Chromium through Playwright for Node, and records it at
    1920x1080 (Playwright's recordVideo) while the page plays the tour (web/tour.json, see sim/page.py).
 3. Cuts the recording from the tour's first caption to its end step and writes docs/video/ex3-demo.mp4
@@ -166,8 +166,7 @@ def _run(words: list[str]) -> str:
 
 
 def _demo_page(out: Path) -> Path:
-    """Runs the comparison and the demo into a folder and returns the race page they made there."""
-    _run([sys.executable, "-m", "sim", "compare", "--out", str(out)])
+    """Runs the demo (the races and the comparison) into a folder and returns the race page it made."""
     _run([sys.executable, "-m", "sim", "demo", "--no-browser", "--out", str(out)])
     return out / "demo.html"
 

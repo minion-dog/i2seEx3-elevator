@@ -34,6 +34,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BOARD_REPORT = "board-report.txt"  # written by the board check on a real board; closes item 11 (D35)
+ANSWERS_EQUAL = "answers equal: yes"  # the board report's words for a channel whose replies equal the PC's
+ANSWERS_DIFFER = "answers equal: no"  # ... and for one that differs or stayed silent
 BOARD_ITEM = 11  # the item that waits for the real board
 TEST_REPORT = REPO_ROOT / "docs" / "test-reports" / "history.json"  # written by tools/test_report.py
 REPORT_ITEM = 9  # the testing item, which also needs that report
@@ -151,6 +153,16 @@ def report_problem(history: Path) -> str | None:
     return None
 
 
+def board_answers_equal(path: Path) -> bool:
+    """Returns True when a board report says the answers are equal on every channel it tried.
+
+    path: board-report.txt, as tools/flash_board.py writes it: one line per channel with "answers equal:".
+    A report with no such line, or with one "answers equal: no", does not close item 11.
+    """
+    text = path.read_text(encoding="utf-8", errors="replace")
+    return ANSWERS_EQUAL in text and ANSWERS_DIFFER not in text
+
+
 def main(argv: list[str] | None = None) -> int:
     """Prints one line per sheet item and a summary line.
 
@@ -177,6 +189,8 @@ def main(argv: list[str] | None = None) -> int:
             status = "FAIL    " + report
         elif number == BOARD_ITEM and not args.board_report.is_file():
             status = "OPEN    until a real board ran and wrote " + BOARD_REPORT
+        elif number == BOARD_ITEM and not board_answers_equal(args.board_report):
+            status = "FAIL    the board report does not say that the board's answers equal the PC's"
         elif args.no_run:
             status = "found  "
         elif _passes([str(test_node(entry)) for entry in tests]):

@@ -152,10 +152,11 @@ def test_tc_doc_42_slide_three_numbers_equal_the_conclusion() -> None:
 
 def test_tc_doc_43_the_fonts_are_the_race_pages_own() -> None:
     """TC-DOC-43: every embedded font names its source file of web/fonts/ and equals it byte for byte;
-    both weights of IBM Plex Sans Hebrew are there, for Hebrew and for Latin letters."""
+    both weights of IBM Plex Sans Hebrew are there, for Hebrew and for Latin letters, and no other
+    family (the page dropped its hand font: it drew the Hebrew ayin like a 3)."""
     sources: list[str] = []
     for data, source in FONT_SOURCE.findall(SLIDES.read_text(encoding="utf-8")):
-        assert source.startswith("web/fonts/"), source
+        assert source.startswith("web/fonts/ibm-plex-sans-hebrew-"), source
         assert base64.b64decode(data) == (REPO_ROOT / source).read_bytes(), source
         sources.append(source)
     for name in sorted(FONTS.glob("ibm-plex-sans-hebrew-*.woff2")):

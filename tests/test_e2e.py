@@ -28,8 +28,8 @@ from typing import Any
 import helpers
 import pytest
 
-from sim import contract_io, engine, link, recording, scenario
-from sim.__main__ import DEMO_SET, RUN_INFO_FILE, RUN_LOG_FILE, STREAMS_DIR, main
+from sim import contract_io, engine, link, metrics, page, recording, scenario
+from sim.__main__ import DEMO_SET, PAGE_FILE, RUN_INFO_FILE, RUN_LOG_FILE, STREAMS_DIR, main
 from sim.model import Request, SimConfig
 
 # ---------------------------------------------------------------------------
@@ -373,7 +373,8 @@ def demo_scenario(name: str) -> scenario.Scenario:
 def test_tc_e2e_9_demo_command_runs_and_names_its_allocator(tmp_path: Path) -> None:
     """TC-E2E-9: `python -m sim demo --no-browser` with the C stand-in: exit code 0; for every scenario of
     the demo set and both methods the four files, which pass the rules of the output files (PLAN M1, P4);
-    run-info.json names the allocator, why, and all the runs; one table per scenario on the console."""
+    run-info.json names the allocator, why, and all the runs; one table per scenario on the console; the
+    comparison of the whole comparison set, through the same stand-in, in comparison.json and the page."""
     done = sim_command(["demo", "--no-browser", "--out", str(tmp_path)])
     assert done.returncode == 0, done.stdout + done.stderr
     assert "Traceback" not in done.stdout + done.stderr
@@ -408,6 +409,9 @@ def test_tc_e2e_9_demo_command_runs_and_names_its_allocator(tmp_path: Path) -> N
     assert info["allocator"]["why"] in done.stdout  # the console says it too
     assert info["build_s"] >= 0.0 and info["seconds"] > 0.0
     assert not (tmp_path / RUN_LOG_FILE).exists()
+    table = json.loads((tmp_path / metrics.COMPARISON_FILE).read_text(encoding="utf-8"))
+    assert sum(row["seeds"] for row in table["rows"]) == len(scenario.load_comparison_set())
+    assert page.read_data(tmp_path / PAGE_FILE)["comparison"] == table
 
 
 def test_tc_e2e_10_run_command_gives_the_contract_example(tmp_path: Path) -> None:

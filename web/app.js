@@ -1230,6 +1230,7 @@ function boot() {
   ui.why = $("why");
   if (query.get("tour") === "1" && Array.isArray(block.tour)) {
     ui.tour = { steps: block.tour, next: 0, start: null };
+    document.body.classList.add("tour");  // before the first measure: the sheet leaves room for the caption
   }
   for (const scenario of block.scenarios) {
     $("pick").add(new Option(scenario.name, scenario.name));

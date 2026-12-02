@@ -342,7 +342,9 @@ def test_tc_doc_23_the_numbers_block_is_made_and_replaced_between_its_marks() ->
 @pytest.mark.slow
 def test_tc_doc_24_every_number_of_the_by_hand_sheet_equals_a_run(tmp_path: Path) -> None:
     """TC-DOC-24: byhand_4_floors is run with both methods (the twin, with explain and the wire log);
-    every row of the sheet's checked tables equals the run, and every table has as many rows as the run."""
+    every row of the sheet's checked tables equals the run, and every table has as many rows as the run.
+    The two methods plan differently here (R3 rides another elevator), so the stops table names the
+    method of each row, as the results table does."""
     runs: dict[str, Path] = {}
     for method in (NEAREST, LAT):
         runs[method] = tmp_path / method
@@ -365,15 +367,19 @@ def test_tc_doc_24_every_number_of_the_by_hand_sheet_equals_a_run(tmp_path: Path
     tables = marked_tables(BY_HAND.read_text(encoding="utf-8"))
     assert set(tables) == {"stops", "results", "nearest", "costs"}
 
-    for method in (NEAREST, LAT):  # both methods give the same plan here; the sheet says so
+    stop_rows = 0
+    for method in (NEAREST, LAT):  # each method's own stops, in the order of its stops.csv
         with open(runs[method] / "stops.csv", encoding="utf-8", newline="") as handle:
             stops = list(csv.DictReader(handle))
-        assert len(tables["stops"]) == len(stops)
-        for row, stop in zip(tables["stops"], stops, strict=True):
+        rows = [row[1:] for row in tables["stops"] if row[0] == method]
+        assert len(rows) == len(stops), method
+        for row, stop in zip(rows, stops, strict=True):
             assert row[0] == stop["elevator_id"] and int(row[1]) == int(stop["floor"])
             keys = ("arrive_s", "doors_open_s", "closing_start_s", "doors_closed_s", "exits", "boardings")
             for cell, key in zip(row[2:8], keys, strict=True):
                 assert close(cell, float(stop[key])), (row, key)
+        stop_rows += len(rows)
+    assert stop_rows == len(tables["stops"])
 
     results = 0
     for method in (NEAREST, LAT):
@@ -505,7 +511,8 @@ def test_tc_doc_27_the_sheet_check_gives_11_of_12_with_item_11_open(
 ) -> None:
     """TC-DOC-27: with a saved test report that is green, full and up to date, and without
     board-report.txt, the sheet check prints 12 items, every one but 11 covered by files and tests that
-    exist, and 11 OPEN; it exits 0. With a board report it counts 12 of 12. With a stale test report
+    exist, and 11 OPEN; it exits 0. With a board report that says the answers are equal it counts 12 of 12,
+    and with one that says they differ item 11 fails. With a stale test report
     (fewer tests than defined now) item 9 fails and it exits 1."""
     assert not (REPO_ROOT / sheet_check.BOARD_REPORT).exists()
     history = saved_report(tmp_path, ok=True, mode="all", tests=sheet_check.defined_tests())
@@ -519,9 +526,12 @@ def test_tc_doc_27_the_sheet_check_gives_11_of_12_with_item_11_open(
         assert ("OPEN" in line) == (number == BOARD_ITEM), line
     assert "11 of 12" in printed
     board = tmp_path / sheet_check.BOARD_REPORT
-    board.write_text("a board report\n", encoding="utf-8")
+    board.write_text("USB cable: lines sent 262 of 262; answers equal: yes\n", encoding="utf-8")
     assert sheet_check.main(["--no-run", "--board-report", str(board), *report]) == 0
     assert "12 of 12" in capsys.readouterr().out
+    board.write_text("USB cable: lines sent 262 of 262; answers equal: no (line 5)\n", encoding="utf-8")
+    assert sheet_check.main(["--no-run", "--board-report", str(board), *report]) == 1
+    assert re.search(r"^\s*11 .*FAIL", capsys.readouterr().out, re.M)
     stale = saved_report(tmp_path, ok=True, mode="all", tests=25)  # the report of M0: 25 tests
     assert sheet_check.main(["--no-run", "--test-report", str(stale)]) == 1
     printed = capsys.readouterr().out
