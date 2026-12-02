@@ -40,6 +40,8 @@ Open for Maor at the end (never claimed before he did them): a real double-click
 
 **Checks, as run by the integrator before the push:** `python tools/test_report.py --no-save` GREEN (450 tests pass, 1 expected failure); the same with `EX3_SANITIZE=1` GREEN; ruff and mypy clean; contract hashes equal; 0 right-to-left problems; code lines sim/ 1,837 of 2,400, C core and host 2,105 of 3,000 (D39); `./run_demo.sh` exits 0 and writes `run-info.json`. The firmware links for ESP32, S3 and C3 with 107,664 bytes of static memory on the classic ESP32 (run `46764925718`, budget 118,000).
 
+**Workflows from here on (to resume after a cut-off):** M2a run `wf_1a316835-d54`, script in the session's scratchpad folder `wf/ex3-m2a.js`. Drafted and not started: M2b traffic (`wf/ex3-m2b-traffic.js`), M3 page (`wf/ex3-m3-page.js`, with the panel's must-fix list for look A in `briefs/m3_args.json`), M4 board (`wf/ex3-m4-board.js`).
+
 **Not done in M1, on purpose:** the demo ladder's twin fallback and its known-answer self-check (they need the twin, M2a); the page (M3); the second method (M2b).
 
 ## 1 Dec 2026, entry 3: cut off by the usage limit, restarted leaner
