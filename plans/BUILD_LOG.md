@@ -37,6 +37,8 @@ Open for Maor at the end (never claimed before he did them): a real double-click
 | A half line on one channel blocked the other with no limit | Dropped after 2 s of silence |
 | Wi-Fi power saving delayed every answer over TCP | Off |
 
+**Firmware CI on the trial branch** (run `46908940492`): all three families build with the strict warnings on the core's six files, and each gives one image to write at address 0. Static memory: ESP32 117,476, S3 117,588, C3 111,804 of the 118,000-byte budget. Little room is left: the hard limit of a classic ESP32 is about 124,500 bytes.
+
 **Not checked here, and why:** the firmware is built only in CI (no PlatformIO here); nothing ran on a real board. The real run, the time per answer on the board, and Wi-Fi on Maor's network wait for his board (PLAN M4, D35).
 
 ## 2 Dec 2026, entry 6: M2b is built and reviewed
