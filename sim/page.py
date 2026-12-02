@@ -36,7 +36,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
-from sim import generator
+from sim import generator, recording
 from sim.model import Building
 from sim.scenario import COMPARISON_SET
 
@@ -232,7 +232,9 @@ def lobby_floor(building: Mapping[str, Any]) -> int:
 
     building: the "building" block of a recording.json ({"name", "floors", "lobby_floor"}).
     """
-    place = Building(str(building["name"]), tuple(building["floors"]), building["lobby_floor"], ())
+    place = Building(
+        str(building["name"]), tuple(building["floors"]), recording.building_lobby(dict(building)), ()
+    )
     return generator.lobby_of(place)
 
 
