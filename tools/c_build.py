@@ -251,7 +251,16 @@ def _compile(
         ZIG_GLOBAL_CACHE_DIR=str(cache_dir),
         ZIG_LOCAL_CACHE_DIR=str(cache_dir),
     )
-    command = [*compiler.command, *flags, *[_relative(source) for source in sources], "-o", _relative(output)]
+    # The compiler writes a private file first, which is then renamed: two test runs that build the same
+    # program at the same moment never run a half-written file.
+    partial = output.with_name(f"{output.stem}.part{os.getpid()}{output.suffix}")
+    command = [
+        *compiler.command,
+        *flags,
+        *[_relative(source) for source in sources],
+        "-o",
+        _relative(partial),
+    ]
     command += ["-l" + lib for lib in libs]
     try:
         done = subprocess.run(
@@ -265,12 +274,21 @@ def _compile(
             check=False,
         )
     except subprocess.TimeoutExpired:
+        partial.unlink(missing_ok=True)
         return f"gave no result within {timeout_s:g} s"
     except OSError as error:
         return f"could not be started ({error})"
-    if done.returncode == 0 and output.exists():
-        return None
-    return (done.stderr or done.stdout).strip() or f"exit code {done.returncode}"
+    if done.returncode != 0 or not partial.exists():
+        partial.unlink(missing_ok=True)
+        return (done.stderr or done.stdout).strip() or f"exit code {done.returncode}"
+    try:
+        os.replace(partial, output)
+    except OSError:
+        # Windows will not replace a program that is running; then another run already built it.
+        partial.unlink(missing_ok=True)
+        if not output.exists():
+            return "the built program could not be put in place"
+    return None
 
 
 def _relative(path: Path) -> str:

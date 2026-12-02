@@ -1,0 +1,37 @@
+# Builds the board's firmware for three chip families on each push and checks its size.
+# Nothing is compiled on a PC: the board is flashed with an image built here (decision D17).
+# The size check is the early warning of decision D18: the allocator must fit a classic ESP32.
+name: firmware
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        chip: [esp32, esp32s3, esp32c3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Keep the compilers between runs
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ matrix.chip }}-${{ hashFiles('allocator/esp32/platformio.ini') }}
+      - name: Install the build tool
+        run: python -m pip install platformio==6.1.19
+      - name: Build the firmware for ${{ matrix.chip }}
+        run: |
+          set -o pipefail
+          pio run -d allocator/esp32 -e ${{ matrix.chip }} 2>&1 | tee build.log
+      - name: Check the memory budget
+        run: python tools/firmware_size.py build.log

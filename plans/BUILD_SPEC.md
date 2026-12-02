@@ -87,6 +87,7 @@ at(t) -> (position, speed along dir):   before t0: (x0, v0); accelerating; cruis
 
 - Constants, the same in every file that needs them: `EPS = 1e-9` (times and positions), `BRAKE_SLACK = 1e-7` (floors), `TIE_BAND_S = 1e-6` (costs and pickup times).
 - The operations are written in exactly the order shown, in both languages.
+- A leg that starts within `BRAKE_SLACK` of its stop may pass the target by up to `BRAKE_SLACK` floors before `at(t_end)` returns the target exactly (decision D43).
 
 ## 4. The elevator state machine (`sim/elevator_machine.py`, `allocator/core/machine.c`)
 
@@ -121,7 +122,9 @@ boardable(t, d):   waiting passengers with src == floor, want == d, t_req <= t +
 
 pick_target(x, v, d, current=None):            # next stop of a sweep in direction d from position x at speed v
     need = v*v/(2*accel)
-    ahead(fl) = (fl - x)*d > EPS and (fl == current or (fl - x)*d >= need - BRAKE_SLACK)
+    ahead(fl) = fl == current or ((fl - x)*d > EPS and (fl - x)*d >= need - BRAKE_SLACK)
+                                 # the stop already headed for always counts (4.3 rule 4), also in the last
+                                 # instant of a leg, when it is closer than EPS
     sweep = [p.dst for p in riders if ahead(p.dst)] + [p.src for p in waiting if p.want == d and ahead(p.src)]
     if sweep:  return the nearest of sweep
     turn = [p.src for p in waiting if p.want == -d and ahead(p.src)]
@@ -181,7 +184,7 @@ next_action(t):                                # doors are open: who moves next
 6. A stop costs its door time even when nobody boards.
 7. A moving elevator never goes back to the floor it has just left.
 
-- Every loop that runs a machine "until nothing is left" stops after `MAX_PLAY_EVENTS = 8*trips + 64` events. In the engine that is an error with a clear message. In a look-ahead copy that elevator counts as "no room" and a counter goes up; the counter must be 0 in every test.
+- Every loop that runs a machine "until nothing is left" stops after `MAX_PLAY_EVENTS = 8*trips + 64` events. In the engine each elevator counts its events from its last new passenger, with `trips` = that elevator's riders, waiting and left-behind passengers at that moment; more is an error with a clear message. The engine also stops a run in which one passenger is left behind more times than the request file has requests (each retry is a new trip, so the event guard alone cannot end an endless chain of retries; with this bound the retries are finite). In a look-ahead copy that elevator counts as "no room" and a counter goes up; the counter must be 0 in every test.
 
 ### 4.4 Where this spec differs from `reference/rules_prototype.py` (the spec wins)
 
@@ -250,7 +253,7 @@ request at t:
 - Boarding draws (D10): `random.Random(config.seed).gauss(0.0, 1.0)`, one call per row of `requests.csv` in file order, all before the run starts.
 - Out of service (D12, the must part): elevators listed in the scenario are out for the whole run. The engine sends `service` for each right after `config`, never assigns to them, and refuses the scenario at load if some request has no in-service elevator that serves both floors.
 - Trouble (PLAN I1): an `error` reply or 5 s of silence on `config`, `state` or `request` stops the run, keeps the files written so far, and says in plain words what happened. An `error` to one of our own messages means "not supported"; the run goes on.
-- The loader refuses an elevator whose `max_weight_kg` is below the passenger weight (nobody could ever board).
+- The loader refuses an elevator whose `max_weight_kg` is below the passenger weight (nobody could ever board), and a request id so long that a retry id (`~` and the attempt number) would pass the 31 bytes of rule V7 (decision D42).
 
 ## 6. State reports (`state`, body = contract `ElevatorState`)
 
@@ -383,20 +386,20 @@ Validation rules (every line; C and twin must agree on every line of `tests/vect
 
 | # | Rule |
 |---|---|
-| V1 | One JSON object per line, nothing after it. One trailing `\r` is ignored |
+| V1 | One JSON object per line, in UTF-8, nothing after it. One trailing `\r` is ignored. A line that is not UTF-8 is an `error` |
 | V2 | The object has exactly the keys `type` (a string) and `body` (an object) |
 | V3 | In every body we read: no unknown key, no missing required key, no key twice |
 | V4 | A whole number has no fraction and no exponent and fits the range named in `alloc_limits.h` |
 | V5 | A number is finite and inside its named range (times 0 to 1e9; speed, acceleration, door and boarding times in their ranges) |
 | V6 | `true`, `false` and `null` are spelled exactly |
-| V7 | An id is 1 to 31 bytes with no double quote, backslash or byte below 0x20; it is copied back as it came, never decoded |
+| V7 | An id is 1 to 31 bytes with no double quote, backslash or byte below 0x20; it is copied back as it came, never decoded. The message type, a method name and a building type are compared as raw bytes in the same way (an escape is refused). Strings that are only checked and dropped (the building name and address, the metadata timezone and notes) may hold any JSON escape |
 | V8 | A line is at most 16,384 bytes. A longer line gets one `error` and is skipped up to its newline |
 | V9 | `config` comes first. A `request`, `state` or `service` for an unknown elevator is an `error` |
 | V10 | `time_s` never goes back |
 | V11 | Contract rules 1 to 5 and 7 on a `config`; rule 6 on a `request` |
 | V12 | A limit of `alloc_limits.h` exceeded by one is an `error` |
 
-A bad line never changes the state: after an `error`, a valid request gets the same answer as if the bad line had never come.
+A bad line never changes the state: after an `error`, a valid request gets the same answer as if the bad line had never come. A message whose reply would not fit the caller's reply buffer is refused before anything changes.
 
 ### 8.4 Limits and memory (`allocator/core/alloc_limits.h`, D18)
 
@@ -465,7 +468,7 @@ Memory budget of the whole `Allocator` object: at most 72 KB (trips 512 x 32 byt
 | P1 | Model truth, at boarding std 0, 0.3 and 1.0, also with small elevators: after every departure report the model's riders (as a set of ids) and its waiting passengers equal the simulator's; the predicted next door-open (time and floor) is right within 1e-6 s when no request comes before it; `contradictions` is 0 | M2a gate, again in M2b |
 | P2 | Forecast = simulation, std 0: for every request i, `predict` after response i equals a second simulation that gets only requests 1 to i with the same answers: the same PICKUP and DROPOFF for every open trip, within 1e-6 s | M2a gate, again in M2b |
 | P3 | Cost = replay, std 0, no full elevator: for every request i and candidate e, `explain`'s cost equals `(D1[i] - t_i) +` the sum over earlier passengers of `(D1[k] - D0[k])`, where D0 are the drop-offs of the simulation of requests 1 to i-1 and D1 the same with request i forced onto e; and the answer is the winner by the tie rules | M2b |
-| P4 | Read from the output files of every test run, no model code: stop length = door open + each passenger's own time + door close; next arrival - departure is at least the travel time for that distance, and equal when nothing was assigned to that elevator during the leg; after a PICKUP the elevator's next stop is on the passenger's side; persons and load inside the limits at every departure; nobody left behind unless the next in line did not fit; every stop has at least one exit, boarding or left-behind passenger; every passenger has exactly one DROPOFF across their chain of ids | M1 on |
+| P4 | Read from the output files of every test run, no model code: stop length = door open + each passenger's own time + door close; next arrival - departure is at least the travel time for that distance, and equal when nothing was assigned to that elevator during the leg; after a PICKUP the elevator's next stop is on the passenger's side; persons and load inside the limits at every departure; nobody left behind unless the next in line did not fit; every stop has at least one exit, boarding or left-behind passenger, unless a request was assigned to that elevator between the stop's arrival and its doors-open time (that request can turn the next leg away from the caller it stopped for); every passenger has exactly one DROPOFF across their chain of ids | M1 on |
 | P5 | About 20 stored std-0 scenarios with numbers from the prototype, both methods, none of them touching the differences of 4.4 | M1 (Nearest), M2b (both) |
 | P6 | C equals twin: the same lines to both; every reply equal: type, ids and whole numbers equal, every float equal bit for bit after parsing. Streams: std 0, 0.3 and 1.0, small elevators in overload, an elevator out of service, the tie cases, the bad lines, a seeded mutation of all of them | M2a on |
 | P7 | Same seed, same bytes: two separate processes with `PYTHONHASHSEED` 1 and 2 write identical `requests.csv`, `output.csv`, `stops.csv` | M2b |
@@ -530,7 +533,7 @@ The demo ladder (decision D30). The aim: a first picture within about 30 seconds
 | Folder | Budget |
 |---|---|
 | `sim/` | 2,400 |
-| `allocator/core/` + `allocator/host/` | 1,900 |
+| `allocator/core/` + `allocator/host/` | 3,000 (raised from 1,900 on 2 Dec: C in the house style is about twice as long as the first estimate; M1 alone used 1,895) |
 | `allocator/twin/` | 600 |
 | `web/` (JavaScript and CSS) | 1,300 |
 | `allocator/esp32/` (our wrapper) | 200 |
