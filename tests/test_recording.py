@@ -147,7 +147,7 @@ def test_tc_rec_4_output_csv_is_sorted_by_printed_time_then_number_then_event(tm
 
 def test_tc_rec_5_recording_json_has_format_1_and_exactly_the_keys_of_the_spec(tmp_path: Path) -> None:
     """TC-REC-5: every level of recording.json has the keys of BUILD_SPEC section 10, no more and no fewer."""
-    title = {"he": "דוגמה", "en": "Example"}  # a Hebrew word, written as escapes
+    title = {"he": "\u05d3\u05d5\u05d2\u05de\u05d4", "en": "Example"}  # a Hebrew word, written as escapes
     recording = example_run(scenario_name="example", scenario_title=title, method="nearest_elevator")
     recording.allocator_kind = "scripted"
     recording.allocator_why = "a test"
@@ -259,7 +259,7 @@ def test_tc_rec_8_save_then_load_then_save_gives_the_same_files(tmp_path: Path) 
     """TC-REC-8: load() brings back every record exactly, so a second save writes the same bytes."""
     _, _, recording = random_run(113, True)
     assert len(recording.retry_rows()) > 0 and len(recording.stops) > 20  # a run with something in every file
-    recording.scenario_title = {"he": "עומס", "en": "Busy"}
+    recording.scenario_title = {"he": "\u05e2\u05d5\u05de\u05e1", "en": "Busy"}  # Hebrew, as escapes
     recording.metrics = {"arrived": RUN_REQUESTS, "mean_total_s": 58.9}
     recording.passengers[0] = dataclasses.replace(
         recording.passengers[0], explain={"number": 1, "chosen": "E1"}
@@ -355,6 +355,21 @@ def test_tc_rec_13_a_left_behind_passenger_waits_under_the_old_id_and_then_under
     assert after.waiting == ((0, "R13~2"),)
     assert after.elevators[0].persons == 12
     assert recording.snapshot(recording.end_time_s).arrived == 13
+
+
+def test_tc_rec_21_a_snapshot_counts_the_passengers_of_each_elevator_apart() -> None:
+    """TC-REC-21: R1 rides in E1, R2 and R3 in E2: the snapshot says 1 and 2, not 3 in one of them."""
+    requests = [
+        helpers.ask("R1", 3.10, 0, 7),
+        helpers.ask("R2", 3.20, 10, 20),
+        helpers.ask("R3", 3.30, 10, 20),
+    ]
+    allocator = helpers.Script(["E1", "E2", "E2"])
+    recording = engine.run(helpers.example_config(), requests, engine.RunSettings(), allocator)
+    # E1: R1 is in at 6.3. E2 (door 1.8 s, boarding 1.0 s): open 5.0, R2 in 6.0, R3 in 7.0
+    assert [view.persons for view in recording.snapshot(6.5).elevators] == [1, 1]
+    assert [view.persons for view in recording.snapshot(7.5).elevators] == [1, 2]
+    assert recording.snapshot(6.5).waiting == ((10, "R3"),)
 
 
 def test_tc_rec_14_snapshot_positions_are_the_formulas_of_motion() -> None:

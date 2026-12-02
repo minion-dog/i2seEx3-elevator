@@ -110,6 +110,7 @@ class World:
     time_s: the clock, in seconds; it never goes back. trips: every request sent so far, by number.
     explains: the allocator's explanation of each of them, or None. retries: new requests of passengers
     who were left behind, not sent yet, in the order they were made. taken_ids: every request id in use.
+    rows: how many requests the file has; nobody can be left behind more often than that.
     events: elevator events handled so far. last_event_s: the time of the latest one, seconds.
     recording: what the run leaves.
     """
@@ -126,6 +127,7 @@ class World:
         self.explains: list[object | None] = []
         self.retries: list[Trip] = []
         self.taken_ids: set[str] = set()
+        self.rows: int = 0
         self.events: int = 0
         self.last_event_s: float = -math.inf
         self.recording: Recording = Recording(
@@ -157,6 +159,7 @@ def run(config: SimConfig, requests: list[Request], settings: RunSettings, alloc
     """
     _check_scenario(config, requests, settings)
     world = World(config, settings, allocator)
+    world.rows = len(requests)
     for request in requests:
         world.taken_ids.add(request.request_id)
     rng = random.Random(config.seed)
@@ -239,7 +242,8 @@ def _first_machine(world: World, t_event: float) -> ElevatorMachine:
 def _elevator_event(world: World, machine: ElevatorMachine) -> None:
     """Handles one elevator's own event at the clock's time; at a departure reports it and makes the retries.
 
-    world: the run. machine: the elevator. Raises RunError when the run has more events than it can need.
+    world: the run. machine: the elevator. Raises RunError when the run has more events than it can need,
+    and when one passenger is left behind more often than there are requests in the file.
     """
     world.events += 1
     limit = max_play_events(len(world.trips))
@@ -257,6 +261,11 @@ def _elevator_event(world: World, machine: ElevatorMachine) -> None:
             world.settings.on_departure(world, machine)
         for old in machine.released:  # in boarding order; each asks again now, with a new id (PLAN 6.3)
             attempt = old.attempt + 1
+            if old.attempt > world.rows:  # each time, a full elevator took other passengers away instead
+                raise RunError(
+                    f'the run did not end: passenger "{old.first_id}" was left behind {old.attempt} times, '
+                    f"more often than there are other passengers; stopped at {world.time_s:.2f} s"
+                )
             new_id = f"{old.first_id}~{attempt}"
             while new_id in world.taken_ids:
                 new_id = new_id + "~"

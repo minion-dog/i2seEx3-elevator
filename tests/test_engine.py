@@ -569,6 +569,15 @@ def test_tc_eng_21_the_departure_report_comes_before_the_retries_of_that_instant
     assert allocator.requests()[13] == Request("R13~2", before[0].time_s, 0, 5)
 
 
+def test_tc_eng_48_a_passenger_who_was_left_behind_is_not_counted_inside() -> None:
+    """TC-ENG-48: while the full elevator closes its doors, R13 stands outside: persons is 12, load 960 kg."""
+    requests = thirteen() + [helpers.ask("P1", 18.00, 10, 11)]
+    allocator = helpers.Script(["E1"] * 13 + ["E2", "E1"])
+    play(requests, allocator)
+    # the doors close from 17.4 to 19.9; R13 asks again only at 19.9, so the plan from here is floor 0, then 5
+    assert e1_before(allocator, "P1") == StateReport("E1", 18.00, 0, (0, 5), 12, 960.0)
+
+
 def test_tc_eng_22_the_reported_queue_holds_at_most_32_floors() -> None:
     """TC-ENG-22: MAX_QUEUE_REPORT is 32, and a plan with more stops than that is cut to it."""
     assert engine.MAX_QUEUE_REPORT == 32
@@ -907,3 +916,24 @@ def test_tc_eng_47_a_broken_rule_inside_an_elevator_stops_the_run_in_plain_words
     assert "the run was stopped at 4.00 s" in message and "its plan did not end after 72 events" in message
     assert caught.value.recording is not None
     assert [p.id for p in caught.value.recording.passengers] == ["R1"]
+
+
+def test_tc_eng_49_a_passenger_who_is_left_behind_again_and_again_stops_the_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """TC-ENG-49: an elevator that never has room would make R1 ask forever; the run stops and says so."""
+    asked: list[int] = []
+
+    def never(machine: ElevatorMachine) -> bool:
+        """Says "no room" every time; fails the test instead of running forever if the engine goes on."""
+        asked.append(1)
+        assert len(asked) < 50, f"elevator {machine.model.id} was asked for room 50 times: the run goes on"
+        return False
+
+    monkeypatch.setattr(ElevatorMachine, "has_room", never)
+    with pytest.raises(engine.RunError) as caught:
+        play([helpers.ask("R1", 3.10, 0, 7)], helpers.FirstFit())
+    message = str(caught.value)
+    assert "did not end" in message and '"R1"' in message and "left behind 2 times" in message
+    assert caught.value.recording is not None
+    assert [p.id for p in caught.value.recording.passengers] == ["R1", "R1~2"]
