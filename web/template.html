@@ -2,13 +2,14 @@
 <html lang="he" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=1280">
 <title>מעלית חכמה</title>
 <!--
   The race page (milestone M3): this file is the page's markup. sim/page.py puts style.css, app.js
   and the runs into it and writes one self-contained file; open that file in any browser.
-  The texts of both languages are in app.js (TEXTS); an element with data-t="KEY" gets that text, its
-  {} marks filled with the words of data-v (ids and numbers, each kept left to right).
+  The texts of both languages are in texts.json; an element with data-t="KEY" gets that text, its
+  {} marks filled with the words of data-v (ids and numbers, each kept left to right). sim/page.py also
+  writes the comparison's lines at the mark in <ul id="cmp">, and their texts.
 -->
 <!--@STYLE-->
 </head>
@@ -18,6 +19,7 @@
 <symbol id="dn" viewBox="0 0 10 12"><path d="M5 11 9.5 1h-9z"/></symbol>
 <symbol id="lb" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M8 4 11.4 11H4.6z"/></symbol>
 <symbol id="ok" viewBox="0 0 16 16"><path d="M1.5 8.6 3.4 6.7l3 3 6.2-6.6 2 1.8-8.1 8.7z"/></symbol>
+<symbol id="to" viewBox="0 0 16 10"><path d="M0 4.2h12.2L9 1l1.1-1.1L15.2 5l-5.1 5.1L9 9l3.2-3.2H0z"/></symbol>
 <symbol id="s-play" viewBox="0 0 16 16"><path d="M4 2.2 13.6 8 4 13.8z"/></symbol>
 <symbol id="s-pause" viewBox="0 0 16 16"><path d="M3 2h3.6v12H3zM9.4 2H13v12H9.4z"/></symbol>
 <symbol id="chip" viewBox="0 0 16 16"><path d="M4 4h8v8H4zM6 1h1v2H6zM9 1h1v2H9zM6 13h1v2H6zM9 13h1v2H9zM1 6h2v1H1zM1 9h2v1H1zM13 6h2v1h-2zM13 9h2v1h-2z"/></symbol>
@@ -32,36 +34,34 @@
 </header>
 <div class="race" id="race">
 <div class="key q">
-<span><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#dn"/></svg> <span data-t="keyWait"></span></span>
-<span><b class="tag n">E2</b> <span data-t="keyTag"></span></span>
+<span><span class="grp"><b class="tag n">E2</b><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#dn"/></svg></span> <span data-t="keyWait"></span></span>
 <span class="on"><svg class="p lb" aria-hidden="true"><use href="#lb"/></svg> <span data-t="keyLeft"></span></span>
-<span><i class="skipkey" aria-hidden="true"></i> <span data-t="keySkip"></span></span>
 <span><b class="elkey n">E1 <span>9<small>/13</small></span></b> <span data-t="keyEl" data-v="E1 9 13"></span></span>
+<span><i class="skipkey" aria-hidden="true"></i> <span data-t="keySkip"></span></span>
 </div>
 <div class="ctl">
 <button type="button" class="btn" id="play"><svg class="i" aria-hidden="true"><use href="#s-play"/></svg><svg class="i" aria-hidden="true"><use href="#s-pause"/></svg></button>
 <span class="q" data-t="speed"></span>
 <span class="speeds"><button type="button" class="btn n" value="1">×1</button><button type="button" class="btn n" value="10">×10</button><button type="button" class="btn n" value="100">×100</button></span>
-<div class="scrub q n"><div class="ruler" id="ruler"></div><i class="fill" id="fill"></i><input type="range" id="scrub" min="0" step="0.1" value="0"></div>
+<div class="scrub q n"><div class="ruler" id="ruler"></div><i class="fill" id="fill"></i><input type="range" id="scrub" min="0" step="any" value="0"></div>
 <div class="clock n"><b id="now">00:00</b> <span class="q" id="end">/ 00:00</span></div>
 </div>
 </div>
 <aside class="side">
-<p class="tcap" id="cap" hidden></p>
 <section class="dec">
 <h2 class="cap"><span data-t="decisions"></span><span class="q" data-t="newest"></span></h2>
-<div class="dr dh q"><span data-t="request"></span><span data-t="time"></span><span data-t="fromTo"></span><span><b class="bub mk n">1</b> <span data-t="simple"></span></span><span><b class="bub mk m1 n">2</b> <span data-t="ours"></span></span></div>
+<div class="dr dh q"><span data-t="request"></span><span data-t="time"></span><span data-t="fromTo"></span><span><b class="bub mk m0 n">1</b> <span data-t="simple"></span></span><span><b class="bub mk m1 n">2</b> <span data-t="ours"></span></span></div>
 <div class="list" id="list"></div>
 <div class="why" id="why" hidden>
 <h3 class="cap"><span><span data-t="why"></span> <span class="n" id="why-id"></span></span><button type="button" class="q" id="why-x" data-t="close"></button></h3>
-<p class="q" data-t="whyHow"></p>
+<p class="q"><i class="wkey" aria-hidden="true"></i> <span data-t="whyOwn"></span> + <i class="wkey h" aria-hidden="true"></i> <span data-t="whyAdded"></span> <span data-t="whyCost"></span></p>
 <ul id="why-list"></ul>
 </div>
 </section>
 <section class="cmp">
 <h2 class="cap"><span data-t="cmp"></span><span class="q" data-t="cmpSub"></span></h2>
-<ul id="cmp"></ul>
-<p id="verdict"></p>
+<ul id="cmp"><!--@CMP--></ul>
+<p id="verdict" data-t="verdict_now"></p>
 </section>
 </aside>
 </main>
@@ -70,19 +70,19 @@
 <header class="ph">
 <span class="bub n mk"></span>
 <div><h2 class="mname"></h2><span class="q msub"></span></div>
-<span class="stamp"></span>
-<div class="hero"><span class="q" data-t="meanTotal"></span><br><b class="n v" data-v="mean_total"><svg class="i ok" aria-hidden="true"><use href="#ok"/></svg> <span></span></b> <span class="q" data-t="s"></span></div>
+<span class="stamp q"></span>
+<div class="hero"><span class="q" data-t="meanTotal"></span><br><b class="v" data-v="mean_total"><svg class="i ok" aria-hidden="true"><use href="#ok"/></svg> <span class="n val"></span> <span class="q" data-t="s"></span></b></div>
 </header>
 <div class="bld">
 <div class="lvl"></div>
 <div class="core"><div class="land"></div></div>
-<div class="dim"><span class="q"></span></div>
+<div class="dim"><span class="q" data-t="floors"></span></div>
 </div>
 <ul class="nums">
-<li><b class="v" data-v="arrived"><svg class="i ok" aria-hidden="true"><use href="#ok"/></svg> <span class="n"></span> <span class="n q of"></span></b><span class="q" data-t="arrived"></span></li>
-<li><b class="v" data-v="mean_wait"><svg class="i ok" aria-hidden="true"><use href="#ok"/></svg> <span class="n"></span> <span class="q" data-t="s"></span></b><span class="q" data-t="meanWait"></span></li>
-<li><b class="v" data-v="max_wait"><svg class="i ok" aria-hidden="true"><use href="#ok"/></svg> <span class="n"></span> <span class="q" data-t="s"></span></b><span class="q" data-t="maxWait"></span></li>
-<li><b class="v" data-v="left"><svg class="i ok" aria-hidden="true"><use href="#ok"/></svg> <span class="n"></span></b><span class="q" data-t="left"></span></li>
+<li><b class="v" data-v="arrived"><svg class="i ok" aria-hidden="true"><use href="#ok"/></svg> <span class="n"><span class="val"></span><small class="of"></small></span></b><span class="q" data-t="arrived"></span></li>
+<li><b class="v" data-v="mean_wait"><svg class="i ok" aria-hidden="true"><use href="#ok"/></svg> <span class="n val"></span> <span class="q" data-t="s"></span></b><span class="q" data-t="meanWait"></span></li>
+<li><b class="v" data-v="max_wait"><svg class="i ok" aria-hidden="true"><use href="#ok"/></svg> <span class="n val"></span> <span class="q" data-t="s"></span></b><span class="q" data-t="maxWait"></span></li>
+<li><b class="v" data-v="left"><svg class="i ok" aria-hidden="true"><use href="#ok"/></svg> <span class="n val"></span></b><span class="q" data-t="left"></span></li>
 </ul>
 </section>
 </template>

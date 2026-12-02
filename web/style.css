@@ -20,6 +20,7 @@
   --lamp: #fff3df;  /* the light inside an open elevator */
   --hatch: repeating-linear-gradient(135deg, var(--dim) 0 1px, transparent 1px 4px);  /* not a stop */
   --earth: repeating-linear-gradient(135deg, var(--hair) 0 1px, transparent 1px 5px);  /* below ground */
+  --pitch: 2.6rem;  /* the tallest a floor is drawn: a low building keeps flat elevator boxes */
 }
 html {
   font: 400 clamp(15px, 1.14vw, 22px)/1.35 "IBM Plex Sans Hebrew", sans-serif;  /* 12 px is .8rem at 1280 */
@@ -46,13 +47,16 @@ button:hover, select:hover {
   outline: 2px solid var(--signal);
   outline-offset: 2px;
 }
+[hidden] {
+  display: none !important;  /* also over a display that a rule below gives */
+}
 .n {
   direction: ltr;
   unicode-bidi: isolate;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.q, .lvl > span, .more, small {
+.q, .lvl > span, .more, .rest, small {
   font-size: .8rem;
   color: var(--dim);
 }
@@ -69,21 +73,22 @@ button:hover, select:hover {
 .bub {
   display: inline-grid;
   place-items: center;
-  box-sizing: border-box;
   width: 1.7em;
   height: 1.7em;
   border: 1.5px solid;
   border-radius: 50%;
 }
 
-/* the sheet: a fixed shell, so nothing inside it can stretch the drawing */
+/* the sheet: a fixed shell, so nothing inside it can stretch the drawing; a static vignette, painted once */
 .sheet {
   display: grid;
-  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 23rem;
+  grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 23.5rem;  /* room for a scroll bar beside the list */
   box-sizing: border-box;
   height: calc(100vh - 1.1rem);
+  max-height: 60rem;  /* a phone shows the sheet whole, 1280 px wide (the viewport line): no taller than a screen */
   margin: .55rem;
   border: 1.5px solid var(--ink);
+  box-shadow: inset 0 0 9rem rgba(4, 18, 40, .55);
 }
 .head {
   display: flex;
@@ -116,9 +121,6 @@ select {
 .alloc {
   flex: 1 1 10rem;
 }
-.lang [aria-pressed="false"] {
-  color: var(--dim);
-}
 .lang [aria-pressed="true"] {
   box-shadow: inset 0 -2px var(--signal);
 }
@@ -128,14 +130,11 @@ select {
   display: grid;
   grid-template: minmax(0, 1fr) auto auto / repeat(var(--pans, 2), minmax(0, 1fr));
   gap: .45rem 1.6rem;
-  min-height: 0;
   padding: .45rem .9rem .5rem;
 }
 .pan {
   display: grid;
   grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
-  min-width: 0;
-  min-height: 0;
 }
 .pan + .pan {
   margin-inline-start: -.8rem;
@@ -166,8 +165,6 @@ select {
 }
 .stamp {
   margin-inline-start: auto;
-  font-size: .8rem;
-  color: var(--dim);
 }
 .stamp.lead {
   padding: .2rem .5rem;
@@ -183,20 +180,25 @@ select {
   font-size: 1.75rem;
   line-height: 1.1;
 }
-.pan.lead .hero b, .best, .why li.on {
+.v.none {  /* a number that does not exist yet: a quiet dash, no unit */
+  font-size: 1rem;
+  font-weight: 400;
+  color: var(--dim);
+}
+.pan.lead .hero b, .best, .why li.on, .ok {
   color: var(--signal);
 }
 
 /* one building: level labels, the core (landing, then one shaft per elevator), the floor count */
 .bld {
   display: grid;
-  grid-template: minmax(0, 1fr) / 3.4rem minmax(0, 1fr) 1.7rem;
+  grid-template: minmax(0, calc(var(--n) * var(--pitch))) / 3.4rem minmax(0, 1fr) 1.7rem;
+  align-content: end;  /* a low building stands on the sheet with paper above its roof */
   padding-block: 1.9rem 2.45rem;
 }
 .lvl, .land {
   display: grid;
   grid-template-rows: repeat(var(--n), minmax(0, 1fr));
-  min-height: 0;
 }
 .lvl {
   padding-block: 2px 3px;  /* the core's borders, so the labels meet the floor lines */
@@ -219,7 +221,6 @@ select {
   background: var(--earth);
 }
 .core {
-  position: relative;
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr) repeat(var(--e), 4.2rem);
   border: 2px solid var(--ink);
@@ -240,31 +241,41 @@ select {
   writing-mode: vertical-rl;
 }
 
-/* the landing: one row per floor; groups go from the shafts outward and a crowd wraps out of sight */
+/* the landing: one row per floor; groups go from the shafts outward, E1's group nearest the shafts.
+   The script fits them: full groups, else compact chips, else "+n"; nothing is ever wrapped away */
 .row {
   display: flex;
-  flex-flow: row-reverse wrap;
-  column-gap: .3rem;
-  min-height: 0;
+  flex-direction: row-reverse;
+  align-items: center;
+  column-gap: .45rem;
   padding-inline: .3rem;
   overflow: hidden;
-  white-space: nowrap;
 }
 .grp {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: .06rem;
-  height: 100%;  /* a group that does not fit wraps whole to a hidden second line */
+  gap: .15rem;
+  padding-inline-end: .2rem;
+  font-size: .82rem;
+  line-height: 1;  /* as low as the tag: a 30-floor row is 14 px at 1280x720 */
+  box-shadow: inset 0 0 0 1px var(--hair);  /* one frame per group, so "+n" stays with its elevator */
 }
 .tag {
-  margin-inline-end: .1rem;
-  padding: 0 .2rem;
-  border: 1px solid var(--ink);
+  padding: 0 .25em;
   font-size: .82rem;
   line-height: 1;
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.rest, .tally {
+  padding-inline-start: .2rem;
+}
+.grp.lb {
+  padding-inline-start: .15rem;
+  box-shadow: inset 0 0 0 1px var(--signal);
+  color: var(--signal);
 }
 .p {
-  flex: none;
   width: .55rem;
   height: .7rem;
   fill: currentColor;
@@ -293,8 +304,10 @@ select {
   inset-inline-start: 50%;
   border-inline-start: 1px solid var(--dim);
 }
-.sh.out {
-  background: var(--earth), rgba(5, 20, 42, .62);
+.sh.out {  /* out of service: crossed out, not the hatch of a floor it skips */
+  --x: transparent calc(50% - 1px), var(--dim) 50%, transparent calc(50% + 1px);
+  background: linear-gradient(to top right, var(--x)), linear-gradient(to top left, var(--x)), rgba(5, 20, 42, .62);
+  opacity: .6;
 }
 .sh > .bub, .st, .skip, .el, .load {
   position: absolute;
@@ -324,10 +337,9 @@ select {
   align-items: center;
   justify-content: center;
   gap: .4rem;
-  box-sizing: border-box;
   height: calc(100% / var(--n));
   margin-inline: 3px;
-  padding-bottom: 2px;
+  box-shadow: inset 0 -2px color-mix(in srgb, currentColor 30%, transparent);  /* the load bar's track */
   background: var(--signal);
   color: var(--deep);
   font-size: .82rem;
@@ -342,9 +354,6 @@ select {
   box-shadow: inset 0 0 0 1.5px;
   color: var(--signal);
 }
-.el.out {
-  color: var(--dim);
-}
 .sh.sel .el {
   outline: 2px solid var(--ink);
 }
@@ -353,11 +362,11 @@ select {
   color: inherit;
   opacity: .72;
 }
-.load {
-  bottom: 2px;
-  width: calc((100% - 6px) * var(--r, 0));  /* riders of the most it takes */
-  margin-inline-start: 3px;
-  border-bottom: 2px solid currentColor;
+.load {  /* the riders, on the track of the most it takes (the box's bottom edge) */
+  bottom: 0;
+  width: calc(var(--r, 0) * 100%);
+  height: 2px;
+  background: currentColor;
 }
 
 /* the numbers under each building */
@@ -384,7 +393,7 @@ select {
   align-items: center;
   gap: .2rem 1.1rem;
 }
-.skipkey {
+.skipkey, .wkey {
   display: inline-block;
   width: .8rem;
   height: .7rem;
@@ -411,8 +420,8 @@ select {
   background: var(--ink);
   color: var(--deep);
 }
-#play.on use[href="#s-play"], #play:not(.on) use[href="#s-pause"], .rec[hidden], .v:not(.best) .ok,
-.narrow .eid {
+#play.on use[href="#s-play"], #play:not(.on) use[href="#s-pause"], .v:not(.best) .ok, .v.none .q,
+.narrow .eid, .flat .eid, .narrow .el small, .flat .el small {
   display: none;
 }
 .scrub {  /* left to right in both languages, like every media player */
@@ -440,7 +449,6 @@ select {
   top: auto;
   height: 4px;
   background: var(--signal);
-  transform: scaleX(0);
   transform-origin: 0 0;
 }
 #scrub {
@@ -456,12 +464,11 @@ select {
   background: linear-gradient(var(--signal), var(--signal)) 50% / 2px 100% no-repeat;
 }
 
-/* the side column: the decision list with "Why this elevator?", then the comparison */
+/* the side column: the decision list, with "Why this elevator?" under the selected row; the comparison */
 .side {
   display: flex;
   flex-direction: column;
   gap: .5rem;
-  min-height: 0;
   padding: .45rem .9rem .5rem;
   border-inline-start: 1.5px solid var(--ink);
   font-size: .82rem;
@@ -473,11 +480,6 @@ select {
   border-bottom: 1.5px solid var(--ink);
   font-size: .95rem;
 }
-.tcap {  /* the tour's caption: two lines kept free, so a caption never moves the list */
-  min-height: 2.7em;
-  padding: .25rem .6rem;
-  border-inline-start: 3px solid var(--signal);
-}
 .dec {
   display: flex;
   flex: 1;
@@ -485,16 +487,18 @@ select {
   min-height: 0;
 }
 .list {
+  position: relative;  /* the rows' offsets count from the list, to scroll the selected row into view */
   flex: 1;
   overflow-y: auto;
+  scrollbar-width: thin;  /* a classic scroll bar would take the method columns' last pixels */
 }
 .dr, .why li, .cmp li {  /* one grid per row: the decision list's five columns, changed below */
   display: grid;
-  grid-template-columns: 3.3rem 2.6rem 3.7rem minmax(0, 1fr) minmax(0, 1fr);
-  gap: .4rem;
+  grid-template-columns: 4.1rem 2.6rem 3.2rem minmax(0, 1fr) minmax(0, 1fr);  /* the id column holds R1360~2 */
+  gap: .3rem;
   align-items: center;
   width: 100%;
-  padding: .15rem .25rem;
+  padding: .15rem;
   border-bottom: 1px solid var(--hair);
   white-space: nowrap;
   text-align: start;
@@ -508,59 +512,38 @@ select {
   box-shadow: inset 0 0 0 1px var(--signal);
 }
 .why {
-  margin-top: .45rem;
+  margin-block: .2rem .45rem;
   padding: 0 .6rem .35rem;
   border: 1px solid var(--signal);
 }
 .why li {
-  grid-template-columns: 2.2rem minmax(0, 1fr) 4.3rem;
+  grid-template-columns: 2rem 8.6rem minmax(0, 1fr) .8rem;
+}
+.why .wide {
+  grid-column: span 2;
+}
+.wb {  /* own time solid, time added to others hatched, as in the legend line above */
+  display: flex;
+  height: .45rem;
+}
+.wb i, .wkey {
+  width: var(--w, .8rem);
+  background: var(--ink);
+}
+.wb .h, .wkey.h, .bar:not(.m1) {
+  background: var(--hatch);
+  box-shadow: inset 0 0 0 1px var(--dim);
 }
 .cmp li {
-  grid-template-columns: minmax(0, 1fr) 6rem 6rem;
+  grid-template-columns: minmax(0, 1fr) 5.4rem 5.4rem 2.6rem;
+}
+.gain {
+  color: var(--signal);
+  text-align: end;
 }
 .bar {
   display: block;
   width: var(--w);
   height: .3rem;
   background: currentColor;
-}
-.bar.h {
-  background: var(--hatch);
-  box-shadow: inset 0 0 0 1px var(--dim);
-}
-
-/* a narrow screen or a phone: the panels stack, the side column goes under them, the page scrolls */
-@media (max-width: 1100px) {
-  .sheet {
-    grid-template-columns: minmax(0, 1fr);
-    height: auto;
-  }
-  .head, .ph {
-    flex-wrap: wrap;
-  }
-  .race {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .pan {
-    grid-template-rows: auto 34rem auto;
-  }
-  .core {
-    grid-template-columns: minmax(0, 1fr) repeat(var(--e), 2.8rem);
-  }
-  .eid {
-    display: none;
-  }
-  .pan + .pan {
-    margin: 0;
-    padding: 0;
-    border: 0;
-  }
-  .side {
-    border-inline-start: 0;
-    border-top: 1.5px solid var(--ink);
-  }
-  .scrub {
-    flex-basis: 100%;
-    order: 1;
-  }
 }

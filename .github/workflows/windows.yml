@@ -95,3 +95,16 @@ jobs:
           if ($runs -ne 18) { throw "run-info.json lists $runs runs, not 18 (9 scenarios, 2 methods)" }
           if (-not (Test-Path "$out\demo.html")) { throw "no demo.html" }
           if ("${{ matrix.mode }}" -eq "zig" -and $info.allocator.why -notmatch "zig") { throw "zig mode did not build the stand-in with Zig" }
+      # Flash Board.bat on a PC with no board: Setup's board packages work on Windows, and the tool ends
+      # with its "no board" exit code (3) and the advice, never with a traceback (PLAN M4).
+      - name: Flash Board.bat with no board plugged in, started from another folder
+        shell: cmd
+        run: |
+          cd /d C:\Windows\System32
+          set EX3_NO_PAUSE=1
+          call "%EX3_DIR%\Flash Board.bat" < NUL > "%RUNNER_TEMP%\flash.txt" 2>&1
+          set code=%errorlevel%
+          type "%RUNNER_TEMP%\flash.txt"
+          echo exit code %code%
+          if not "%code%"=="3" exit /b 1
+          findstr /c:"No board was found" "%RUNNER_TEMP%\flash.txt" > NUL || exit /b 1

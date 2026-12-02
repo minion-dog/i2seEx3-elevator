@@ -384,6 +384,8 @@ Candidates of a request: elevators that serve `src` and `dst` and are in service
 | `explain` (ours) | `{"from":0}` | `{"type":"explanation","body":{"number":7,"method":"least_added_time","chosen":"E2","candidates":[{"elevator_id":"E1","has_room":true,"cost_s":..,"own_s":..,"added_s":..,"pickup_s":..,"arrival_s":..,"new_left":0}],"next":8}}`: the numbers stored when request 7 was answered; at most 8 candidates per reply, in config order, `next` is `null` on the last page (D49: 16 candidates with 31-byte ids do not fit one 4,096-byte reply) |
 | `predict` (ours, tests) | `{"from":0}` | `{"type":"prediction","body":{"time_s":..,"trips":[{"number":7,"elevator_id":"E2","riding":false,"pickup_s":..,"dropoff_s":..}],"next":64,"elevators":[{"elevator_id":"E1","status":"moving","next_open_s":..,"next_open_floor":5}]}}`; at most 8 trips per reply (D45), `next` is `null` on the last page; `elevators` only on the first page; a time that will not happen is `null` |
 | `info` (ours) | `{}` | `{"type":"info","body":{"core":1,"build":"pc","method":"..","limits":{..},"counters":{"contradictions":0,"early_replays":0,"play_overruns":0,"events":0,"visits":0},"memory":{"allocator_bytes":..,"free_heap":null,"min_free_stack":null},"timing":{"last_request_us":null,"worst_request_us":null}}}` |
+| `wifi` (board only, answered by the wrapper, over the USB cable only) | `{"name":"..","password":".."}`, or `{}` to ask | `{"type":"wifi","body":{"connected":true,"ip":"192.168.1.50","port":3333}}`; the password is stored on the board, never sent back or printed (D15, D54) |
+| `board` (board only, answered by the wrapper) | `{}` | `{"type":"board","body":{"chip":"ESP32-S3","free_heap":..,"min_free_stack":..,"lines":..}}`; the time per answer is measured on the PC by `board-check` (D54) |
 | anything bad | | `{"type":"error","body":{"message":"plain words"}}` |
 
 Numbers on the wire: Python writes floats with `repr`. C writes them with `%.17g`. Both read with a strict reader. Replies are compared as parsed numbers, never as text.
@@ -502,7 +504,7 @@ Memory budget of the whole `Allocator` object: at most 72 KB (trips 512 x 32 byt
 | TC-STR | stress: 1,000 requests, heavy passengers, work budget | `tests/test_stress.py` |
 | TC-CHK | the other checks of PLAN M2b (P7, out of service, limits, `compare`) | `tests/test_m2b_checks.py` |
 | TC-WEB | the page | `tests/test_page.py` |
-| TC-BRD | board script and chip checks | `tests/test_board.py` |
+| TC-BRD | the firmware wrapper on a fake board (10 to 29, 90 to 96), the flash tool (30 to 66), firmware size | `tests/test_board_firmware.py`, `test_flash_board.py`, `test_firmware_size.py` |
 | TC-BAT | the starters and the file tree | `tests/test_starters.py` |
 | TC-DOC, TC-TOOL | document tools, report, planted bugs | existing |
 
@@ -548,6 +550,6 @@ The demo ladder (decision D30). The aim: a first picture within about 30 seconds
 | `allocator/twin/` | 1,100 (raised from 600 after M2a, D44: the twin mirrors the C model line for line, so it grows with it) |
 | `web/` (JavaScript and CSS) | 1,300 |
 | `allocator/esp32/` (our wrapper) | 200 |
-| `tools/` | 1,900 |
+| `tools/` | 2,300 (raised from 1,900 after M2b and M4, D54: the planted bugs, the report's stress line and the flash tool of M4, about 500 lines) |
 
 The test report prints the count next to each budget and fails above it. Raising a budget needs a decision-log row.

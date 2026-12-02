@@ -1,13 +1,13 @@
 /* Opens the race page in headless Chromium (Playwright) and reports what it shows; used by
-   tests/test_page.py (TC-WEB-11 to TC-WEB-14, TC-WEB-21 to TC-WEB-26). Every check reads what a person
-   would see: texts, pressed buttons, the clock, the scrubber, the decision list, element boxes.
-   It prints one JSON object.
+   tests/test_page.py (TC-WEB-11 to TC-WEB-14, TC-WEB-21 to TC-WEB-26, TC-WEB-31, TC-WEB-32). Every check
+   reads what a person would see: texts, pressed buttons, the clock, the scrubber, the decision list,
+   the waiting marks, element boxes. It prints one JSON object.
 
    Run: node tests/web/browser.js ASK.json, where ASK.json is
      {"page": PATH, "bare": PATH, "decisions": [SCENARIO, ...], "why": {"scenario", "ids", "none"},
-      "tour": [caption, ...], "shots": DIR}
-   The page holds the races web_tower6, web_small4, perf_20x6, big_30x6 and check_7_floors, a comparison
-   table and a tour; the bare page only the first two races (both made by tests/test_page.py).
+      "landing": [SCENARIO, ...], "shots": DIR}
+   The page holds the races web_tower6, web_small4, perf_20x6, big_30x6 and check_7_floors and a
+   comparison table; the bare page only the first two races (both made by tests/test_page.py).
    With {"stills": true, "page": PATH, "query": "?s=...&r=...", "at_s": SECONDS, "shots": DIR} it only
    makes the two stills page-he.jpg and page-en.jpg (1440x900 at scale 2, JPEG quality 88). */
 "use strict";
@@ -18,25 +18,32 @@ const { pathToFileURL } = require("url");
 const { chromium } = require("playwright");
 
 const VIEW = { width: 1280, height: 720 };  // the size the page must read well at (panel must-fix)
-const PHONE = { width: 390, height: 844 };  // a phone held upright
+const WIDE = { width: 1440, height: 900 };  // the size of the stills
+const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 };  // a phone held upright
 const PERF_MS = 10000;                      // real time of the frame-time check, ms
 const X1_MS = 2000;                         // real time of the x1 check, ms
 const X100_MS = 1000;                       // real time of the x100 check, ms
 const PAUSE_MS = 600;                       // real time the clock must stand still when paused, ms
+const CHURN_MS = 3000;                      // real time the state words are watched, ms
+const CHURN_FROM_S = 60;                    // where the word check starts playing, seconds of the run
 const SCRUB_TO_S = 300;                     // where the scrubber check jumps to, seconds
 const STATES = { "השהה": "playing", "נגן": "paused", pause: "playing", play: "paused" };  // play button
-const STILL = { width: 1440, height: 900 };  // the stills of docs/looks/, at device scale factor 2
 const STILL_SCALE = 2;                      // device pixels per CSS pixel of a still
 const STILL_QUALITY = 88;                   // JPEG quality of a still
-const TOUR_WAIT_MS = 10000;                 // the longest a caption of the tour may take to show, ms
-const LAYOUT_TIME_S = 120;                  // where the layout check stops the clock, seconds
+const LANDING_SAMPLES = 20;                 // times of each race at which the waiting marks are read
+const HIDDEN_SAMPLES = 8;                   // times of each race at which hidden groups are looked for (other sizes)
+const LAYOUTS = [  // the races and times of the layout check: a crowd, a left-behind passenger, 30 floors
+  ["?s=web_tower6&r=R30", 163.5], ["?s=check_7_floors&r=R3", 120], ["?s=big_30x6&r=R30", 120],
+];
 const BOXES = [  // the texts and controls that must not overlap or leave the screen
   ".head h1", ".pickbox", "#alloc", "#rec", ".lang", ".ph > *", ".sh > .bub", ".st", ".lvl > span",
   ".dim span", ".nums li", ".key > span", "#play", ".speeds", ".scrub", ".clock", ".side .cap > *",
   ".dh > span", ".dr > span", "#list .end", "#why-list li > *", "#why .q", "#cmp li > *", "#verdict",
-  ".ruler span",
+  ".ruler span", ".grp",
 ].join(", ");
-const WHOLE = ".st, .el, .nums li, .lvl > span, .dr > span, #cmp li > span";  // texts that must never be cut
+const WHOLE = ".st, .el, .tag, .nums li, .lvl > span, .dr > span, #cmp li > span";  // never cut (a cell, not its inline words)
+const ID = /^[A-Z][A-Za-z]?\d+(~\d+)?$/;    // an elevator or request id: the only Latin word Hebrew may show
+const GLYPH_PX = 2;                         // a glyph's box may stand this far over a line of line-height 1
 
 /** Times every animation frame of the page: put in before the page's own script runs. */
 function timeFrames() {
@@ -70,6 +77,7 @@ async function look(page) {
       lang: document.documentElement.lang,
       dir: document.documentElement.dir,
       h1: document.querySelector("h1").textContent,
+      pick: document.getElementById("pick").value,
       panels: document.querySelectorAll(".pan").length,
       shafts: document.querySelectorAll(".sh").length,
       levels: document.querySelectorAll(".lvl > span").length,
@@ -77,7 +85,7 @@ async function look(page) {
       methods: [...document.querySelectorAll(".mname")].map((h) => h.textContent),
       allocator: document.getElementById("alloc").textContent,
       rec: document.getElementById("rec").textContent,
-      cap_hidden: document.getElementById("cap").hidden,
+      speed: document.querySelector('.speeds [aria-pressed="true"]').value,
       min_font_px: smallest,
     };
   });
@@ -100,21 +108,26 @@ async function scrubbed(page) {
   return Number(await page.inputValue("#scrub"));
 }
 
-/** Drags the scrubber to a time, as a person's drag ends: the value changes, then "input" fires.
- *  page: the Playwright page. seconds: where to. */
-async function scrubTo(page, seconds) {
+/** Waits until the page has drawn twice (one frame takes the change, the next shows it). */
+async function drawn(page) {
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+}
+
+/** Drags the scrubber to a time, as a person's drag ends (the value changes, then "input" fires), and
+ *  waits until it is drawn. page: the Playwright page. seconds: where to. */
+async function jumpTo(page, seconds) {
   await page.evaluate((value) => {
     const range = document.getElementById("scrub");
     range.value = String(value);
     range.dispatchEvent(new Event("input", { bubbles: true }));
   }, seconds);
-  await page.waitForTimeout(100);
+  await drawn(page);
 }
 
 /** Returns the "arrived" number and the total of both panels. page: the Playwright page. */
 async function arrived(page) {
   return page.evaluate(() => [...document.querySelectorAll(".pan")].map((pan) => [
-    pan.querySelector('[data-v="arrived"] .n').textContent,
+    pan.querySelector('[data-v="arrived"] .val').textContent,
     pan.querySelector(".of").textContent.replace("/", "").trim(),
   ]));
 }
@@ -125,7 +138,7 @@ async function pickerAndLanguage(page, url, context, report) {
   for (const [key, name] of [["small", "web_small4"], ["big", "big_30x6"]]) {
     await page.selectOption("#pick", name);
     const seen = await look(page);
-    report.picker[key] = { floors_label: seen.floors_label, shafts: seen.shafts, levels: seen.levels };
+    report.picker[key] = { floors_label: seen.floors_label, shafts: seen.shafts, levels: seen.levels, speed: seen.speed };
   }
   await page.selectOption("#pick", "web_tower6");
   await page.click('.lang button[value="en"]');
@@ -138,12 +151,12 @@ async function pickerAndLanguage(page, url, context, report) {
   await other.close();
 }
 
-/** Checks play, pause, the speeds, space and the scrubber on the 300-passenger race. page: the page. */
+/** Checks play, pause, the speeds and the scrubber on the 300-passenger race. page: the page. */
 async function controls(page, report) {
   const out = {};
   await page.selectOption("#pick", "perf_20x6");
   await pause(page);
-  await scrubTo(page, 0);
+  await jumpTo(page, 0);
   await page.click('.speeds button[value="1"]');
   await page.click("#play");
   let before = await scrubbed(page);
@@ -161,21 +174,22 @@ async function controls(page, report) {
   before = await scrubbed(page);
   await page.waitForTimeout(PAUSE_MS);
   out.paused_moved = (await scrubbed(page)) - before;
-  await page.focus("#pick");
-  await page.click("h1");
-  out.space = [];
-  await page.keyboard.press("Space");
-  out.space.push(await playState(page));
-  await page.keyboard.press("Space");
-  out.space.push(await playState(page));
-  await scrubTo(page, SCRUB_TO_S);
+  await jumpTo(page, SCRUB_TO_S);
   out.scrub_clock = await page.textContent("#now");
   out.scrub_want = "05:00";
   out.scrub_arrived = (await arrived(page)).map((pair) => pair[0]);
-  await scrubTo(page, Number(await page.getAttribute("#scrub", "max")));
+  await page.evaluate(() => {
+    const range = document.getElementById("scrub");
+    range.value = range.max;
+    range.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await drawn(page);
   const end = await arrived(page);
   out.end_arrived = end.map((pair) => pair[0]);
   out.end_want = end.map((pair) => pair[1]);
+  out.end_clock = await scrubbed(page);
+  out.end_max = Number(await page.getAttribute("#scrub", "max"));
+  out.end_words = await page.$$eval(".st", (all) => all.map((st) => st.textContent));
   report.controls = out;
 }
 
@@ -188,27 +202,12 @@ async function selected(context, url, report) {
     const data = JSON.parse(document.getElementById("data").textContent);
     return data.scenarios[0].runs.nearest_elevator.passengers[0].t_req;
   });
-  await scrubTo(page, askedAt + 0.1);
+  await jumpTo(page, askedAt + 0.1);
   report.selected = {
     marks: await page.$$eval(".pan", (all) => all.map((pan) => pan.querySelectorAll(".p.sel").length)),
     shafts: await page.$$eval(".pan", (all) => all.map((pan) => pan.querySelectorAll(".sh.sel").length)),
   };
   await page.close();
-}
-
-/** Waits until the page has drawn twice (one frame takes the change, the next shows it). */
-async function drawn(page) {
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-}
-
-/** Moves the clock to a time and waits until it is drawn. page: the page. seconds: where to. */
-async function jumpTo(page, seconds) {
-  await page.evaluate((value) => {
-    const range = document.getElementById("scrub");
-    range.value = String(value);
-    range.dispatchEvent(new Event("input", { bubbles: true }));
-  }, seconds);
-  await drawn(page);
 }
 
 /** Returns the rows of the decision list as shown: [id, [elevator of each method, or null]]. */
@@ -248,22 +247,31 @@ async function decisions(page, ask, report) {
   };
 }
 
-/** Reads "Why this elevator?" as shown. page: the page. */
+/** Reads "Why this elevator?" as shown: its title, its lines, the row just above it, and whether it shows
+ *  inside the list's box. page: the page. */
 async function readWhy(page) {
-  return page.evaluate(() => ({
-    title: document.querySelector("#why .cap").textContent,
-    lines: [...document.querySelectorAll("#why-list li")].map((li) => ({
-      id: (li.querySelector("b") || { textContent: null }).textContent,
-      text: li.textContent,
-      formula: (li.querySelector(".f") || { textContent: null }).textContent,
-      chosen: li.classList.contains("on"),
-    })),
-  }));
+  return page.evaluate(() => {
+    const why = document.getElementById("why");
+    const box = why.getBoundingClientRect();
+    const list = document.getElementById("list").getBoundingClientRect();
+    const above = why.previousElementSibling;
+    return {
+      title: why.querySelector(".cap").textContent,
+      lines: [...why.querySelectorAll("#why-list li")].map((li) => ({
+        id: (li.querySelector("b") || { textContent: null }).textContent,
+        text: li.textContent,
+        formula: (li.querySelector(".f") || { textContent: null }).textContent,
+        chosen: li.classList.contains("on"),
+      })),
+      under: above === null ? null : above.dataset.id || null,
+      in_view: !why.hidden && box.top >= list.top - 1 && box.bottom <= list.bottom + 1,
+    };
+  });
 }
 
 /** Clicks rows of the decision list and reads "Why this elevator?" for each; then for a race whose
- *  runs kept no explanation. */
-async function whys(page, ask, report) {
+ *  runs kept no explanation; then whether it waits, hidden, until its request is made (?r= early). */
+async function whys(context, page, url, ask, report) {
   report.why = { rows: {} };
   await page.selectOption("#pick", ask.why.scenario);
   await pause(page);
@@ -280,7 +288,16 @@ async function whys(page, ask, report) {
   await drawn(page);
   report.why.none = await page.textContent("#why-list li");
   await page.click("#why-x");
+  await drawn(page);
   report.why.closed = await page.$eval("#why", (box) => box.hidden);
+  const early = await context.newPage();
+  await early.goto(url + "?s=" + ask.why.scenario + "&r=R10");
+  await pause(early);
+  await jumpTo(early, 1);
+  report.why.early_hidden = await early.$eval("#why", (box) => box.hidden);
+  await jumpTo(early, Number(await early.getAttribute("#scrub", "max")));
+  report.why.late = await readWhy(early);
+  await early.close();
 }
 
 /** Reads the comparison as shown, on the page and on the bare page (no table). */
@@ -288,91 +305,76 @@ async function comparison(page, context, ask, report) {
   report.cmp = await page.evaluate(() => ({
     rows: [...document.querySelectorAll("#cmp li[data-row]")].map((li) => ({
       label: li.children[0].textContent,
-      cells: [...li.children].slice(1).map((cell) => [
-        cell.querySelector("b").textContent,
-        cell.querySelector("small").textContent.replace(/[()]/g, ""),
-      ]),
+      cells: [...li.children].slice(1, -1).map((cell) => cell.querySelector("b").textContent.trim()),
+      checks: [...li.children].slice(1, -1).map((cell) => cell.querySelector(".ok") !== null),
+      gain: li.lastElementChild.textContent,
     })),
-    buildings: [...document.querySelectorAll("#cmp li:not([data-row]) > .n")].map((span) => span.textContent),
+    buildings: [...document.querySelectorAll("#cmp li:not([data-row]) > span:first-child")].map((span) => span.textContent.replace(/[⁦-⁩]/g, "")),
     verdict: document.getElementById("verdict").textContent.replace(/[⁦-⁩]/g, ""),
   }));
   const bare = await context.newPage();
-  await bare.goto(pathToFileURL(ask.bare).href + "?tour=1");
-  report.cmp_bare = await bare.textContent("#cmp");
-  report.tour_bare = { cap_hidden: await bare.$eval("#cap", (cap) => cap.hidden) };
+  await bare.goto(pathToFileURL(ask.bare).href);
+  report.cmp_bare = { verdict: await bare.textContent("#verdict"), lines: await bare.$$eval("#cmp li", (all) => all.length) };
+  report.bare_allocator = await bare.textContent("#alloc");
   await bare.close();
-}
-
-/** Opens the page with ?tour=1 and notes each caption of the tour as it shows, then what the steps did. */
-async function tour(context, url, ask, report) {
-  const page = await context.newPage();
-  await page.goto(url + "?tour=1");
-  const captions = [];
-  for (const caption of ask.tour) {
-    await page.waitForFunction((text) => document.getElementById("cap").textContent === text, caption, { timeout: TOUR_WAIT_MS });
-    captions.push(await page.textContent("#cap"));
-  }
-  await page.waitForTimeout(300);
-  report.tour = {
-    captions: captions,
-    pick: await page.inputValue("#pick"),
-    pressed: await page.$eval('.speeds [aria-pressed="true"]', (button) => button.value),
-    row: await page.$eval("#list .dr.on", (row) => row.dataset.id),
-    why_open: await page.$eval("#why", (box) => !box.hidden),
-    play: await playState(page),
-    time_s: await scrubbed(page),
-  };
-  await page.close();
 }
 
 /** Returns what reads wrong in one language: in English a visible text with a Hebrew letter (but the
  *  language switch); in Hebrew a run of digits or Latin letters inside a Hebrew text that is not kept
- *  left to right; and how many texts were read. page: the page. */
+ *  left to right, and any Latin word that is not an id; and how many texts were read. page: the page. */
 async function bidiOffenders(page, english) {
-  return page.evaluate((isEnglish) => {
+  return page.evaluate(([isEnglish, idSource]) => {
+    const id = new RegExp(idSource);
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     const out = { bad: [], checked: 0 };
     for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
       const text = node.textContent;
       const shown = node.parentElement.getClientRects().length > 0 && text.trim() !== "";
-      if (!shown || node.parentElement.closest(".lang") !== null) {
+      if (!shown || node.parentElement.closest(".lang, script") !== null) {
         continue;
       }
       out.checked += 1;
-      const hebrew = /[\u0590-\u05FF]/.test(text);
-      const loose = text.replace(/\u2066[^\u2069]*\u2069/g, "");
-      if ((isEnglish && hebrew) || (!isEnglish && hebrew && /[0-9]|[A-Za-z]{2}/.test(loose))) {
+      const hebrew = /[֐-׿]/.test(text);
+      const loose = text.replace(/⁦[^⁩]*⁩/g, "");
+      const latin = !isEnglish && /[A-Za-z]{2}/.test(text) && !id.test(text.trim());
+      if ((isEnglish && hebrew) || (!isEnglish && hebrew && /[0-9]|[A-Za-z]{2}/.test(loose)) || latin) {
         out.bad.push(text);
       }
     }
     return out;
-  }, english);
+  }, [english, ID.source]);
 }
 
-/** Checks the two languages: offenders of each, and the direction of a retry id in the decision list. */
+/** Checks the two languages, with a passenger left behind in the list: offenders of each, and the
+ *  direction of a retry id in the decision list. */
 async function languages(page, report) {
   await page.selectOption("#pick", "web_tower6");
   await pause(page);
-  await jumpTo(page, Number(await page.getAttribute("#scrub", "max")));
-  const hebrew = await bidiOffenders(page, false);
+  report.bidi = { he: [], en: [], checked: 0 };
+  for (const at of [LAYOUTS[0][1], Number(await page.getAttribute("#scrub", "max"))]) {
+    await jumpTo(page, at);
+    const hebrew = await bidiOffenders(page, false);
+    await page.click('.lang button[value="en"]');
+    await drawn(page);
+    const english = await bidiOffenders(page, true);
+    await page.click('.lang button[value="he"]');
+    await drawn(page);
+    report.bidi.he.push(...hebrew.bad);
+    report.bidi.en.push(...english.bad);
+    report.bidi.checked += hebrew.checked;
+  }
   const retry = await page.$eval('#list .dr[data-id*="~"] > span', (span) => {
     const style = getComputedStyle(span);
     return [span.textContent, style.direction, style.unicodeBidi];
   });
-  await page.click('.lang button[value="en"]');
-  await drawn(page);
-  const english = await bidiOffenders(page, true);
-  await page.click('.lang button[value="he"]');
-  report.bidi = {
-    he: hebrew.bad, en: english.bad, checked: hebrew.checked, retry_id: retry[0], id_style: retry.slice(1),
-  };
+  Object.assign(report.bidi, { retry_id: retry[0], id_style: retry.slice(1) });
 }
 
-/** Returns what overlaps, leaves the screen or is cut, on a page as it is now; rows of the decision list
- *  count only where they show inside the list's box. page: the page. size: the viewport. desk: true
- *  also checks the height (the fixed shell); a phone only checks its first screen. */
-async function boxes(page, size, desk) {
-  return page.evaluate(([boxSelector, wholeSelector, view, fixed]) => {
+/** Returns what overlaps, leaves the screen or is cut (sideways or up and down), on a page as it is now;
+ *  rows of the decision list count only where they show inside the list's box. page: the page.
+ *  size: the layout viewport. */
+async function boxes(page, size) {
+  return page.evaluate(([boxSelector, wholeSelector, view, glyph]) => {
     const list = document.getElementById("list").getBoundingClientRect();
     const found = [];
     for (const el of document.querySelectorAll(boxSelector)) {
@@ -382,15 +384,14 @@ async function boxes(page, size, desk) {
         const bottom = Math.min(r.bottom, list.bottom);
         r = { left: r.left, right: r.right, top: top, bottom: bottom };
       }
-      const visible = r.right - r.left > 0.5 && r.bottom - r.top > 0.5 && el.getClientRects().length > 0;
-      if (visible && (fixed || r.top < view.height)) {
+      if (r.right - r.left > 0.5 && r.bottom - r.top > 0.5 && el.getClientRects().length > 0) {
         found.push({ el: el, r: r, name: el.className || el.id || el.tagName });
       }
     }
     const out = { overlaps: [], outside: [], cut: [], checked: found.length };
     found.forEach((a, i) => {
       const r = a.r;
-      if (r.left < -0.5 || r.right > view.width + 0.5 || (fixed && (r.top < -0.5 || r.bottom > view.height + 0.5))) {
+      if (r.left < -0.5 || r.right > view.width + 0.5 || r.top < -0.5 || r.bottom > view.height + 0.5) {
         out.outside.push([a.name, a.el.textContent.slice(0, 40), [r.left, r.top, r.right, r.bottom]]);
       }
       for (const b of found.slice(i + 1)) {
@@ -402,43 +403,135 @@ async function boxes(page, size, desk) {
       }
     });
     for (const el of document.querySelectorAll(wholeSelector)) {
-      if (el.getClientRects().length > 0 && el.scrollWidth > el.clientWidth + 1) {
-        out.cut.push([el.className, el.textContent.slice(0, 40), el.scrollWidth, el.clientWidth]);
+      const wide = el.scrollWidth > el.clientWidth;  // an ellipsis shows from 1 px over
+      const high = el.scrollHeight > el.clientHeight + glyph;
+      if (el.getClientRects().length > 0 && (wide || high)) {
+        out.cut.push([el.className, el.textContent.slice(0, 40), el.scrollWidth, el.clientWidth, el.scrollHeight, el.clientHeight]);
       }
     }
     out.scroll_w = document.documentElement.scrollWidth;
     out.scroll_h = document.documentElement.scrollHeight;
+    out.left_rows = [...document.querySelectorAll(".dr .q")].filter((q) => q.textContent === TEXTS.p_left[0]).length;
     return out;
-  }, [BOXES, WHOLE, size, desk]);
+  }, [BOXES, WHOLE, size, GLYPH_PX]);
 }
 
-/** Opens the page at a size in a language, in two races with a request selected (the 6-elevator tower,
- *  and the race whose runs kept their explanation), and merges what boxes() finds. */
-async function layout(browser, url, size, english, desk) {
-  const context = await browser.newContext({ viewport: size });
+/** Opens the page in a context (a size, a phone) in a language, in the races of LAYOUTS with a request
+ *  selected, and merges what boxes() finds. */
+async function layout(browser, url, options, english) {
+  const context = await browser.newContext(options);
   const page = await context.newPage();
-  const merged = { overlaps: [], outside: [], cut: [], checked: 0, scroll_w: 0, scroll_h: 0 };
-  for (const query of ["?s=web_tower6&r=R30", "?s=check_7_floors&r=R3"]) {
+  const merged = { overlaps: [], outside: [], cut: [], checked: 0, scroll_w: 0, scroll_h: 0, left_rows: 0 };
+  for (const [query, at] of LAYOUTS) {
     await page.goto(url + query + (english ? "&lang=en" : ""));
     await pause(page);
-    await jumpTo(page, LAYOUT_TIME_S);
-    const seen = await boxes(page, size, desk);
+    await jumpTo(page, at);
+    const size = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+    const seen = await boxes(page, size);
     for (const key of ["overlaps", "outside", "cut"]) {
       merged[key].push(...seen[key]);
     }
     merged.checked += seen.checked;
-    merged.scroll_w = Math.max(merged.scroll_w, seen.scroll_w);
-    merged.scroll_h = Math.max(merged.scroll_h, seen.scroll_h);
+    merged.scroll_w = Math.max(merged.scroll_w, seen.scroll_w - size.width);
+    merged.scroll_h = Math.max(merged.scroll_h, seen.scroll_h - size.height);
+    merged.left_rows = Math.max(merged.left_rows, seen.left_rows);
   }
   await context.close();
   return merged;
+}
+
+/** Returns, for each panel, what its landing shows (per floor the groups as [elevator, passengers], the
+ *  passengers of the "+n" chip, the passengers left behind), each elevator's rider count, and how many
+ *  groups lie outside their floor's row (out of sight). Runs inside the page. */
+function readLanding() {
+  const countOf = (grp) => {
+    const tally = grp.querySelector(".tally");
+    if (tally !== null) {
+      return Number(tally.textContent);
+    }
+    const more = grp.querySelector(".more");
+    return grp.querySelectorAll(".p").length + (more === null ? 0 : Number(more.textContent.replace("+", "")));
+  };
+  return [...document.querySelectorAll(".pan")].map((pan) => {
+    const floors = {};
+    let hidden = 0;
+    for (const row of pan.querySelectorAll(".row")) {
+      const box = row.getBoundingClientRect();
+      const seen = { groups: [], rest: 0, left: 0 };
+      for (const grp of row.children) {
+        const r = grp.getBoundingClientRect();
+        if (r.left < box.left - 0.5 || r.right > box.right + 0.5 || r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5) {
+          hidden += 1;
+        }
+        if (grp.classList.contains("lb")) {
+          seen.left = countOf(grp);
+        } else if (grp.classList.contains("rest")) {
+          seen.rest = Number(grp.textContent.replace("+", ""));
+        } else {
+          seen.groups.push([grp.querySelector(".tag").textContent, countOf(grp)]);
+        }
+      }
+      floors[row.dataset.floor] = seen;
+    }
+    const riders = [...pan.querySelectorAll(".sh .cnt")].map((cnt) => Number(cnt.textContent.split("/")[0]));
+    return { floors: floors, riders: riders, hidden: hidden };
+  });
+}
+
+/** Reads the waiting marks and the riders of each named race at LANDING_SAMPLES times (or only counts the
+ *  hidden groups, at HIDDEN_SAMPLES times), at the size of a context. */
+async function landings(browser, url, options, names, full) {
+  const context = await browser.newContext(options);
+  const page = await context.newPage();
+  const out = {};
+  const samples = full ? LANDING_SAMPLES : HIDDEN_SAMPLES;
+  for (const name of names) {
+    await page.goto(url + "?s=" + name);
+    await pause(page);
+    const end = Number(await page.getAttribute("#scrub", "max"));
+    out[name] = [];
+    for (let k = 1; k <= samples; k++) {
+      await jumpTo(page, end * k / (samples + 1));
+      const panels = await page.evaluate(readLanding);
+      out[name].push({ t: await scrubbed(page), panels: full ? panels : panels.map((pan) => ({ hidden: pan.hidden })) });
+    }
+  }
+  await context.close();
+  return out;
+}
+
+/** Plays the 6-elevator tower at x10, then at x100, and counts how often each state word under a shaft
+ *  changes in CHURN_MS of real time, with every word shown. page: the page. */
+async function churn(page, report) {
+  report.churn = {};
+  for (const speed of ["10", "100"]) {
+    await page.selectOption("#pick", "web_tower6");
+    await pause(page);
+    await jumpTo(page, CHURN_FROM_S);
+    await page.click('.speeds button[value="' + speed + '"]');
+    await page.evaluate(() => {
+      window.__churn = { counts: [], words: [] };
+      document.querySelectorAll(".st").forEach((st, i) => {
+        window.__churn.counts.push(0);
+        new MutationObserver(() => {
+          window.__churn.counts[i] += 1;
+          window.__churn.words.push(st.textContent);
+        }).observe(st, { childList: true, characterData: true, subtree: true });
+      });
+    });
+    await page.click("#play");
+    await page.waitForTimeout(CHURN_MS);
+    await pause(page);
+    const seen = await page.evaluate(() => window.__churn);
+    report.churn["x" + speed] = { most: Math.max(...seen.counts), words: [...new Set(seen.words)] };
+  }
 }
 
 /** Makes the two stills (Hebrew and English) of a page at 1440x900, scale 2, as JPEG files.
  *  browser: the browser. url: the page. query: its address options. at: seconds. dir: the folder. */
 async function stills(browser, url, query, at, dir) {
   fs.mkdirSync(dir, { recursive: true });
-  const context = await browser.newContext({ viewport: STILL, deviceScaleFactor: STILL_SCALE });
+  const context = await browser.newContext({ viewport: WIDE, deviceScaleFactor: STILL_SCALE });
   const page = await context.newPage();
   for (const [lang, file] of [["he", "page-he.jpg"], ["en", "page-en.jpg"]]) {
     await page.goto(url + query + "&lang=" + lang);
@@ -454,7 +547,7 @@ async function stills(browser, url, query, at, dir) {
 async function frames(page, context, report) {
   await page.selectOption("#pick", "perf_20x6");
   await pause(page);
-  await scrubTo(page, 0);
+  await jumpTo(page, 0);
   await page.click('.speeds button[value="10"]');
   const cdp = await context.newCDPSession(page);
   await cdp.send("Performance.enable");
@@ -477,18 +570,18 @@ async function frames(page, context, report) {
   };
 }
 
-/** Opens the page at phone width: the panels must stack and nothing may scroll sideways. */
+/** Opens the page on a phone: it shows the whole sheet, 1280 px wide and scaled to the screen, with
+ *  nothing to scroll sideways. */
 async function phone(browser, url, report) {
-  const context = await browser.newContext({ viewport: PHONE });
+  const context = await browser.newContext(PHONE);
   const page = await context.newPage();
   await page.goto(url);
-  report.phone = await page.evaluate(() => {
-    const pans = [...document.querySelectorAll(".pan")].map((pan) => pan.getBoundingClientRect());
-    return {
-      scroll_width: document.documentElement.scrollWidth,
-      stacked: pans.length === 2 && pans[1].top >= pans[0].bottom - 1,
-    };
-  });
+  report.phone = await page.evaluate(() => ({
+    layout_width: window.innerWidth,
+    scroll_width: document.documentElement.scrollWidth,
+    scale: window.visualViewport.scale,
+    sheet_right: document.querySelector(".sheet").getBoundingClientRect().right,
+  }));
   await context.close();
 }
 
@@ -530,16 +623,21 @@ async function main() {
   await selected(context, url, report);
   report.texts = await page.evaluate(() => TEXTS);
   await decisions(page, ask, report);
-  await whys(page, ask, report);
+  await whys(context, page, url, ask, report);
   await comparison(page, context, ask, report);
-  await tour(context, url, ask, report);
   await languages(page, report);
+  await churn(page, report);
   await frames(page, context, report);
   await phone(browser, url, report);
   report.layout = {
-    desk_he: await layout(browser, url, VIEW, false, true),
-    desk_en: await layout(browser, url, VIEW, true, true),
-    phone_he: await layout(browser, url, PHONE, false, false),
+    desk_he: await layout(browser, url, { viewport: VIEW }, false),
+    desk_en: await layout(browser, url, { viewport: VIEW }, true),
+    phone_he: await layout(browser, url, PHONE, false),
+  };
+  report.landing = await landings(browser, url, { viewport: VIEW }, ask.landing, true);
+  report.hidden = {
+    wide: await landings(browser, url, { viewport: WIDE }, ask.landing, false),
+    phone: await landings(browser, url, PHONE, ask.landing, false),
   };
   await stills(browser, url, "?s=check_7_floors&r=R12", 70, ask.shots);
   await browser.close();

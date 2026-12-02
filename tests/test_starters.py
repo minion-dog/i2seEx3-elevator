@@ -23,6 +23,7 @@ STARTERS = {  # each .bat and its Linux twin
     "Setup.bat": "setup.sh",
     "Run Tests.bat": "run_tests.sh",
     "Run Demo.bat": "run_demo.sh",
+    "Flash Board.bat": "flash_board.sh",
 }
 MAX_COMMAND_LINES = 30  # a starter stays short: the logic lives in Python
 MAX_PATH_CHARS = 100  # longer paths break on Windows PCs without long-path support

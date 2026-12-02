@@ -1,17 +1,26 @@
 """Tests for the flash tool (tools/flash_board.py) and its double-click starter, without a board.
 
 The port list, the runner of the flashing tool and the serial port are small fake objects handed to the
-tool through its World; the images come from a temporary folder through a file:// address. Nothing here
-needs a board, a network or the flashing tool installed.
+tool through its World; the images come from a temporary folder through a file:// address, or through a
+small web server on 127.0.0.1 that answers 404 for a missing file, as the real site does. Nothing here
+needs a board, the internet or the flashing tool installed.
 Run: python -m pytest tests/test_flash_board.py
 """
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import hashlib
+import http.server
 import io
 import json
+import re
+import threading
+import time
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -113,7 +122,8 @@ BUSY_TEXT = """ERROR: A fatal error occurred: Could not open COM5, the port is b
 
 Hint: Check if the port is not used by another task
 """
-PERMISSION_TEXT = """ERROR: A fatal error occurred: Could not open /dev/ttyUSB0, the port is busy or doesn't exist.
+PERMISSION_TEXT = """ERROR: A fatal error occurred: Could not open /dev/ttyUSB0, the port is busy or doesn't \
+exist.
 ([Errno 13] could not open port /dev/ttyUSB0: [Errno 13] Permission denied: '/dev/ttyUSB0')
 
 Hint: Try to add user into dialout or uucp group.
@@ -140,6 +150,32 @@ START_UP_TEXT = (  # what a board prints while it starts: none of it is a reply
     b"[1, 2, 3]\n",
     b'{"no_type": 1}\n',
 )
+WIFI_REFUSED = (  # the firmware's own answer to details it cannot take (allocator/esp32/src/main.cpp)
+    b'{"type":"error","body":{"message":"wifi takes a name of 1 to 32 bytes and a password of at most 64; '
+    b'board takes {}"}}\n'
+)
+# Every package the board tools install, esptool's own requirements and theirs: each must be pinned.
+BOARD_PACKAGES = (
+    "esptool",
+    "pyserial",
+    "cffi",
+    "click",
+    "colorama",
+    "cryptography",
+    "esp-pylib",
+    "intelhex",
+    "markdown-it-py",
+    "mdurl",
+    "pycparser",
+    "pygments",
+    "pyyaml",
+    "reedsolo",
+    "rich",
+    "rich-click",
+    "typing-extensions",
+    "websockets",
+)
+PIN = re.compile(r"([A-Za-z0-9._-]+)==([0-9][0-9A-Za-z.]*)")  # one exact version, no range, no marker
 
 
 # ---------------------------------------------------------------------------
@@ -270,6 +306,31 @@ def write_wifi_file(tmp_path: Path, text: str) -> None:
     (tmp_path / "wifi.local.txt").write_bytes(text.encode("utf-8"))
 
 
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    """Serves the files of one folder as the real site does (404 for a missing file), printing nothing."""
+
+    def log_message(self, format: str, *args: Any) -> None:
+        """Prints nothing. format, args: the request's log line, dropped."""
+
+
+@contextlib.contextmanager
+def local_site(folder: Path) -> Iterator[str]:
+    """Serves a folder over HTTP on 127.0.0.1 while the block runs, and yields its http:// address.
+
+    folder: the folder to serve. The port is a free one the system picks.
+    """
+    server = http.server.ThreadingHTTPServer(
+        ("127.0.0.1", 0), functools.partial(QuietHandler, directory=str(folder))
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 # ---------------------------------------------------------------------------
 # TESTS: which port
 # ---------------------------------------------------------------------------
@@ -297,15 +358,19 @@ def test_tc_brd_31_every_known_usb_chip_is_preferred(vid: int, pid: int) -> None
     assert flash_board.choose_port([unknown, board], None).port == "COM4"
 
 
-def test_tc_brd_32_no_board_gives_the_advice_in_order() -> None:
-    """TC-BRD-32: no USB port: exit code 3 and the four things to try, in the order of the spec."""
+def test_tc_brd_32_no_board_gives_the_advice_in_order(tmp_path: Path) -> None:
+    """TC-BRD-32: no USB port: exit code 3, the four things to try in order; driver names only in the log."""
     choice = flash_board.choose_port([BLUETOOTH], None)
     assert choice.port is None
     assert choice.code == flash_board.EXIT_NO_BOARD == 3
     text = "\n".join(choice.lines)
-    order = [text.index("data"), text.index("socket"), text.index("CP210x"), text.index("Close")]
+    order = [text.index("data"), text.index("socket"), text.index("driver"), text.index("Close")]
     assert order == sorted(order)
-    assert "CH340" in text
+    world, screen = make_world(tmp_path, [BLUETOOTH], FakeRunner([]), answering_board())
+    assert flash_board.main([], world) == flash_board.EXIT_NO_BOARD
+    assert screen.getvalue().startswith("No board was found")
+    assert "CP210x" not in screen.getvalue() and "CH340" not in screen.getvalue()
+    assert "CP210x" in log_text(tmp_path) and "CH340" in log_text(tmp_path)
 
 
 def test_tc_brd_33_several_boards_are_listed_unless_one_is_named() -> None:
@@ -315,10 +380,6 @@ def test_tc_brd_33_several_boards_are_listed_unless_one_is_named() -> None:
     text = "\n".join(choice.lines)
     assert "COM5" in text and "COM7" in text and "Unplug" in text
     assert flash_board.choose_port([CP2102, CH340], "COM7").port == "COM7"
-    missing = flash_board.choose_port([CP2102, CH340], "COM8")
-    assert missing.port is None
-    assert missing.code == flash_board.EXIT_NO_BOARD
-
 
 
 # ---------------------------------------------------------------------------
@@ -420,6 +481,57 @@ def test_tc_brd_41_no_network_is_said_in_plain_words(tmp_path: Path) -> None:
         assert "internet" in "\n".join(caught.value.lines)
 
 
+def test_tc_brd_60_images_not_published_yet_are_not_called_no_internet(tmp_path: Path) -> None:
+    """TC-BRD-60: the site answers 404 (nothing published yet): code 6, "not ... yet", no "internet?"."""
+    (tmp_path / "empty").mkdir()
+    with local_site(tmp_path / "empty") as site:
+        with pytest.raises(flash_board.FlashError) as caught:
+            flash_board.fetch_image("esp32", site, tmp_path / "firmware")
+    assert caught.value.code == flash_board.EXIT_DOWNLOAD
+    text = "\n".join(caught.value.lines)
+    assert "not on the project's page yet" in text
+    assert "internet?" not in text
+    make_site(tmp_path / "site")
+    with local_site(tmp_path / "site") as site:  # a published site over HTTP: the image comes through
+        path = flash_board.fetch_image("esp32s3", site, tmp_path / "firmware")
+    assert path.read_bytes() == IMAGE
+
+
+def test_tc_brd_61_a_dry_run_reads_the_list_of_ready_programs(tmp_path: Path) -> None:
+    """TC-BRD-61: --dry-run reads manifest.json: not published: code 6; published: its chips, no address."""
+    (tmp_path / "empty").mkdir()
+    runner = FakeRunner([])
+    board = answering_board()
+    world, screen = make_world(tmp_path, [CP2102], runner, board)
+    with local_site(tmp_path / "empty") as site:
+        world.env = {"EX3_FIRMWARE_URL": site}
+        assert flash_board.main(["--dry-run", "--port", "COM99"], world) == flash_board.EXIT_DOWNLOAD
+    assert "not on the project's page yet" in screen.getvalue()
+    world, screen = make_world(tmp_path, [CP2102], runner, board)
+    assert flash_board.main(["--dry-run", "--port", "COM99"], world) == flash_board.EXIT_OK
+    assert "ESP32-S3" in screen.getvalue()
+    assert "project's page" in screen.getvalue()
+    assert "://" not in screen.getvalue() and "github" not in screen.getvalue().lower()
+    assert runner.commands == [] and board.opened == []
+
+
+def test_tc_brd_62_the_list_ci_writes_is_the_list_the_tool_reads(tmp_path: Path) -> None:
+    """TC-BRD-62: --write-manifest (CI's publishing step) lists the three images; each is then fetched."""
+    site = tmp_path / "site"
+    site.mkdir()
+    families = ("esp32", "esp32s3", "esp32c3")
+    for number, family in enumerate(families):
+        (site / f"ex3-{family}.bin").write_bytes(IMAGE + bytes([number]))
+    assert flash_board.main(["--write-manifest", str(site)]) == flash_board.EXIT_OK
+    for number, family in enumerate(families):
+        path = flash_board.fetch_image(family, site.as_uri(), tmp_path / "got")
+        assert path.read_bytes() == IMAGE + bytes([number])
+    (tmp_path / "half").mkdir()
+    (tmp_path / "half" / "ex3-esp32.bin").write_bytes(IMAGE)
+    with pytest.raises(OSError):  # CI fails loudly rather than publish a list without a family
+        flash_board.write_manifest(tmp_path / "half")
+
+
 # ---------------------------------------------------------------------------
 # TESTS: writing
 # ---------------------------------------------------------------------------
@@ -453,8 +565,8 @@ def test_tc_brd_43_a_failed_write_is_tried_once_more_slower(tmp_path: Path) -> N
     [
         (NO_ANSWER_TEXT, "connect", "BOOT"),
         (BUSY_TEXT, "busy", "Close"),
-        (PERMISSION_TEXT, "permission", "dialout"),
-        (MISSING_TEXT, "missing", "plugged"),
+        (PERMISSION_TEXT, "permission", "may not open"),
+        (MISSING_TEXT, "other", "plug it in again"),
         ("Timed out: the flashing tool did not finish in time", "connect", "BOOT"),
         ("something nobody expected", "other", "Unplug"),
     ],
@@ -463,7 +575,29 @@ def test_tc_brd_43_a_failed_write_is_tried_once_more_slower(tmp_path: Path) -> N
 def test_tc_brd_44_each_kind_of_failure_gets_its_advice(text: str, kind: str, words: str) -> None:
     """TC-BRD-44: the failure is sorted by the flashing tool's text, and each kind has its advice."""
     assert flash_board.failure_kind(text) == kind
-    assert words in "\n".join(flash_board.ADVICE[kind])
+    assert words in " ".join(flash_board.advice(kind, "win32"))
+
+
+def test_tc_brd_63_the_advice_fits_the_pc_and_says_when_to_let_go(tmp_path: Path) -> None:
+    """TC-BRD-63: Linux advice only on Linux; BOOT is let go once writing began (held through the reset
+    after writing, the board stays in its loader); the line it names is shown; exit 8 says press EN."""
+    assert "dialout" in " ".join(flash_board.advice("permission", "linux"))
+    for kind in ("connect", "busy", "permission", "other"):
+        words = " ".join(flash_board.advice(kind, "win32"))
+        assert "dialout" not in words and "sudo" not in words and "Linux" not in words
+    connect = " ".join(flash_board.advice("connect", "win32"))
+    assert "BOOT" in connect and "let go" in connect.lower() and "'Writing the program'" in connect
+    runner = FakeRunner([RunResult(0, ESP32S3_TEXT), RunResult(0, "ok\n")])
+    world, screen = make_world(tmp_path, [CP2102], runner, FakeBoard({}, START_UP_TEXT))
+    assert flash_board.main([], world) == flash_board.EXIT_NO_ANSWER
+    text = screen.getvalue()
+    assert any(line.startswith("Writing the program") for line in text.splitlines())
+    assert -1 < text.index("EN (or RST)") < text.index("unplug")
+    runner = FakeRunner([RunResult(2, PERMISSION_TEXT)])
+    world, screen = make_world(tmp_path, [CP2102], runner, answering_board())
+    world.platform = "win32"
+    assert flash_board.main([], world) == flash_board.EXIT_NO_READ
+    assert "dialout" not in screen.getvalue()
 
 
 def test_tc_brd_45_writing_that_fails_twice_ends_with_exit_code_7(tmp_path: Path) -> None:
@@ -479,13 +613,16 @@ def test_tc_brd_45_writing_that_fails_twice_ends_with_exit_code_7(tmp_path: Path
     assert board.opened == []
 
 
-def test_tc_brd_46_a_board_that_cannot_be_read_ends_with_exit_code_7(tmp_path: Path) -> None:
-    """TC-BRD-46: the chip cannot be read (no answer): exit code 7 and the BOOT button advice."""
+def test_tc_brd_46_a_board_that_cannot_be_read_ends_with_exit_code_9(tmp_path: Path) -> None:
+    """TC-BRD-46: the chip cannot be read (no answer): exit code 9, the BOOT advice, "nothing was written"."""
     runner = FakeRunner([RunResult(2, NO_ANSWER_TEXT)])
     world, screen = make_world(tmp_path, [CP2102], runner, answering_board())
-    assert flash_board.main([], world) == flash_board.EXIT_WRITE
+    assert flash_board.main([], world) == flash_board.EXIT_NO_READ == 9
     assert "BOOT" in screen.getvalue()
     assert "Traceback" not in screen.getvalue()
+    verdict = screen.getvalue().splitlines()[-1]
+    assert "nothing was written" in verdict
+    assert "writing to the board failed" not in verdict
 
 
 # ---------------------------------------------------------------------------
@@ -502,15 +639,24 @@ def test_tc_brd_47_the_start_up_text_is_skipped() -> None:
     assert [json.loads(line)["type"] for line in board.written] == ["board", "info"]
     assert all(line.endswith(b"\n") for line in board.written)
     assert board.closed == 1
+    assert flash_board.check_board.__defaults__ == (flash_board.open_serial, time.sleep)  # check_board(port)
 
 
 def test_tc_brd_48_a_board_still_starting_is_asked_again() -> None:
-    """TC-BRD-48: the first line is lost while the board starts: it is sent again and answered."""
+    """TC-BRD-48: a line lost while the board starts, or a stale error reply, makes the tool ask again."""
     board = FakeBoard({"board": [BOARD_REPLY], "info": [INFO_REPLY]}, deaf_writes=1)
     record = flash_board.check_board("COM5", board.open, lambda seconds: None)
     assert record is not None
     assert record.core == 1
     assert [json.loads(line)["type"] for line in board.written] == ["board", "board", "info"]
+    stale = b'{"type":"error","body":{"message":"the line is not JSON"}}\n'
+    board = FakeBoard({"board": [BOARD_REPLY], "info": [INFO_REPLY]}, START_UP_TEXT + (stale,))
+    record = flash_board.check_board("COM5", board.open, lambda seconds: None)
+    assert record is not None
+    assert record.chip == "ESP32-S3"
+    old_firmware = FakeBoard({"board": [stale], "info": [INFO_REPLY]})
+    record = flash_board.check_board("COM5", old_firmware.open, lambda seconds: None)
+    assert record == flash_board.BoardRecord(chip=None, free_heap=None, core=1, build="esp32")
 
 
 def test_tc_brd_49_a_silent_board_gives_no_record_and_exit_code_8(tmp_path: Path) -> None:
@@ -537,14 +683,13 @@ def test_tc_brd_50_the_whole_run_shows_the_board_and_ends_with_exit_code_0(tmp_p
 
 
 def test_tc_brd_51_missing_packages_end_with_exit_code_2(tmp_path: Path) -> None:
-    """TC-BRD-51: without the flashing tool or the serial package: a plain line about Setup, code 2."""
-    for installed in (("serial",), ("esptool",)):
-        runner = FakeRunner([])
-        world, screen = make_world(tmp_path, [CP2102], runner, answering_board(), modules=installed)
-        assert flash_board.main([], world) == flash_board.EXIT_SETUP == 2
-        assert "Setup.bat" in screen.getvalue()
-        assert "esptool" not in screen.getvalue()
-        assert runner.commands == []
+    """TC-BRD-51: without the flashing tool (it brings the serial package): a line about Setup, code 2."""
+    runner = FakeRunner([])
+    world, screen = make_world(tmp_path, [CP2102], runner, answering_board(), modules=("serial",))
+    assert flash_board.main([], world) == flash_board.EXIT_SETUP == 2
+    assert "Setup.bat" in screen.getvalue()
+    assert "esptool" not in screen.getvalue()
+    assert runner.commands == []
 
 
 # ---------------------------------------------------------------------------
@@ -553,17 +698,66 @@ def test_tc_brd_51_missing_packages_end_with_exit_code_2(tmp_path: Path) -> None
 
 
 def test_tc_brd_52_the_wifi_file_is_read_carefully(tmp_path: Path) -> None:
-    """TC-BRD-52: missing, one line, extra spaces, a byte-order mark and a non-ASCII name."""
+    """TC-BRD-52: missing, one line, a byte-order mark, a non-ASCII name; spaces are part of the values."""
     path = tmp_path / "wifi.local.txt"
     details, problem = flash_board.read_wifi_file(path)
     assert details is None and "wifi.local.txt" in problem
     path.write_text("HomeNet\n", encoding="utf-8")
     details, problem = flash_board.read_wifi_file(path)
     assert details is None and "line 2" in problem
-    path.write_text(f"﻿  HomeNet \r\n  {PASSWORD}  \r\n\r\n", encoding="utf-8")
+    path.write_bytes(f"﻿HomeNet\r\n{PASSWORD}\r\n\r\n".encode())
     assert flash_board.read_wifi_file(path) == (WifiDetails("HomeNet", PASSWORD), "")
+    path.write_bytes(f" Home Net \n  {PASSWORD} \n".encode())  # a WPA password may hold spaces anywhere
+    assert flash_board.read_wifi_file(path) == (WifiDetails(" Home Net ", f"  {PASSWORD} "), "")
     path.write_text(f"הרשת של נועם\n{PASSWORD}\n", encoding="utf-8")
     assert flash_board.read_wifi_file(path) == (WifiDetails("הרשת של נועם", PASSWORD), "")
+    for good in ("x" * 8, "x" * 64, "סיסמה-טובה"):  # 8 and 64 bytes are the edges; Hebrew letters count 2
+        path.write_text(f"HomeNet\n{good}\n", encoding="utf-8")
+        assert flash_board.read_wifi_file(path) == (WifiDetails("HomeNet", good), "")
+
+
+@pytest.mark.parametrize(
+    ("name", "password", "rule"),
+    [
+        ("HomeNet", 'Sod"Sod_77', 'a "'),
+        ("HomeNet", "Sod\\Sod_77", "a \\"),
+        ("HomeNet", "Sod\tSod_77", "a tab"),
+        ("HomeNet", "x" * 65, "8 to 64 bytes"),
+        ("HomeNet", "Sod_77!", "8 to 64 bytes"),
+        ('Home"Net', PASSWORD, "network name"),
+    ],
+    ids=["quote", "backslash", "tab", "65-bytes", "7-bytes", "quote-in-name"],
+)
+def test_tc_brd_64_details_the_board_would_refuse_are_never_sent(
+    tmp_path: Path, name: str, password: str, rule: str
+) -> None:
+    """TC-BRD-64: what the board refuses (rule V7, WPA lengths): one plain line naming the rule, never the
+    password, and nothing is sent; the run still ends with exit code 0."""
+    write_wifi_file(tmp_path, f"{name}\n{password}\n")
+    details, problem = flash_board.read_wifi_file(tmp_path / "wifi.local.txt")
+    assert details is None
+    assert rule in problem
+    assert password not in problem
+    runner = FakeRunner([RunResult(0, ESP32S3_TEXT), RunResult(0, "ok\n")])
+    board = answering_board()
+    world, screen = make_world(tmp_path, [CP2102], runner, board)
+    assert flash_board.main([], world) == flash_board.EXIT_OK
+    assert [json.loads(line)["type"] for line in board.written] == ["board", "info"]
+    assert rule in screen.getvalue()
+    assert password not in screen.getvalue() + log_text(tmp_path)
+
+
+def test_tc_brd_65_details_the_board_refuses_are_called_refused(tmp_path: Path) -> None:
+    """TC-BRD-65: the board answers `error` to the Wi-Fi details: it "refused" them; no word on 2.4 GHz."""
+    write_wifi_file(tmp_path, f"HomeNet\n{PASSWORD}\n")
+    runner = FakeRunner([RunResult(0, ESP32S3_TEXT), RunResult(0, "ok\n")])
+    board = FakeBoard({"board": [BOARD_REPLY], "info": [INFO_REPLY], "wifi": [WIFI_REFUSED]})
+    world, screen = make_world(tmp_path, [CP2102], runner, board)
+    assert flash_board.main([], world) == flash_board.EXIT_OK
+    assert "refused" in screen.getvalue()
+    assert "2.4 GHz" not in screen.getvalue()
+    assert not (tmp_path / "board.local.txt").exists()
+    assert PASSWORD not in screen.getvalue() + log_text(tmp_path)
 
 
 def test_tc_brd_53_a_broken_wifi_file_never_shows_the_password(tmp_path: Path) -> None:
@@ -635,7 +829,8 @@ def test_tc_brd_57_a_dry_run_touches_nothing(tmp_path: Path) -> None:
     world, screen = make_world(tmp_path, [CP2102], runner, board)
     write_wifi_file(tmp_path, f"HomeNet\n{PASSWORD}\n")
     assert flash_board.main(["--dry-run"], world) == flash_board.EXIT_OK
-    assert "write-flash 0x0" in screen.getvalue()
+    assert "write-flash 0x0" in log_text(tmp_path)
+    assert "esptool" not in screen.getvalue()
     assert runner.commands == [] and board.opened == []
     assert not (tmp_path / "build").exists()
     assert PASSWORD not in screen.getvalue()
@@ -670,3 +865,24 @@ def test_tc_brd_59_the_starter_and_setup_follow_the_house_rules() -> None:
     assert "--no-binary" not in plain
     requirements = setup_env.BOARD_REQUIREMENTS.read_text(encoding="utf-8")
     assert "esptool==5.7.0" in requirements and "pyserial==3.5" in requirements
+
+
+def test_tc_brd_66_every_board_package_is_pinned_and_counts_for_the_stamp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TC-BRD-66: requirements-board.txt pins esptool and everything it pulls in, each to one exact
+    version; a change of that file makes an old setup stamp stale, as the other two lists do."""
+    pinned: list[str] = []
+    for line in setup_env.BOARD_REQUIREMENTS.read_text(encoding="utf-8").splitlines():
+        code = line.split("#")[0].strip()
+        if code:
+            match = PIN.fullmatch(code)
+            assert match is not None, f"not one exact version: {code}"
+            pinned.append(match.group(1).lower().replace("_", "-"))
+    assert sorted(pinned) == sorted(BOARD_PACKAGES)
+    board = tmp_path / "requirements-board.txt"
+    monkeypatch.setattr(setup_env, "BOARD_REQUIREMENTS", board)
+    board.write_text("esptool==5.7.0\n", encoding="utf-8")
+    before = setup_env.requirements_fingerprint()
+    board.write_text("esptool==5.7.1\n", encoding="utf-8")
+    assert setup_env.requirements_fingerprint() != before

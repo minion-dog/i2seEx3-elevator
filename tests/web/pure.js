@@ -1,5 +1,6 @@
 /* Loads web/app.js in Node, with no browser, and answers one question about stored recordings.
-   Used by tests/test_page.py (TC-WEB-9, TC-WEB-10); it prints one JSON object.
+   Used by tests/test_page.py (TC-WEB-9, TC-WEB-10, TC-WEB-20, TC-WEB-28, TC-WEB-29); it prints one JSON
+   object. The page's texts (web/texts.json) are put into app.TEXTS first, as the page does at start.
 
    Run: node tests/web/pure.js ASK.json, where ASK.json is one of
      {"do": "positions", "recording": PATH, "times": {"E1": [seconds, ...], ...}}
@@ -7,6 +8,9 @@
      {"do": "replay", "recordings": [PATH, PATH], "times": [seconds, ...]}
          -> {"runs": [{"states": [[state per passenger] per time], "numbers": [liveNumbers per time]}],
              "leaders": [leaderOf(first run, second run) per time]}
+     {"do": "leads", "recordings": [PATH, PATH], "times": [seconds, ascending]}
+         -> [{"now": leaderOf, "shown": holdLead of the shown lead so far} per time]
+     {"do": "why", "recording": PATH} -> [{"id": request id, "html": whyLines of its explanation}]
      {"do": "texts"} -> the page's dictionary TEXTS: {key: [Hebrew, English]} */
 "use strict";
 
@@ -48,11 +52,28 @@ function replay(ask) {
   return out;
 }
 
+/** Returns the leader now and the leader the page shows at each time, played in order. ask: the request. */
+function leads(ask) {
+  const runs = ask.recordings.map((file) => app.prepare(readJson(file)));
+  let shown = { lead: null, by: null };
+  return ask.times.map((t) => {
+    const now = app.leaderOf(app.liveNumbers(runs[0], t), app.liveNumbers(runs[1], t));
+    shown = app.holdLead(shown.lead, now);
+    return { now: now, shown: shown };
+  });
+}
+
+/** Returns the "Why this elevator?" lines of every passenger with a recorded explanation. ask: the request. */
+function why(ask) {
+  const run = readJson(ask.recording);
+  return run.passengers.filter((p) => p.explain).map((p) => ({ id: p.id, html: app.whyLines(p.explain) }));
+}
+
 const ask = readJson(process.argv[2]);
+Object.assign(app.TEXTS, readJson(path.join(__dirname, "..", "..", "web", "texts.json")));
+const answers = { positions: positions, replay: replay, leads: leads, why: why };
 let answer = app.TEXTS;
-if (ask.do === "positions") {
-  answer = positions(ask);
-} else if (ask.do === "replay") {
-  answer = replay(ask);
+if (answers[ask.do] !== undefined) {
+  answer = answers[ask.do](ask);
 }
 process.stdout.write(JSON.stringify(answer));

@@ -2,9 +2,10 @@
  * WiFi.h (fake): the Wi-Fi station, the TCP server and its client, as far as
  * allocator/esp32/src/main.cpp uses them (tests/test_board_firmware.py).
  *
- * Names and signatures follow arduino-esp32 2.0.x (WiFiSTA, WiFiServer, WiFiClient, IPAddress). The
- * behaviour lives in board_driver.cpp: one network that either answers or not, one TCP client at a
- * time that a test script lets knock, send bytes and hang up. There is nothing to run here.
+ * Names and signatures follow arduino-esp32 2.0.x (WiFiSTA, WiFiGeneric, WiFiServer, WiFiClient,
+ * IPAddress). The behaviour lives in board_driver.cpp: each join's network either answers or not, the
+ * station hears that it left a network a little late (as the real one does from its event task), and one
+ * TCP client at a time that a test script lets knock, send bytes and hang up. There is nothing to run here.
  */
 
 #ifndef FAKE_WIFI_H
@@ -21,13 +22,6 @@ typedef enum
     WL_CONNECT_FAILED = 4,
     WL_DISCONNECTED = 6
 } wl_status_t;
-
-/* The Wi-Fi modes main.cpp may name. */
-typedef enum
-{
-    WIFI_OFF = 0,
-    WIFI_STA = 1
-} wifi_mode_t;
 
 #define IP_ADDRESS_BYTES 4              /* an IPv4 address */
 
@@ -56,14 +50,17 @@ class WiFiClass
 {
 public:
     void persistent(bool on);                                       /* false: the Wi-Fi library saves nothing itself */
-    bool mode(wifi_mode_t mode);                                    /* switches the radio's mode */
+    bool setSleep(bool enabled);                                    /* modem sleep, on by default; true if changed */
     wl_status_t begin(const char *ssid, const char *passphrase = NULL);    /* starts joining; does not wait */
+    bool disconnect(bool wifioff = false, bool eraseap = false);    /* leaves the network; does not wait */
     wl_status_t status();                                           /* WL_CONNECTED once joined */
+    uint8_t waitForConnectResult(unsigned long timeoutLength = 60000);  /* waits while joining, at most
+                                                                       timeoutLength ms; returns status() */
     IPAddress localIP();                                            /* the board's address on the network */
 };
 
 /* One TCP connection. A copy holds the same connection. */
-class WiFiClient
+class WiFiClient : public Stream
 {
 public:
     WiFiClient();                                       /* no connection */
@@ -84,7 +81,8 @@ class WiFiServer
 {
 public:
     explicit WiFiServer(uint16_t port);                 /* the port to listen on once begin() is called */
-    void begin();                                       /* starts listening */
+    void begin();                                       /* starts listening; a second call does nothing */
+    operator bool();                                    /* true while it listens */
     bool hasClient();                                   /* true when a client knocks */
     WiFiClient available();                             /* takes the knocking client */
 
