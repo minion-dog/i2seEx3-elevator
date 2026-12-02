@@ -438,6 +438,9 @@ def test_tc_pol_8_pick_target_takes_the_nearest_sweep_stop_then_the_farthest_tur
     machine.riders = [ask(1, 1.0, 0, 9)]
     machine.waiting = [ask(2, 1.0, 6, 8), ask(3, 1.0, 5, 0), ask(4, 1.0, 2, 3)]
     assert machine.pick_target(4.0, 0.0, 1) == 6  # 9 and 6 are on the up sweep; 5 wants down; 2 is behind
+    machine.riders = [ask(1, 1.0, 0, 9), ask(6, 1.0, 0, 7)]
+    machine.waiting = []
+    assert machine.pick_target(4.0, 0.0, 1) == 7  # two riders: the nearer destination comes first
     machine.riders = []
     machine.waiting = [ask(3, 1.0, 5, 0), ask(5, 1.0, 8, 1), ask(4, 1.0, 2, 3)]
     assert machine.pick_target(4.0, 0.0, 1) == 8  # nobody on the up sweep: turn at the highest down caller

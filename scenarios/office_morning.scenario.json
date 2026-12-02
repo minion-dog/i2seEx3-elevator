@@ -1,0 +1,6 @@
+{
+  "name": "office_morning",
+  "title": {"he": "מגדל משרדים, עומס בוקר", "en": "Office tower, morning rush"},
+  "config": "ariel_tower.config.json",
+  "traffic": {"profile": "morning_up", "requests": 200, "mean_gap_s": 15.0, "entry_share": 0.85, "seed": 1}
+}

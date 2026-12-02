@@ -3,22 +3,38 @@
 The scripted allocators implement the engine's Allocator protocol inside the test process, with no wire
 and no rules of their own, so a test decides every answer. Each one keeps a log of every call it got.
 The random maker is seeded: the same seed always gives the same building and the same request list.
+Also here: the one rule of the work budget of check P9 (work_budget, D53), and the search that made the
+stored stream tests/vectors/streams/number_order.txt (search_order_cases), so that it can be made again.
 
-Not a test file and not run on its own. Used by tests/test_engine.py and tests/test_recording.py.
+Not a test file and not run on its own. Used by most test files.
+Make number_order.txt again, from the project folder (TC-LAT-17 checks that this gives the stored bytes):
+  python -c "import sys; sys.path.insert(0, 'tests'); import helpers; helpers.save_order_stream()"
+Search seeds 0 to SEARCH_END_SEED - 1 for a case (prints (seed, request number, elevator index) of each;
+about five minutes; on 2 Dec 2026: [(760, 52, 0), (946, 58, 13), (998, 21, 2)]):
+  python -c "import sys; sys.path.insert(0, 'tests'); import helpers; print(helpers.search_order_cases())"
 """
 
+import copy
 import csv
 import json
 import math
 import random
+import struct
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from sim import contract_io
-from sim.model import ASSIGN, DROPOFF, PICKUP, ElevatorModel, Request, SimConfig, StateReport
+from allocator.twin import model as twin_model
+from allocator.twin import state
+from allocator.twin.protocol import TwinAllocator
+from sim import contract_io, engine, link
+from sim.elevator_machine import PLAY_EVENTS_PER_TRIP, ElevatorMachine
+from sim.link import CallableTransport, WireAllocator
+from sim.model import ASSIGN, DROPOFF, PICKUP, ElevatorModel, Request, SimConfig, StateReport, Trip
+from tools import c_build
 
 # ---------------------------------------------------------------------------
 # CONSTANTS
@@ -42,6 +58,51 @@ BOARDING_MIN_S = 0.3  # the shortest time through the door, seconds
 SKIP_SHARE = 0.3  # with skip_floors, each elevator after the second also skips floors this often
 LOBBY_SHARE = 0.4  # this share of random requests starts at the lowest floor, so that lines form there
 TICKS_PER_SECOND = 100  # request times are whole hundredths of a second: 2 decimals, as in requests.csv
+REAL_STANDIN = "standin"  # real_allocator(): the C stand-in answers, built on this PC
+REAL_TWIN = "twin"  # real_allocator(): the Python twin answers, as its own process (no C compiler here)
+# The work budget of check P9 (D53): per request, events <= EVENTS_PER_OPEN_TRIP x (trips open when it
+# came) + EVENTS_PER_REQUEST, and the same for visits. Least added time plays every candidate twice, without
+# and with the new passenger; each play copies the candidate's own open trips into the scratch and plays
+# them, and the chosen elevator's trips are copied once more when the passenger is assigned. That work
+# cannot be avoided, so the budget grows with the open trips; a fixed number (200 visits) broke under heavy
+# load with correct code. Measured on 2 Dec 2026 (TC-LAT-12, TC-STR-3, TC-STR-4, 4 elevators): at most
+# 16 x open + 32 events and 3 x open + 5 visits. Copying every open trip of the building in every play (the
+# planted "scan every trip", PB-21) takes about 2 x candidates x open visits and breaks the budget as soon
+# as a few trips are open.
+VISITS_PER_OPEN_TRIP = 3  # copies of one open trip: once in each of its elevator's two plays, once to assign
+VISITS_PER_REQUEST = state.LIMIT_ELEVATORS + 1  # the new passenger: once per candidate, once when assigned
+EVENTS_PER_OPEN_TRIP = 2 * PLAY_EVENTS_PER_TRIP  # one trip's events (BUILD_SPEC 4.3) in each of the 2 plays
+EVENTS_PER_REQUEST = state.LIMIT_ELEVATORS * PLAY_EVENTS_PER_TRIP  # the new passenger's, per candidate
+# The stored stream of the order of the sum of added times (TC-ALC-10, TC-LAT-16, TC-LAT-17).
+NUMBER_ORDER_STREAM = REPO_ROOT / "tests" / "vectors" / "streams" / "number_order.txt"  # README there
+NUMBER_ORDER_SEED = 760  # the seed of search_scenario() that made it: the first with a case
+SEARCH_END_SEED = 1000  # search_order_cases() looks at the seeds below this one by default
+NUMBER_ORDER_CASE = (52, 0)  # (request number, elevator index) there where the two orders differ in bits
+NUMBER_ORDER_ROWS = 33  # candidates with room there: the other requests find the one elevator full
+# The search scenarios of search_scenario(): wilder than random_scenario(), so that rare cases turn up.
+SEARCH_ELEVATOR_COUNTS = (1, 2, 2, 3, 4, 16)  # elevators of a search building; a 7th choice is 1 to 16
+SEARCH_TOP_FLOORS = (3, 5, 8, 12, 30, 125)  # its top floor; 125 is close to the 128 floors of D18
+SEARCH_LOWEST_FLOORS = (0, 0, -2)  # its lowest floor: mostly 0, sometimes parking floors
+SEARCH_ALL_FLOORS_SHARE = 0.6  # this share of its elevators stops at every floor
+SEARCH_FEW_FLOORS = 3  # the others stop at the lowest, the top and at most this many floors more
+SEARCH_PLAIN_ID_SHARE = 0.8  # this share of its elevators is called E1, E2, ...; the others get a long id
+SEARCH_LONG_ID = "X" * 30  # a long id: this and one digit, 31 bytes, the most of D18 (LIMIT_ID_BYTES)
+SEARCH_ID_DIGITS = 10  # the digit of a long id is the elevator's place modulo this
+SEARCH_WEIGHTS_KG = (130.0, 170.0, 250.0, 330.0, 1000.0)  # max_weight_kg: some take one passenger only
+SEARCH_PERSONS = (1, 2, 3, 5, 13)  # max_persons
+SEARCH_DOOR_OPEN_S = (0.0, 0.0, 0.5, 2.0)  # door_open_s, seconds: doors of no time too
+SEARCH_DOOR_CLOSE_S = (0.0, 0.0, 1.5, 2.5)  # door_close_s, seconds
+SEARCH_SPEEDS = (0.8, 1.6, 2.5, 5.0)  # top speed, floors per second
+SEARCH_ACCELS = (0.3, 0.8, 1.5)  # acceleration, floors per second squared
+SEARCH_BOARDING_MEANS_S = (0.3, 0.5, 1.2)  # the mean of the boarding time, seconds
+SEARCH_BOARDING_STDS_S = (0.0, 0.0, 0.3, 1.0)  # its std, seconds
+SEARCH_CONFIG_SEED_TOP = 1000000  # the config's own seed is drawn from 0 to this
+SEARCH_BUILDING_NAME = "F"  # the name of every search building (it is in the stored stream)
+SEARCH_REQUEST_COUNTS = (10, 30, 60)  # requests of a search scenario
+SEARCH_LOBBY_SHARE = 0.5  # this share of them starts at the lowest floor, so that lines form there
+SEARCH_GAP_TICKS = (0, 0, 1, 30, 100, 300, 800)  # hundredths of a second between two: the same instant too
+SEARCH_OUT_OF_SERVICE_SHARE = 0.3  # with more than one elevator, the first is out of service this often
+SEARCH_PASSENGER_KG = (80.0, 80.0, 120.0, 60.0)  # the weight of every passenger of a search run, kg
 
 # ---------------------------------------------------------------------------
 # PUBLIC: scripted allocators
@@ -412,6 +473,262 @@ def check_run_files(
 
 
 # ---------------------------------------------------------------------------
+# PUBLIC: the engine against the twin in this process (checks P1 and P2, BUILD_SPEC section 11)
+# ---------------------------------------------------------------------------
+
+
+def run_twin(
+    config: SimConfig,
+    requests: list[Request],
+    ask_predict: bool = False,
+    on_departure: Callable[[engine.World, ElevatorMachine], None] | None = None,
+    twin: TwinAllocator | None = None,
+    passenger_weight_kg: float = engine.DEFAULT_WEIGHT_KG,
+) -> tuple[engine.World, TwinAllocator]:
+    """Runs the engine with the twin behind an in-process line transport, and returns the world and the twin.
+
+    config: the building. requests: the request list (at least one). ask_predict: True asks for the twin's
+    forecast right after every answer (world.predicts). on_departure: called after each departure report.
+    twin: the twin to use, so that on_departure can read it during the run; None makes a new one.
+    passenger_weight_kg: the weight of every passenger in the run, in kilograms.
+    The twin's model can be read afterwards through twin.a.
+    """
+    if twin is None:
+        twin = TwinAllocator()
+    allocator = WireAllocator(CallableTransport(twin.handle_line))
+    worlds: list[engine.World] = []
+
+    def keep_world(world: engine.World, trip: Trip) -> None:
+        """Keeps the world of the run at the first answer. world: the run. trip: not read."""
+        if len(worlds) == 0:
+            worlds.append(world)
+
+    settings = engine.RunSettings(
+        passenger_weight_kg=passenger_weight_kg,
+        ask_predict=ask_predict,
+        on_departure=on_departure,
+        on_response=keep_world,
+    )
+    engine.run(config, requests, settings, allocator)
+    allocator.close()
+    return worlds[0], twin
+
+
+def real_allocator() -> str:
+    """Returns which allocator a test runs through the wire: REAL_STANDIN when this PC has a C compiler
+    (the C stand-in, as on Maor's PC), else REAL_TWIN (the Python twin, as the demo ladder does).
+    Also the word that `python -m sim run --allocator` takes for it."""
+    if len(c_build.find_compilers()) > 0:
+        return REAL_STANDIN
+    return REAL_TWIN
+
+
+def launch_real_allocator(mode: str = link.TCP) -> link.AllocatorProcess:
+    """Starts the allocator that real_allocator() names, as its own process, and returns it.
+
+    mode: link.TCP or link.STDIO. Use it in a `with` block; it must end with exit code 0.
+    Raises c_build.BuildError when the C code does not build, link.LinkError when it does not start.
+    """
+    if real_allocator() == REAL_STANDIN:
+        return link.launch_standin(mode)
+    return link.launch_twin(mode)
+
+
+def forecast_of(prediction: object, number: int) -> dict[str, Any]:
+    """Returns the row of one trip in a `prediction` body. prediction: the body. number: the trip's number.
+
+    Fails the test when the forecast does not list that trip.
+    """
+    assert isinstance(prediction, dict), f"no forecast: {prediction!r}"
+    for row in prediction["trips"]:
+        if row["number"] == number:
+            return dict(row)
+    raise AssertionError(f"the forecast does not list trip {number}: {prediction}")
+
+
+# ---------------------------------------------------------------------------
+# PUBLIC: the work budget of check P9 (BUILD_SPEC section 11, D53)
+# ---------------------------------------------------------------------------
+
+
+def work_budget(open_trips: int) -> tuple[int, int]:
+    """Returns the most machine events and the most trip copies (visits) one request may cost (check P9).
+
+    open_trips: the passengers assigned and not arrived when the request came, its own trip not counted.
+    The numbers and their reasons are at VISITS_PER_OPEN_TRIP and the constants after it.
+    """
+    events = EVENTS_PER_OPEN_TRIP * open_trips + EVENTS_PER_REQUEST
+    visits = VISITS_PER_OPEN_TRIP * open_trips + VISITS_PER_REQUEST
+    return events, visits
+
+
+def over_work_budget(work: list[tuple[int, int]], open_trips: list[int]) -> list[str]:
+    """Returns, in plain words, every request whose events or visits pass work_budget(); [] when none.
+
+    work: (events, visits) of every request, from `info` right after its response, in order.
+    open_trips: the trips open when each request came, in the same order.
+    """
+    assert len(work) == len(open_trips), (len(work), len(open_trips))
+    found: list[str] = []
+    for index in range(len(work)):
+        events, visits = work[index]
+        most_events, most_visits = work_budget(open_trips[index])
+        if events > most_events or visits > most_visits:
+            found.append(
+                f"request {index + 1}: {events} events and {visits} visits with {open_trips[index]} open "
+                f"trips (budget {most_events} and {most_visits})"
+            )
+    return found
+
+
+# ---------------------------------------------------------------------------
+# PUBLIC: the order of the sum of added times (BUILD_SPEC 8.2), and the search of number_order.txt
+# ---------------------------------------------------------------------------
+
+
+def float_bits(value: float) -> bytes:
+    """Returns the 8 bytes of a double, so that two floats are compared bit for bit. value: the float."""
+    return struct.pack("<d", value)
+
+
+def added_sums(lines: list[str]) -> list[tuple[int, int, float, float, float]]:
+    """Feeds message lines to a twin and returns, for every candidate with room of every answered request,
+    (request number, elevator index, the twin's added_s, the sum in order of number, the sum in list
+    order): what allocator/tests/added_order.c prints for the C code.
+
+    lines: the message lines, without newlines. The two sums come from the twin's own look-ahead (before
+    and after the new passenger) on a copy of its allocator taken just before the request (_two_sums).
+    """
+    twin = TwinAllocator()
+    rows: list[tuple[int, int, float, float, float]] = []
+    for text in lines:
+        message = json.loads(text)
+        saved = copy.deepcopy(twin.a) if message["type"] == "request" else None
+        if json.loads(twin.handle_line(text))["type"] != "response":
+            continue
+        assert saved is not None
+        explanation = twin.a.explanation
+        for e in range(len(explanation.candidates)):
+            c = explanation.candidates[e]
+            if c.candidate and c.has_room and c.added_s is not None:
+                in_number_order, in_list_order = _two_sums(copy.deepcopy(saved), e, message["body"])
+                rows.append((explanation.number, e, c.added_s, in_number_order, in_list_order))
+    return rows
+
+
+def order_case(lines: list[str]) -> tuple[int, int] | None:
+    """Returns the first (request number, elevator index) of a stream where the sum of added times in
+    list order differs in bits from the sum in order of number, or None. lines: the message lines."""
+    for number, e, _added, in_number_order, in_list_order in added_sums(lines):
+        if float_bits(in_list_order) != float_bits(in_number_order):
+            return number, e
+    return None
+
+
+def search_scenario(seed: int) -> tuple[SimConfig, list[Request], engine.RunSettings] | None:
+    """Returns the search scenario of one seed: a wild random building, its request list and the run's
+    settings (passenger weight, an elevator out of service); None when the building is not a valid config.
+
+    seed: the seed of every choice; the same seed always gives the same scenario. The order of the draws
+    is part of the stored stream number_order.txt (seed NUMBER_ORDER_SEED): do not change it.
+    """
+    rng = random.Random(seed)
+    any_count = rng.randint(1, state.LIMIT_ELEVATORS)  # drawn first: the seventh choice of the count
+    count = rng.choice([*SEARCH_ELEVATOR_COUNTS, any_count])
+    top = rng.choice(SEARCH_TOP_FLOORS)
+    lowest = rng.choice(SEARCH_LOWEST_FLOORS)
+    elevators: list[dict[str, Any]] = []
+    for index in range(count):
+        elevators.append(_search_elevator(rng, index, lowest, top))
+    taken: list[str] = []
+    for index in range(count):  # a long id can repeat: the later one becomes E<place>
+        if elevators[index]["id"] in taken:
+            elevators[index]["id"] = f"E{index + 1}"
+        taken.append(elevators[index]["id"])
+    building = {"name": SEARCH_BUILDING_NAME, "floors": {"min": lowest, "max": top}, "elevators": elevators}
+    raw = {"seed": rng.randint(0, SEARCH_CONFIG_SEED_TOP), "building": building}
+    try:
+        config = contract_io.parse_config(raw)
+    except contract_io.ContractError:
+        return None
+    requests = _search_requests(config, rng, rng.choice(SEARCH_REQUEST_COUNTS))
+    out_of_service: tuple[str, ...] = ()
+    if count > 1 and rng.random() < SEARCH_OUT_OF_SERVICE_SHARE:
+        out_of_service = (config.building.elevators[0].id,)
+    weight_kg = rng.choice(SEARCH_PASSENGER_KG)
+    settings = engine.RunSettings(passenger_weight_kg=weight_kg, out_of_service=out_of_service)
+    return config, requests, settings
+
+
+def search_run(seed: int) -> list[str]:
+    """Returns every message line the engine sends to the twin on the search scenario of one seed, in
+    order, without newlines; [] when the seed gives no valid building. A run the engine stops (RunError)
+    keeps the lines sent until then. seed: the seed of search_scenario()."""
+    scenario = search_scenario(seed)
+    if scenario is None:
+        return []
+    config, requests, settings = scenario
+    twin = TwinAllocator()
+    sent: list[str] = []
+
+    def keep_and_answer(text: str) -> str:
+        """Notes one line the engine sends and returns the twin's reply. text: the line."""
+        sent.append(text)
+        return twin.handle_line(text)
+
+    allocator = WireAllocator(CallableTransport(keep_and_answer))
+    try:
+        engine.run(config, requests, settings, allocator)
+    except engine.RunError:
+        pass  # the lines up to the stop are still a stream the twin answered
+    finally:
+        allocator.close()
+    return sent
+
+
+def order_stream_text(seed: int) -> str:
+    """Returns the stream the search makes of one seed: the lines of search_run() up to and including the
+    request of its order_case(), one per line (for NUMBER_ORDER_SEED, number_order.txt); "" when the
+    seed has no case. seed: the seed of search_scenario()."""
+    lines = search_run(seed)
+    case = order_case(lines)
+    if case is None:
+        return ""
+    kept: list[str] = []
+    requests = 0
+    for text in lines:
+        kept.append(text + "\n")
+        if json.loads(text)["type"] == "request":
+            requests += 1
+        if requests == case[0]:
+            break
+    return "".join(kept)
+
+
+def search_order_cases(first_seed: int = 0, end_seed: int = SEARCH_END_SEED) -> list[tuple[int, int, int]]:
+    """Returns (seed, request number, elevator index) of the order_case() of every seed from first_seed up
+    to end_seed (not included) that has one: the search that found number_order.txt. Slow: about a
+    third of a second per seed. first_seed, end_seed: the seeds of search_scenario()."""
+    found: list[tuple[int, int, int]] = []
+    for seed in range(first_seed, end_seed):
+        case = order_case(search_run(seed))
+        if case is not None:
+            found.append((seed, case[0], case[1]))
+    return found
+
+
+def save_order_stream(seed: int = NUMBER_ORDER_SEED) -> None:
+    """Writes the stream of one seed (order_stream_text) to NUMBER_ORDER_STREAM, with newlines as "\\n".
+
+    seed: the seed of search_scenario(). Raises ValueError when the seed has no case.
+    """
+    text = order_stream_text(seed)
+    if text == "":
+        raise ValueError(f"seed {seed} has no sum of added times that depends on its order")
+    NUMBER_ORDER_STREAM.write_text(text, encoding="utf-8", newline="\n")
+
+
+# ---------------------------------------------------------------------------
 # HELPERS
 # ---------------------------------------------------------------------------
 
@@ -463,7 +780,7 @@ def _check_output_rows(
             dropoffs_of[first_of[request_id]] += 1
     assert all(count == 1 for count in dropoffs_of.values()), "a passenger without exactly one DROPOFF"
     facts.requests = len(rows_of)
-    facts.dropoffs = len(requests)
+    facts.dropoffs = len([row for row in output if row["event"] == DROPOFF])  # the rows, not the requests
     facts.retries = len(retries)
 
 
@@ -656,3 +973,85 @@ def _inside_at(p: dict[str, Any], time_s: float) -> bool:
 def _about(seconds: float) -> object:
     """Returns a matcher for a time that was added up in another order. seconds: the expected time."""
     return pytest.approx(seconds, abs=1e-6)
+
+
+def _two_sums(a: twin_model.Allocator, e: int, body: dict[str, Any]) -> tuple[float, float]:
+    """Returns the sum of added times of one candidate by the twin's own look-ahead, in order of number
+    and in list order (BUILD_SPEC 8.2): the oracle of added_sums().
+
+    a: a copy of the twin's allocator just before the request; it is used up. e: the elevator's index.
+    body: the request's body (request_id, time_s, src, dst).
+    """
+    time_s = float(body["time_s"])
+    for k in range(len(a.elevators)):  # the method measures after every elevator caught up
+        twin_model.catch_up(a, k, time_s)
+    rid = str(body["request_id"])
+    p = Trip(a.requests + 1, rid, rid, time_s, time_s, int(body["src"]), int(body["dst"]))
+    twin_model.look_ahead(a, e, time_s)
+    before = [copy.copy(trip) for trip in a.scratch[: len(a.trips)]]
+    twin_model.look_ahead(a, e, time_s, p)
+    terms: list[tuple[int, float]] = []
+    for k in range(len(a.trips)):
+        after_s = a.scratch[k].dropoff_s
+        before_s = before[k].dropoff_s
+        if a.trips[k].elevator == e and after_s is not None and before_s is not None:
+            terms.append((a.trips[k].trip.number, after_s - before_s))
+    in_list_order = 0.0
+    for _, change in terms:
+        in_list_order = in_list_order + change
+    in_number_order = 0.0
+    for _, change in sorted(terms):
+        in_number_order = in_number_order + change
+    return in_number_order, in_list_order
+
+
+def _search_elevator(rng: random.Random, index: int, lowest: int, top: int) -> dict[str, Any]:
+    """Returns one elevator of a search building, as config JSON (search_scenario).
+
+    rng: the scenario's generator; the order of its draws is fixed. index: the elevator's place, from 0.
+    lowest, top: the building's lowest and top floor.
+    """
+    floors: object = {"min": lowest, "max": top}
+    served = list(range(lowest, top + 1))
+    if rng.random() >= SEARCH_ALL_FLOORS_SHARE:
+        few = rng.sample(range(lowest, top + 1), min(SEARCH_FEW_FLOORS, top - lowest + 1))
+        picked = [lowest, top, *few]
+        served = [floor for floor in range(lowest, top + 1) if floor in picked]
+        floors = served
+    elevator_id = f"E{index + 1}"
+    if rng.random() >= SEARCH_PLAIN_ID_SHARE:
+        elevator_id = SEARCH_LONG_ID + str(index % SEARCH_ID_DIGITS)
+    elevator: dict[str, Any] = {"id": elevator_id, "floors": floors}
+    elevator["initial_floor"] = rng.choice(served)
+    elevator["max_weight_kg"] = rng.choice(SEARCH_WEIGHTS_KG)
+    elevator["max_persons"] = rng.choice(SEARCH_PERSONS)
+    elevator["door_open_s"] = rng.choice(SEARCH_DOOR_OPEN_S)
+    elevator["door_close_s"] = rng.choice(SEARCH_DOOR_CLOSE_S)
+    elevator["max_speed_floors_per_s"] = rng.choice(SEARCH_SPEEDS)
+    elevator["acceleration_floors_per_s2"] = rng.choice(SEARCH_ACCELS)
+    mean = rng.choice(SEARCH_BOARDING_MEANS_S)
+    std = rng.choice(SEARCH_BOARDING_STDS_S)
+    elevator["boarding_time_s"] = {"mean": mean, "std": std, "min": BOARDING_MIN_S}
+    return elevator
+
+
+def _search_requests(config: SimConfig, rng: random.Random, count: int) -> list[Request]:
+    """Returns the request list of a search scenario: only pairs of floors some elevator serves.
+
+    config: the building. rng: the scenario's generator; the order of its draws is fixed. count: how many.
+    Times are whole hundredths of a second and may repeat (a gap of 0).
+    """
+    floors = list(config.building.floors)
+    lobby = floors[0]
+    requests: list[Request] = []
+    ticks = 0
+    while len(requests) < count:
+        src = lobby
+        if rng.random() >= SEARCH_LOBBY_SHARE:
+            src = rng.choice(floors)
+        dst = rng.choice(floors)
+        if src == dst or not any(e.serves(src) and e.serves(dst) for e in config.building.elevators):
+            continue
+        ticks += rng.choice(SEARCH_GAP_TICKS)
+        requests.append(Request(f"R{len(requests) + 1}", ticks / TICKS_PER_SECOND, src, dst))
+    return requests

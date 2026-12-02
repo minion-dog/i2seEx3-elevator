@@ -358,6 +358,18 @@ def _segment_to_json(piece: Segment) -> dict[str, Any]:
     return {**base, "floor": piece.floor}
 
 
+def building_lobby(building: dict[str, Any]) -> int | None:
+    """Returns the lobby floor written in the "building" block of a recording.json, or None.
+
+    building: the parsed block ({"name", "floors", "lobby_floor"}). recording.json is this file's format,
+    so only this file names its keys (D4): the page asks here.
+    """
+    lobby = building["lobby_floor"]
+    if lobby is None:
+        return None
+    return int(lobby)
+
+
 def _from_json(obj: dict[str, Any]) -> Recording:
     """Returns the recording held in the parsed content of recording.json.
 
@@ -372,7 +384,7 @@ def _from_json(obj: dict[str, Any]) -> Recording:
         allocator_info=obj["allocator"]["info"],
         building_name=obj["building"]["name"],
         floors=tuple(obj["building"]["floors"]),
-        lobby_floor=obj["building"]["lobby_floor"],
+        lobby_floor=building_lobby(obj["building"]),
         end_time_s=obj["end_time_s"],
         metrics=obj["metrics"],
     )
