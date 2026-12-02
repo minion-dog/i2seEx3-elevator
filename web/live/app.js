@@ -58,6 +58,7 @@ const state = {
 // ---------------------------------------------------------------------------
 
 boot();
+window.ex3 = state;     // for the browser checks (tools); the page does not read it
 
 /** Loads the allocator and the scenario list, then opens the first scenario. */
 async function boot()

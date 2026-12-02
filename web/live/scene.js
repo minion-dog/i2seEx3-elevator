@@ -7,6 +7,7 @@
 // Not run on its own: web/live/app.js makes one Scene per run and calls draw(world) every frame.
 
 import { MOVING, OPENING, OPEN, CLOSING } from "./sim.js";
+import { roleOf, justMissed, walkSpeed, drawPerson, animatePerson, showPatience, makePatience } from "./people.js";
 
 // ---------------------------------------------------------------------------
 // CONSTANTS
@@ -22,9 +23,10 @@ const SHAFT_GAP = 8;            // between two shafts, drawing units
 const SIDE = 70;                // sky beside the building, drawing units
 const TOP = 120;                // sky above the roof, drawing units
 const STREET = 54;              // the street below the building, drawing units
-const PERSON_W = 13;            // the space one waiting person takes in a line, drawing units
+const DEPTH_X = 26;             // the building's depth drawn to the right, drawing units (a little 3D, D62)
+const DEPTH_Y = 13;             // and upward
+const PERSON_W = 18;             // the space one waiting person takes in a line, drawing units
 const WALK_S = 2.5;             // how long an arrived passenger is seen walking into the room, seconds
-const PEOPLE_COLORS = ["#ffb36b", "#b58cff", "#ff6b9a", "#8fd3ff", "#ffd27a", "#7be0b4", "#ff8f6b", "#c3a6ff"];
 const LIT_SHARE = 3;            // people on a floor at which every room of it is lit
 
 // ---------------------------------------------------------------------------
@@ -224,6 +226,21 @@ export class Scene
     {
         const top = this.floorY(this.maxFloor) - FH;
         const roofY = top - 14;
+        const dx = DEPTH_X;
+        const dy = DEPTH_Y;
+        const right = this.bx + this.buildW;
+        this.el("ellipse", { cx: this.bx + this.buildW / 2 + dx, cy: this.base + 4, rx: this.buildW / 2 + 40, ry: 10, fill: "#000", opacity: 0.45 });
+        this.el("polygon", { points: `${right},${roofY} ${right + dx},${roofY - dy} ${right + dx},${this.base - dy} ${right},${this.base}`, fill: "#0b111d", stroke: "rgba(150,205,255,.18)" });
+        for (let f = this.minFloor; f <= this.maxFloor; f++)
+        {
+            const yy = this.floorY(f);
+            this.el("line", { x1: right, y1: yy, x2: right + dx, y2: yy - dy, stroke: "rgba(150,205,255,.10)" });
+            if ((f * 7) % 3 !== 0)
+            {
+                this.el("polygon", { points: `${right + 4},${yy - FH + 10} ${right + dx - 4},${yy - FH + 10 - dy + 4} ${right + dx - 4},${yy - 8 - dy + 4} ${right + 4},${yy - 8}`, fill: "#ffcf8f", opacity: 0.12 });
+            }
+        }
+        this.el("polygon", { points: `${this.bx},${roofY} ${this.bx + dx},${roofY - dy} ${right + dx},${roofY - dy} ${right},${roofY}`, fill: "#1b2438", stroke: "rgba(150,205,255,.22)" });
         this.el("rect", { x: this.bx, y: roofY, width: this.buildW, height: this.base - roofY, fill: "#111827", stroke: "rgba(150,205,255,.22)" });
         this.el("rect", { x: this.bx + 40, y: roofY - 26, width: 170, height: 26, fill: "#111827", stroke: "rgba(150,205,255,.18)" });
         const sign = this.el("text", { x: this.bx + 125, y: roofY - 9, "text-anchor": "middle", "font-size": 11, "font-weight": 600, fill: "#9fdcff", "letter-spacing": "2px" });
@@ -249,6 +266,8 @@ export class Scene
                 const glow = this.el("rect", { x: side.x, y, width: side.w, height: FH - 4, fill: `url(#${roomTint(this.theme, f, k)})`, rx: k ? 0 : 8, opacity: 0 }, this.layerRooms);
                 const things = this.group(this.layerRooms, { opacity: 0.35 });
                 lit.push({ glow, things });
+                this.el("polygon", { points: `${side.x},${y} ${side.x + side.w},${y} ${side.x + side.w - 10},${y + 6} ${side.x + 10},${y + 6}`, fill: "#000", opacity: 0.28 }, this.layerRooms);
+                this.el("polygon", { points: `${side.x + 10},${y + FH - 10} ${side.x + side.w - 10},${y + FH - 10} ${side.x + side.w},${y + FH - 4} ${side.x},${y + FH - 4}`, fill: "#fff", opacity: 0.07 }, this.layerRooms);
                 for (let m = side.x + 36; m < side.x + side.w; m += 36)
                 {
                     this.el("rect", { x: m, y, width: 1.5, height: FH - 4, fill: "rgba(255,255,255,.04)" });
@@ -422,6 +441,9 @@ export class Scene
             const g = this.group(this.layerCabins, { cursor: "pointer" });
             g.addEventListener("click", () => this.handlers.onElevator(e.id));
             const glow = this.el("rect", { x: -8, y: -8, width: SHAFT_W - 6 + 16, height: FH - 8 + 16, rx: 12, fill: "#5cc8ff", opacity: 0.1 }, g);
+            const cw = SHAFT_W - 6;
+            this.el("polygon", { points: `${cw},2 ${cw + 5},-2 ${cw + 5},${FH - 12} ${cw},${FH - 8}`, fill: "#3fa5d8", opacity: 0.8 }, g);
+            this.el("polygon", { points: `2,0 6,-4 ${cw + 5},-4 ${cw},0`, fill: "#8adbff", opacity: 0.8 }, g);
             const box = this.el("rect", { x: 0, y: 0, width: SHAFT_W - 6, height: FH - 8, rx: 5, fill: "url(#cab)", stroke: "#5cc8ff", "stroke-width": 2 }, g);
             const inside = this.group(g);
             const doorL = this.el("rect", { x: 1, y: 1, width: (SHAFT_W - 6) / 2 - 1, height: FH - 10, fill: "#cdbfe8", opacity: 0.92 }, g);
@@ -490,7 +512,8 @@ export class Scene
                 c.inside.innerHTML = "";
                 riders.slice(0, 6).forEach((p, k) =>
                 {
-                    figure(this, c.inside, 8 + (k % 3) * 14, FH - 9 - Math.floor(k / 3) * 3, colorOf(p), 0.72);
+                    const spot = this.group(c.inside, { transform: `translate(${8 + (k % 3) * 14},${FH - 9 - Math.floor(k / 3) * 3})` });
+                    drawPerson(spot, this.roleFor(p), 0.72);
                 });
                 c.shown = riders.length;
             }
@@ -539,9 +562,11 @@ export class Scene
             let d = this.people.get(p);
             if (!d)
             {
-                d = this.makePerson(p);
+                d = this.makePerson(p, world, v.mode);
                 this.people.set(p, d);
             }
+            let moving = v.mode !== "wait";
+            let facing = v.mode === "exit" || v.mode === "away" ? -1 : 1;
             const shaft = this.shaftX(v.index);
             let x;
             let y;
@@ -555,8 +580,23 @@ export class Scene
                 {
                     x = this.hallX + 40 + ((k * 5) % 20);
                 }
+                if (d.enterFrom !== null)
+                {
+                    const walked = d.enterFrom + walkSpeed(d.role, d.running) * Math.max(0, t - p.tReq);
+                    if (walked < x)
+                    {
+                        x = walked;
+                        moving = true;
+                    }
+                    else
+                    {
+                        d.enterFrom = null;
+                        d.running = false;
+                    }
+                }
                 y = this.floorY(p.src) - 6;
                 d.bubble.setAttribute("visibility", "visible");
+                showPatience(d.patience, t - p.tFirst, d.role, t);
             }
             else if (v.mode === "board")
             {
@@ -583,6 +623,10 @@ export class Scene
             }
             d.g.setAttribute("transform", `translate(${x.toFixed(1)},${y.toFixed(1)})`);
             d.g.setAttribute("opacity", opacity.toFixed(2));
+            d.fig.setAttribute("transform", facing < 0 ? "scale(-1,1)" : "");
+            animatePerson(d.parts, t, moving, d.running && moving, facing);
+            d.dust.setAttribute("visibility", d.running && moving ? "visible" : "hidden");
+            d.patience.g.setAttribute("visibility", v.mode === "wait" ? "visible" : "hidden");
             d.ring.setAttribute("visibility", this.selected && (this.selected === p || this.selected.firstId === p.firstId) ? "visible" : "hidden");
         }
         for (const [p, d] of this.people)
@@ -603,25 +647,54 @@ export class Scene
         }
     }
 
-    /** Makes the drawing of one person: a body, a head, a bubble with the destination, a pick ring. */
-    makePerson(p)
+    /** Returns a passenger's role (people.js), the same for the whole trip, also after a retry. */
+    roleFor(p)
     {
+        if (!this.roles)
+        {
+            this.roles = new Map();
+        }
+        let role = this.roles.get(p.firstId);
+        if (!role)
+        {
+            role = roleOf(p, this.theme);
+            this.roles.set(p.firstId, role);
+        }
+        return role;
+    }
+
+    /**
+     * Makes the drawing of one person: the figure of their role, a bubble with the destination, a patience
+     * bar, and a pick ring. A new caller walks in from the room; one who just missed an elevator runs.
+     */
+    makePerson(p, world, mode)
+    {
+        const role = this.roleFor(p);
         const g = this.group(this.layerPeople, { cursor: "pointer" });
         const ring = this.el("circle", { cx: 0, cy: -16, r: 17, fill: "none", stroke: "#5cc8ff", "stroke-width": 2.2, "stroke-dasharray": "4 3", visibility: "hidden" }, g);
-        figure(this, g, 0, 0, colorOf(p), 1);
+        const dust = this.group(g, { visibility: "hidden" });
+        for (let k = 0; k < 3; k++)
+        {
+            this.el("line", { x1: -10 - k * 4, y1: -20 + k * 6, x2: -18 - k * 5, y2: -20 + k * 6, stroke: "#cfe3f0", "stroke-width": 1.2, opacity: 0.7 }, dust);
+        }
+        const fig = this.group(g);
+        const parts = drawPerson(fig, role, 1);
         const bubble = this.group(g);
         const label = String(p.dst);
         const w = 10 + label.length * 6;
-        this.el("rect", { x: -w / 2, y: -46, width: w, height: 14, rx: 7, fill: p.live ? "#5cc8ff" : "#ffffff" }, bubble);
-        const tx = this.el("text", { x: 0, y: -35.5, "text-anchor": "middle", "font-size": 10, "font-weight": 700, fill: "#0b1020" }, bubble);
+        this.el("rect", { x: -w / 2, y: -50, width: w, height: 14, rx: 7, fill: p.live ? "#5cc8ff" : "#ffffff" }, bubble);
+        const tx = this.el("text", { x: 0, y: -39.5, "text-anchor": "middle", "font-size": 10, "font-weight": 700, fill: "#0b1020" }, bubble);
         tx.textContent = label;
+        const patience = makePatience(g);
         this.el("rect", { x: -9, y: -32, width: 18, height: 34, fill: "transparent" }, g);
         g.addEventListener("click", (ev) =>
         {
             ev.stopPropagation();
             this.handlers.onPick(p);
         });
-        return { g, bubble, ring };
+        const fresh = mode === "wait" && p.attempt === 1;
+        const running = fresh && (role.runs || justMissed(world, p));
+        return { g, bubble, ring, fig, parts, role, patience, dust, running, enterFrom: fresh ? this.hallX - 6 : null };
     }
 
     /** Starts the people count of each floor: the floors that people will leave from start full. */
@@ -715,24 +788,3 @@ function roomTint(theme, f, k)
     return (f * 5 + k) % 4 === 1 ? "soft" : "warm";
 }
 
-/** Returns a person's colour, the same for the whole trip (also after being left behind). */
-function colorOf(p)
-{
-    let h = 0;
-    for (const ch of p.firstId)
-    {
-        h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-    }
-    return PEOPLE_COLORS[h % PEOPLE_COLORS.length];
-}
-
-/** Draws one small person at (x, y) feet, in a group. scale: 1 normal. */
-function figure(scene, parent, x, y, color, scale)
-{
-    const g = scene.group(parent, { transform: `translate(${x},${y}) scale(${scale})` });
-    scene.el("circle", { cx: 0, cy: -24, r: 5, fill: color }, g);
-    scene.el("rect", { x: -5, y: -18, width: 10, height: 13, rx: 4.5, fill: color }, g);
-    scene.el("rect", { x: -4, y: -6, width: 3.4, height: 6, rx: 1, fill: color }, g);
-    scene.el("rect", { x: 0.6, y: -6, width: 3.4, height: 6, rx: 1, fill: color }, g);
-    return g;
-}
