@@ -33,5 +33,10 @@ jobs:
         run: |
           set -o pipefail
           pio run -d allocator/esp32 -e ${{ matrix.chip }} 2>&1 | tee build.log
+      - name: Check that the core was built with the strict warnings
+        run: |
+          count=$(grep -c '^strict flags:' build.log || true)
+          echo "core files built with the strict warnings: $count"
+          test "$count" -ge 6
       - name: Check the memory budget
         run: python tools/firmware_size.py build.log

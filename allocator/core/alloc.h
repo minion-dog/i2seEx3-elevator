@@ -4,7 +4,8 @@
  * The allocator answers one question per request: which elevator? Everything it knows lives in one
  * Allocator object: no heap, no I/O, no clock, no recursion. The same code runs in the PC stand-in
  * and on the chip.
- *     model.c    what the allocator knows: the config, the last report of every elevator, service flags
+ *     model.c    what the allocator knows: the config, the last report of every elevator, service flags,
+ *                and the tracked model of BUILD_SPEC section 7 with its look-ahead copy (model.h)
  *     methods.c  how it chooses: Nearest elevator (Least added time comes in M2b)
  *     protocol.c the one place that turns message lines into calls of these functions
  *
@@ -123,7 +124,7 @@ typedef struct
     double time_s;                      /* the moment of the report, seconds */
 } StateReport;
 
-/* One elevator as it is now (decision D7). M2a adds the tracked state: status, leg, door-open time. */
+/* One elevator as it is now (decision D7). Its tracked state is in Allocator.tracked (model.h). */
 typedef struct
 {
     StateReport last;                   /* its latest report; before the first one: standing empty at its initial floor */
@@ -141,24 +142,23 @@ typedef struct
 
 /*
  * One open trip: a passenger who was assigned and has not arrived yet (BUILD_SPEC 4.1 and 7).
- * M1 only reserves the memory, so that the budget of 72 KB is real from the first day. M2a fills the
- * records in and may reshape the fields; model.c checks at compile time that the record still fits
- * LIMIT_TRIP_BYTES. Because M1 stores no trip, it does not yet refuse a request beyond
- * LIMIT_OPEN_TRIPS open trips (rule V12): M2a must, and TC-ALC-6 (tests/test_c_core.py) waits for it.
+ * model.c checks at compile time that the record fits LIMIT_TRIP_BYTES. A time is only valid while
+ * its flag says so: TRIP_PICKED, TRIP_DROPPED and TRIP_LEFT of machine.h, TRIP_RIDING of model.h
+ * (Python's None is a missing flag).
  */
 typedef struct
 {
     double t_req;                       /* time of the passenger's current request, seconds */
-    double pickup_s;                    /* when the passenger boards, seconds */
+    double pickup_s;                    /* when the passenger boards, seconds (or arrival_s, see machine.h) */
     double dropoff_s;                   /* when the doors open at the destination, seconds */
     unsigned int number;                /* arrival order of the request, from 1 */
     unsigned char src;                  /* source floor, counted from the building's lowest floor */
     unsigned char dst;                  /* destination floor, counted the same way */
     unsigned char elevator;             /* index of the assigned elevator */
-    unsigned char flags;                /* M2a: riding, left behind */
+    unsigned char flags;                /* TRIP_ bits: picked, dropped, left behind (machine.h), riding (model.h) */
 } TripRecord;
 
-/* The counters that `info` and `predict` return (BUILD_SPEC 7). All stay 0 in M1. */
+/* The counters that `info` and `predict` return (BUILD_SPEC 7). events and visits stay 0 until M2b. */
 typedef struct
 {
     long contradictions;                /* reports the model could not explain */
@@ -177,12 +177,61 @@ typedef struct
     long allocator_bytes;               /* sizeof(Allocator) */
 } AllocInfo;
 
-/* The results of `predict` and `explain`. M2a and M2b define them; M1 only names them. */
-typedef struct Prediction Prediction;
+/* The explanation of `explain`. M2b defines it; M2a only names it. */
 typedef struct Explanation Explanation;
 
-/* Everything the allocator knows. One object, kept static by its user; alloc_init() makes it valid. */
+/*
+ * The elevator rules (machine.h) need the records above, and the Allocator below holds one machine:
+ * so machine.h is read here, in the middle. machine.h reads this file first in turn, before its own
+ * guard, so that either header may be included first.
+ */
+#include "machine.h"
+
+/* What the model commits about one elevator (BUILD_SPEC 7; Python: model.Tracked). */
 typedef struct
+{
+    int status;                         /* STATUS_IDLE, STATUS_MOVING or STATUS_AT_STOP (model.h) */
+    int floor;                          /* where it stands, or the last stop floor while moving */
+    int dir;                            /* the sweep direction: +1, -1 or 0, as the machine's */
+    Leg leg;                            /* the flight; valid only while status is STATUS_MOVING */
+    double t_doors;                     /* T: when the doors of the running stop are fully open, seconds */
+    bool from_idle;                     /* the running stop was begun by assigning its first passenger to the
+                                           idle elevator: the copy replays it from idle (model.c) */
+} Tracked;
+
+/* What the last look-ahead copy found out besides the trips (Python reads the copy's finished_stops). */
+typedef struct
+{
+    double now_s;                       /* the time of the look, seconds */
+    bool opens;                         /* true when a finished stop of the copy opened after now_s + EPS */
+    int open_floor;                     /* the first such stop: its floor */
+    double open_s;                      /* and its doors-open time, seconds */
+} LookAhead;
+
+/* One trip of a `predict` page (BUILD_SPEC 8.3). A time that will not happen has its flag false. */
+typedef struct
+{
+    int trip;                           /* the trip's index in Allocator.trips */
+    bool riding;                        /* a departure report settled it as inside */
+    bool has_pickup;                    /* false: no pickup (left behind, or the copy did not get there) */
+    bool has_dropoff;                   /* false: no drop-off, for the same reasons */
+    double pickup_s;                    /* seconds */
+    double dropoff_s;                   /* seconds */
+} PredictedTrip;
+
+/* One page of the forecast: the trips from `from` on, and every elevator's next door opening. */
+typedef struct Prediction
+{
+    int count;                                  /* all open trips */
+    int rows;                                   /* the trips of this page, in trips[] */
+    PredictedTrip trips[LIMIT_PREDICT_PAGE];
+    bool opens[LIMIT_ELEVATORS];                /* per elevator: true when its doors open again after now */
+    int open_floor[LIMIT_ELEVATORS];            /* where */
+    double open_s[LIMIT_ELEVATORS];             /* when, seconds */
+} Prediction;
+
+/* Everything the allocator knows. One object, kept static by its user; alloc_init() makes it valid. */
+typedef struct Allocator
 {
     bool configured;                            /* false until the first config was accepted (rule V9) */
     AllocMethod method;                         /* the method in use */
@@ -191,15 +240,21 @@ typedef struct
     AllocCounters counters;
     SimConfig config;                           /* the building in use */
     ElevatorState elevators[LIMIT_ELEVATORS];   /* the state of each elevator, in config order */
-    TripRecord trips[LIMIT_OPEN_TRIPS];         /* reserved for M2a: the open trips */
-    TripRecord scratch[LIMIT_OPEN_TRIPS];       /* reserved for M2a: the one look-ahead copy works here */
+    Tracked tracked[LIMIT_ELEVATORS];           /* the tracked model of each elevator (BUILD_SPEC 7) */
+    double passenger_kg;                        /* one passenger for the copies, kg: PASSENGER_KG until a report measures it */
+    int trip_count;                             /* open trips in trips[] */
+    TripRecord trips[LIMIT_OPEN_TRIPS];         /* the open trips, in the model's order (model.c) */
+    TripRecord scratch[MACHINE_TRIPS];          /* the one look-ahead copy works here: scratch[i] copies trips[i],
+                                                   and a new passenger of look_ahead() comes last */
     double before_s[LIMIT_OPEN_TRIPS];          /* reserved for M2b: drop-offs of the plan without the new passenger */
+    LookAhead look;                             /* what the last look-ahead copy found besides the trips */
     /*
-     * Where protocol.c builds a config before it is accepted. The draft is not part of the state: a
-     * refused config may leave anything here. It stays the LAST member, because the tests compare
-     * every byte before it to prove that a bad line changes nothing.
+     * The one look-ahead machine and the config draft are work space, not state: the machine points into
+     * its own Allocator, and a refused config may leave anything in the draft. Both stay LAST, because
+     * the tests compare every byte before `machine` to prove that a bad line changes nothing.
      */
-    SimConfig draft;
+    ElevatorMachine machine;                    /* the look-ahead copy of one elevator (model.c) */
+    SimConfig draft;                            /* where protocol.c builds a config before it is accepted */
 } Allocator;
 
 /* ------------------------------------------------------------------------- */
@@ -230,7 +285,8 @@ int alloc_set_config(Allocator *a, const SimConfig *cfg);
 int alloc_set_method(Allocator *a, AllocMethod method);
 
 /*
- * Takes one state report and remembers it as that elevator's latest.
+ * Takes one state report: the tracked model reads it (fine, a departure or a contradiction), and it
+ * is kept as that elevator's latest.
  * a: the allocator. report: the report; report->elevator is an index, or a negative AllocError that
  * alloc_find_elevator() gave, which is then returned as it is.
  * Returns ALLOC_OK, ALLOC_ERR_NO_CONFIG, ALLOC_ERR_UNKNOWN_ELEVATOR or ALLOC_ERR_TIME_BACK.
@@ -238,7 +294,7 @@ int alloc_set_method(Allocator *a, AllocMethod method);
 int alloc_on_state(Allocator *a, const StateReport *report);
 
 /*
- * Takes an elevator out of service or puts it back.
+ * Takes an elevator out of service or puts it back; its tracked model is caught up first.
  * a: the allocator. elevator: its index in the config (or a negative AllocError, as in alloc_on_state).
  * time_s: the moment, seconds. in_service: false = out of service.
  * Returns ALLOC_OK, ALLOC_ERR_NO_CONFIG, ALLOC_ERR_UNKNOWN_ELEVATOR or ALLOC_ERR_TIME_BACK.
@@ -246,17 +302,21 @@ int alloc_on_state(Allocator *a, const StateReport *report);
 int alloc_on_service(Allocator *a, int elevator, double time_s, bool in_service);
 
 /*
- * Answers one request: picks the elevator by the method in use (BUILD_SPEC 8.2).
+ * Answers one request: picks the elevator by the method in use (BUILD_SPEC 8.2); then the tracked
+ * model takes the passenger (BUILD_SPEC 7). Its passenger gets the next `number`.
  * a: the allocator. rq: the request. elevator_out: receives the index of the chosen elevator.
- * Returns ALLOC_OK, ALLOC_ERR_NO_CONFIG, ALLOC_ERR_TIME_BACK, ALLOC_ERR_SAME_FLOOR
- * or ALLOC_ERR_NO_CANDIDATE.
+ * Returns ALLOC_OK, or with nothing changed: ALLOC_ERR_NO_CONFIG, ALLOC_ERR_TIME_BACK,
+ * ALLOC_ERR_SAME_FLOOR, ALLOC_ERR_OPEN_TRIPS (model.h) or ALLOC_ERR_NO_CANDIDATE.
  */
 int alloc_on_request(Allocator *a, const Request *rq, int *elevator_out);
 
 /*
- * Predicts the pickup and drop-off of the open trips. Built in M2a.
- * a: the allocator. out: receives the prediction. from: the first trip of the page. cap: trips per page.
- * Returns ALLOC_ERR_NOT_SUPPORTED in M1.
+ * Forecasts one page of the open trips and every elevator's next door opening with the look-ahead
+ * copies (BUILD_SPEC 7 and 8.3). "Now" is the time of the last accepted message; every elevator is
+ * caught up to it first. Changes the counters and the look-ahead work space, nothing else.
+ * a: the allocator. out: receives the page. from: the index of its first trip, 0 or more.
+ * cap: the most trips on the page, at most LIMIT_PREDICT_PAGE.
+ * Returns the number of open trips, or ALLOC_ERR_NO_CONFIG.
  */
 int alloc_predict(Allocator *a, Prediction *out, int from, int cap);
 
