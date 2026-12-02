@@ -19,6 +19,7 @@ const BRAKE_SLACK = 1e-7;           // a stop this many floors too close to brak
 const MAX_QUEUE_REPORT = 32;        // the most floors in the queue of a state report (BUILD_SPEC 6)
 const NEAR_TIE_S = 1e-6;            // a request this close to an elevator event counts as a near tie, s
 export const DEFAULT_WEIGHT_KG = 80.0; // one passenger when the scenario names none, kg
+export const PARKING_METHOD = "least_added_time_parking"; // idle elevators of this method park (D61)
 const PLAY_EVENTS_PER_TRIP = 8;     // events one passenger can cause (BUILD_SPEC 4.3)
 const PLAY_EVENTS_BASE = 64;        // spare events of a play (BUILD_SPEC 4.3)
 
@@ -192,6 +193,7 @@ export class ElevatorMachine
         this.segments = [];
         this.released = [];
         this.departed = false;
+        this.parking = false;    // on a leg with nobody to serve at its end (decision D61)
     }
 
     /** Returns one passenger's seconds to get in (and out). p: the passenger. */
@@ -363,11 +365,69 @@ export class ElevatorMachine
         this.nextTime = this.leg.tEnd;
     }
 
+    /** Sends an idle elevator to a floor to wait with closed doors (D61). floor: where. t: now, s. */
+    park(floor, t)
+    {
+        if (this.phase !== IDLE || floor === this.floor || !this.model.floorSet.has(floor))
+        {
+            throw new Error(`elevator ${this.model.id}: cannot park at floor ${floor} now`);
+        }
+        this.enter(MOVING, t);
+        this.parking = true;
+        this.leg = new Leg(t, this.floor, 0.0, floor, this.model.vMax, this.model.accel);
+        this.nextTime = this.leg.tEnd;
+    }
+
+    /** Turns a parking leg into service the moment a passenger is assigned (D61). t: now, s. */
+    endParking(t)
+    {
+        const leg = this.leg;
+        this.parking = false;
+        const [x, v] = leg.at(t);
+        if (v <= 0.0)
+        {
+            this.closeSegment(t);
+            this.leg = null;
+            this.phase = IDLE;
+            this.decide(t);
+            return;
+        }
+        let target = this.pickTarget(x, v, leg.dir);
+        if (target === null)
+        {
+            target = this.nearestBrakeFloor(x, v, leg.dir);
+            this.parking = true;
+        }
+        this.dir = leg.dir;
+        this.closeSegment(t);
+        this.leg = new Leg(t, x, v, target, this.model.vMax, this.model.accel);
+        this.nextTime = this.leg.tEnd;
+    }
+
+    /** Returns the nearest floor of this elevator it can still stop at going on in direction d. */
+    nearestBrakeFloor(x, v, d)
+    {
+        const need = brakingDistance(v, this.model.accel);
+        let best = this.leg.target;
+        for (const floor of this.model.floors)
+        {
+            if (ahead(floor, x, d, need, null) && (floor - best) * d < 0)
+            {
+                best = floor;
+            }
+        }
+        return best;
+    }
+
     /** Takes a passenger the allocator gave to this elevator. p: the passenger. t: now, s. */
     assign(p, t)
     {
         this.waiting.push(p);
-        if (this.phase === IDLE)
+        if (this.parking)
+        {
+            this.endParking(t);
+        }
+        else if (this.phase === IDLE)
         {
             this.decide(t);
         }
@@ -393,6 +453,21 @@ export class ElevatorMachine
     onEvent(t)
     {
         this.departed = false;
+        if (this.parking)
+        {
+            const leg = this.leg;
+            this.closeSegment(t);
+            this.floor = leg.target;
+            this.leg = null;
+            this.parking = false;
+            this.phase = IDLE;
+            this.nextTime = Infinity;
+            if (this.waiting.length > 0)
+            {
+                this.decide(t);
+            }
+            return;
+        }
         if (this.phase === MOVING)
         {
             const leg = this.leg;
@@ -536,6 +611,7 @@ export class ElevatorMachine
         twin.arriveS = this.arriveS;
         twin.stop = Object.assign({}, this.stop);
         twin.segmentT0 = this.segmentT0;
+        twin.parking = this.parking;
         return twin;
     }
 
@@ -659,6 +735,7 @@ export class World
         this.events = 0;
         this.lastEventS = -Infinity;
         this.nearTies = 0;
+        this.parkings = 0;
         this.playEvents = this.machines.map(() => 0);
         this.playLimits = this.machines.map(() => maxPlayEvents(0));
         this.stops = [];
@@ -919,7 +996,29 @@ export class World
                 this.onEvent("left", { trip: old, again });
             }
             machine.released.length = 0;
+            if (this.method === PARKING_METHOD && machine.phase === IDLE)
+            {
+                this.park(machine);
+            }
         }
+    }
+
+    /** Asks the allocator where an elevator that just went idle should wait, and sends it there (D61). */
+    park(machine)
+    {
+        const floor = this.allocator.park(machine.model.id, this.timeS);
+        if (floor === null || floor === machine.floor)
+        {
+            return;
+        }
+        if (!machine.model.floorSet.has(floor))
+        {
+            throw new Error(`the allocator parked "${machine.model.id}" at floor ${floor}, where it does not stop`);
+        }
+        machine.park(floor, this.timeS);
+        this.collect(machine);
+        this.parkings += 1;
+        this.onEvent("park", { id: machine.model.id, floor, time: this.timeS });
     }
 
     /** Sends one request at the clock's time: reports, question, check, assignment. trip: the passenger. */

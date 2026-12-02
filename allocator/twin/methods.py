@@ -23,9 +23,12 @@ from allocator.twin.state import (
     ALLOC_ERR_SAME_FLOOR,
     ALLOC_ERR_TIME_BACK,
     ALLOC_ERR_UNKNOWN_METHOD,
+    ALLOC_METHOD_LAT_PARKING,
     ALLOC_METHOD_LEAST_ADDED_TIME,
     ALLOC_METHOD_NEAREST_ELEVATOR,
     ALLOC_OK,
+    NO_PARK,
+    PARK_WINDOW,
     LIMIT_OPEN_TRIPS,
     PASSENGER_KG,
     Candidate,
@@ -255,7 +258,8 @@ def alloc_set_method(a: Allocator, method: int) -> int:
     """
     if not a.configured:
         return ALLOC_ERR_NO_CONFIG
-    if method != ALLOC_METHOD_NEAREST_ELEVATOR and method != ALLOC_METHOD_LEAST_ADDED_TIME:
+    known = method == ALLOC_METHOD_NEAREST_ELEVATOR or method == ALLOC_METHOD_LEAST_ADDED_TIME
+    if not known and method != ALLOC_METHOD_LAT_PARKING:
         return ALLOC_ERR_UNKNOWN_METHOD
     a.method = method
     return ALLOC_OK
@@ -293,13 +297,75 @@ def alloc_on_request(a: Allocator, rq: Request) -> int:
     for _ in range(len(a.elevators)):
         a.explanation.candidates.append(Candidate())
     p = Trip(a.requests, rq.request_id, rq.request_id, rq.time_s, rq.time_s, rq.src, rq.dst)
-    if a.method == ALLOC_METHOD_LEAST_ADDED_TIME:
+    if a.method == ALLOC_METHOD_LEAST_ADDED_TIME or a.method == ALLOC_METHOD_LAT_PARKING:
         chosen = least_added_time(a, p)
     else:
         explain_nearest(a, rq.src, rq.dst)
     a.explanation.chosen = chosen
     assign(a, chosen, p, rq.time_s)
+    a.elevators[chosen].park_to = NO_PARK
+    a.recent[a.recent_next] = rq.src
+    a.recent_next += 1
+    if a.recent_next == PARK_WINDOW:
+        a.recent_next = 0
+    if a.recent_count < PARK_WINDOW:
+        a.recent_count += 1
     return chosen
+
+
+def is_free_to_park(a: Allocator, e: int, floor: int) -> bool:
+    """Checks whether elevator e may park at a floor: it stops there, and no other elevator holds it (D61).
+
+    a: the allocator. e: the elevator's index. floor: the floor asked about.
+    """
+    assert a.config is not None
+    if floor not in a.config.building.elevators[e].floors:
+        return False
+    for o in range(len(a.elevators)):
+        other = a.elevators[o]
+        if o != e and other.in_service:
+            if other.park_to == floor:
+                return False
+            if other.park_to == NO_PARK and len(other.last.queue) == 0 and other.last.floor == floor:
+                return False
+    return True
+
+
+def alloc_park(a: Allocator, e: int, time_s: float) -> int:
+    """Says where an elevator that just went idle should wait (decision D61).
+
+    a: the allocator. e: the elevator's index. time_s: now, seconds.
+    Under least_added_time_parking: the source floor met most often among the latest PARK_WINDOW requests
+    (a tie goes to the one met last) that this elevator stops at and that no other elevator in service
+    already holds: one idle there by its latest report, or one sent to park there. Under the other methods,
+    and when that floor is where the elevator stands, it stays: the answer is NO_PARK.
+    Returns the floor or NO_PARK.
+    """
+    a.elevators[e].park_to = NO_PARK
+    if a.method != ALLOC_METHOD_LAT_PARKING:
+        return NO_PARK
+    best = NO_PARK
+    best_count = 0
+    best_seen = -1  # how recently the best floor was met: a larger number is more recent
+    for k in range(a.recent_count):
+        place = a.recent_next - 1 - k
+        if place < 0:
+            place += PARK_WINDOW
+        floor = a.recent[place]
+        count = 0
+        for j in range(a.recent_count):
+            if a.recent[j] == floor:
+                count += 1
+        seen = a.recent_count - k
+        if count > best_count or (count == best_count and seen > best_seen):
+            if is_free_to_park(a, e, floor):
+                best = floor
+                best_count = count
+                best_seen = seen
+    if best == NO_PARK or best == a.elevators[e].last.floor:
+        return NO_PARK
+    a.elevators[e].park_to = best
+    return best
 
 
 def alloc_explain(a: Allocator, page: list[int], start: int, cap: int) -> int:

@@ -323,7 +323,9 @@ int alloc_set_method(Allocator *a, AllocMethod method)
     {
         return ALLOC_ERR_NO_CONFIG;
     }
-    if (method != ALLOC_METHOD_NEAREST_ELEVATOR && method != ALLOC_METHOD_LEAST_ADDED_TIME)
+    bool known = method == ALLOC_METHOD_NEAREST_ELEVATOR || method == ALLOC_METHOD_LEAST_ADDED_TIME;
+
+    if (!known && method != ALLOC_METHOD_LAT_PARKING)
     {
         return ALLOC_ERR_UNKNOWN_METHOD;
     }
@@ -375,7 +377,7 @@ int alloc_on_request(Allocator *a, const Request *rq, int *elevator_out)
     p.t_req = rq->time_s;
     p.src = (unsigned char)(rq->src - a->config.floors.lowest);    /* a candidate serves both: inside the building */
     p.dst = (unsigned char)(rq->dst - a->config.floors.lowest);
-    if (a->method == ALLOC_METHOD_LEAST_ADDED_TIME)
+    if (a->method == ALLOC_METHOD_LEAST_ADDED_TIME || a->method == ALLOC_METHOD_LAT_PARKING)
     {
         chosen = least_added_time(a, &p);
     }
@@ -385,8 +387,101 @@ int alloc_on_request(Allocator *a, const Request *rq, int *elevator_out)
     }
     a->explanation.chosen = chosen;
     assign(a, chosen, &p, rq->time_s);
+    a->elevators[chosen].park_to = NO_PARK;
+    a->recent[a->recent_next] = rq->src;
+    a->recent_next++;
+    if (a->recent_next == PARK_WINDOW)
+    {
+        a->recent_next = 0;
+    }
+    if (a->recent_count < PARK_WINDOW)
+    {
+        a->recent_count++;
+    }
     *elevator_out = chosen;
     return ALLOC_OK;
+}
+
+/*
+ * Checks whether elevator e may park at a floor: it stops there, and no other elevator holds it (D61).
+ * a: the allocator. e: the elevator's index. floor: the floor asked about.
+ */
+static bool is_free_to_park(const Allocator *a, int e, int floor)
+{
+    int o;
+
+    if (!floor_set_has(&a->config.elevators[e].floors, floor))
+    {
+        return false;
+    }
+    for (o = 0; o < a->config.elevator_count; o++)
+    {
+        const ElevatorState *other = &a->elevators[o];
+
+        if (o != e && other->in_service)
+        {
+            if (other->park_to == floor)
+            {
+                return false;
+            }
+            if (other->park_to == NO_PARK && other->last.queue_length == 0 && other->last.floor == floor)
+            {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/* Picks the floor where an idle elevator parks (details in alloc.h); allocator/twin/methods.py again. */
+int alloc_park(Allocator *a, int e)
+{
+    int best = NO_PARK;
+    int best_count = 0;
+    int best_seen = -1;                 /* how recently the best floor was met: a larger number is more recent */
+    int k;
+
+    a->elevators[e].park_to = NO_PARK;
+    if (a->method != ALLOC_METHOD_LAT_PARKING)
+    {
+        return NO_PARK;
+    }
+    for (k = 0; k < a->recent_count; k++)
+    {
+        int place = a->recent_next - 1 - k;
+        int floor;
+        int count = 0;
+        int seen = a->recent_count - k;
+        int j;
+
+        if (place < 0)
+        {
+            place += PARK_WINDOW;
+        }
+        floor = a->recent[place];
+        for (j = 0; j < a->recent_count; j++)
+        {
+            if (a->recent[j] == floor)
+            {
+                count++;
+            }
+        }
+        if (count > best_count || (count == best_count && seen > best_seen))
+        {
+            if (is_free_to_park(a, e, floor))
+            {
+                best = floor;
+                best_count = count;
+                best_seen = seen;
+            }
+        }
+    }
+    if (best == NO_PARK || best == a->elevators[e].last.floor)
+    {
+        return NO_PARK;
+    }
+    a->elevators[e].park_to = best;
+    return best;
 }
 
 /* Lists one page of the candidates of the last request (details in alloc.h). */

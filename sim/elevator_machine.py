@@ -103,6 +103,8 @@ class ElevatorMachine:
     arrive_s: when this stop started. stop: the record of this stop, valid from doors open to doors closed.
     events, finished_stops, segments, released: what happened; the caller reads and clears them.
     departed: True when the last on_event was a departure: the doors closed and it left or went idle.
+    parking: True while it moves with closed doors to a floor where nobody waits for it (decision D61);
+    it stands there idle, without opening.
     """
 
     def __init__(self, model: ElevatorModel, passenger_weight_kg: float, use_draws: bool) -> None:
@@ -132,6 +134,7 @@ class ElevatorMachine:
         self.segments: list[Segment] = []
         self.released: list[Trip] = []
         self.departed: bool = False
+        self.parking: bool = False  # True while on a leg with nobody to serve at its end (decision D61)
 
     def boarding_time(self, p: Trip) -> float:
         """Returns the seconds one passenger takes to get in; the same value is used for getting out.
@@ -250,6 +253,19 @@ class ElevatorMachine:
         self.leg = Leg(t, float(self.floor), 0.0, target, self.model.v_max, self.model.accel)
         self.next_time = self.leg.t_end
 
+    def park(self, floor: int, t: float) -> None:
+        """Sends an idle elevator to a floor to wait there with closed doors (decision D61).
+
+        floor: where to wait; a floor this elevator stops at, not the one it stands at. t: now, in seconds.
+        Raises MachineError when the elevator is not idle or the floor is not one of its own.
+        """
+        if self.phase != IDLE or floor == self.floor or not self.model.serves(floor):
+            raise MachineError(f"elevator {self.model.id}: cannot park at floor {floor} now")
+        self._enter(MOVING, t)
+        self.parking = True
+        self.leg = Leg(t, float(self.floor), 0.0, floor, self.model.v_max, self.model.accel)
+        self.next_time = self.leg.t_end
+
     def assign(self, p: Trip, t: float) -> None:
         """Takes a passenger the allocator gave to this elevator.
 
@@ -259,7 +275,9 @@ class ElevatorMachine:
         can board here.
         """
         self.waiting.append(p)
-        if self.phase == IDLE:
+        if self.parking:
+            self.end_parking(t)
+        elif self.phase == IDLE:
             self.decide(t)
         elif self.phase == MOVING:
             leg = self.leg
@@ -275,12 +293,65 @@ class ElevatorMachine:
                 self.leg = Leg(t, x, v, target, self.model.v_max, self.model.accel)
                 self.next_time = self.leg.t_end
 
+    def end_parking(self, t: float) -> None:
+        """Turns a parking leg into service the moment a passenger is assigned (decision D61).
+
+        t: now, in seconds. Standing still (the leg starts now): it stands at its floor and decides.
+        Moving: the next stop of the sweep ahead, if there is one; else the nearest floor it can still
+        brake for, where it stands with closed doors and decides again.
+        """
+        leg = self.leg
+        assert leg is not None
+        self.parking = False
+        x, v = leg.at(t)
+        if v <= 0.0:
+            self.close_segment(t)
+            self.leg = None
+            self.phase = IDLE
+            self.decide(t)
+            return
+        target = self.pick_target(x, v, leg.dir)
+        if target is None:
+            target = self.nearest_brake_floor(x, v, leg.dir)
+            self.parking = True  # it will stand there with closed doors and decide (on_event)
+        self.dir = leg.dir
+        self.close_segment(t)
+        self.leg = Leg(t, x, v, target, self.model.v_max, self.model.accel)
+        self.next_time = self.leg.t_end
+
+    def nearest_brake_floor(self, x: float, v: float, d: int) -> int:
+        """Returns the nearest floor of this elevator that it can still stop at, going on in direction d.
+
+        x: the position, in floors. v: the speed, in floors per second. d: +1 or -1.
+        The leg's own target always qualifies, so a floor is always found.
+        """
+        need = braking_distance(v, self.model.accel)
+        leg = self.leg
+        assert leg is not None
+        best = leg.target
+        for floor in self.model.floors:
+            if _ahead(floor, x, d, need, None) and (floor - best) * d < 0:
+                best = floor
+        return best
+
     def on_event(self, t: float) -> None:
         """Handles the machine's own next event.
 
         t: now, in seconds; the caller passes next_time. Raises MachineError when no event is pending.
         """
         self.departed = False
+        if self.parking:  # the parking leg ended: it stands with closed doors (decision D61)
+            leg = self.leg
+            assert leg is not None
+            self.close_segment(t)
+            self.floor = leg.target
+            self.leg = None
+            self.parking = False
+            self.phase = IDLE
+            self.next_time = math.inf
+            if len(self.waiting) > 0:
+                self.decide(t)
+            return
         if self.phase == MOVING:  # the leg ended: the elevator stands, the doors start to open
             leg = self.leg
             assert leg is not None
@@ -396,6 +467,7 @@ class ElevatorMachine:
         twin.arrive_s = self.arrive_s
         twin.stop = copy.copy(self.stop)
         twin.segment_t0 = self.segment_t0
+        twin.parking = self.parking
         return twin
 
     def close_segment(self, t: float) -> None:

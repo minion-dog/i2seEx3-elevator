@@ -136,6 +136,9 @@ def alloc_set_config(a: model.Allocator, cfg: SimConfig) -> int:
     a.before_s = []
     a.before_left = []
     a.explanation = state.Explanation()
+    a.recent = [0] * state.PARK_WINDOW
+    a.recent_count = 0
+    a.recent_next = 0
     for elevator in building.elevators:  # at time 0 each stands empty at its initial floor (the contract)
         first = StateReport(elevator.id, 0.0, elevator.initial_floor, (), 0, 0.0)
         a.elevators.append(state.ElevatorState(first))
@@ -324,6 +327,26 @@ def _on_request(a: model.Allocator, body: object) -> str:
     )
 
 
+def _on_park(a: model.Allocator, body: object) -> str:
+    """Handles `park` (ours, D61): where an elevator that just went idle should wait, or null to stay."""
+    if not isinstance(body, dict) or sorted(body) != ["elevator_id", "time_s"]:
+        raise ContractError('park needs exactly "elevator_id" and "time_s"')
+    elevator_id = body["elevator_id"]
+    if not isinstance(elevator_id, str):
+        raise ContractError("park.elevator_id must be text")
+    _check_id(elevator_id)
+    time_s = body["time_s"]
+    if isinstance(time_s, bool) or not isinstance(time_s, int | float):
+        raise ContractError("park.time_s must be a number")
+    _check_range(time_s, state.TIME_MIN_S, state.TIME_MAX_S, "time_s")
+    e = alloc_find_elevator(a, elevator_id)
+    _check_code(check_message(a, e, time_s))
+    model.catch_up(a, e, time_s)
+    a.time_s = time_s
+    floor = methods.alloc_park(a, e, time_s)
+    return _reply("park", {"elevator_id": elevator_id, "floor": None if floor == state.NO_PARK else floor})
+
+
 def _on_info(a: model.Allocator, body: object) -> str:
     """Handles `info`: the core's version, limits and counters, in the order protocol.c writes them."""
     if body != {}:
@@ -446,6 +469,7 @@ HANDLERS: dict[str, Callable[[model.Allocator, object], str]] = {
     "info": _on_info,
     "predict": _on_predict,
     "explain": _on_explain,
+    "park": _on_park,
 }
 
 # ---------------------------------------------------------------------------

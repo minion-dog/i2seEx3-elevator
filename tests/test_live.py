@@ -2,7 +2,7 @@
 
 TC-LIVE-1: the allocator compiled to WebAssembly answers every stored line as the PC build did.
 TC-LIVE-2: the page's simulator (web/live/sim.js) with that allocator writes the same output.csv as the
-Python simulator, on every scenario and every scenario of the comparison set, with both methods.
+Python simulator, on every scenario and every scenario of the comparison set, with every method.
 Both need Node.js 18 or newer; without it they are skipped, and say so.
 
 Run: python -m pytest tests/test_live.py
@@ -24,7 +24,7 @@ from sim import scenario as scenario_mod
 # ---------------------------------------------------------------------------
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-METHODS = ("nearest_elevator", "least_added_time")  # both methods of the allocator
+METHODS = ("nearest_elevator", "least_added_time", "least_added_time_parking")  # every method
 NODE_WAIT_S = 300.0  # the longest one node check may take, seconds
 NODE = shutil.which("node")
 
@@ -70,4 +70,4 @@ def test_tc_live_2_page_writes_python_output(tmp_path: Path) -> None:
         capture_output=True, text=True, timeout=NODE_WAIT_S, check=False,
     )
     assert checked.returncode == 0, checked.stdout[-3000:] + checked.stderr
-    assert f"{2 * len(items)} equal, 0 different" in checked.stdout
+    assert f"{len(METHODS) * len(items)} equal, 0 different" in checked.stdout

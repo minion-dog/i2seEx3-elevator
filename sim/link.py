@@ -353,6 +353,17 @@ class WireAllocator:
         whole["next"] = None
         return whole
 
+    def park(self, elevator_id: str, time_s: float) -> int | None:
+        """Returns the floor where an idle elevator should wait, or None (decision D61).
+        elevator_id: which. time_s: now, seconds. An allocator without the message keeps it where it is."""
+        body = self._may("park", {"elevator_id": elevator_id, "time_s": time_s}, "park")
+        if body is None or body.get("floor") is None:
+            return None
+        floor = body["floor"]
+        if not isinstance(floor, int) or isinstance(floor, bool):
+            raise LinkError(f"its park answer is not a floor: {floor!r}")
+        return floor
+
     def predict(self) -> object | None:
         """Returns the allocator's forecast with the trips of every page, or None when it has none."""
         whole = self._may("predict", {"from": 0}, "prediction")

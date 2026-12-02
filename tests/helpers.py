@@ -161,6 +161,11 @@ class ScriptedAllocator:
             return {"number": len(self.requests())}
         return None
 
+    def park(self, elevator_id: str, time_s: float) -> int | None:
+        """Keeps every idle elevator where it is. elevator_id: which. time_s: now, seconds."""
+        self.calls.append(("park", elevator_id))
+        return None
+
     def predict(self) -> object | None:
         """Returns None: a scripted allocator has no model to predict with."""
         self.calls.append(("predict", None))

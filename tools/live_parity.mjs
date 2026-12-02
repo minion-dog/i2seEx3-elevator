@@ -15,7 +15,7 @@ import { parseConfig } from "../web/live/contract.js";
 import { WasmAllocator } from "../web/live/allocator.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const METHODS = ["nearest_elevator", "least_added_time"];   // the two methods of the allocator
+const METHODS = ["nearest_elevator", "least_added_time", "least_added_time_parking"];   // every method
 
 const dir = process.argv[2];
 const wasm = fs.readFileSync(path.join(ROOT, "web", "live", "allocator.wasm"));

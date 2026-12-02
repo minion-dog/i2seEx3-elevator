@@ -79,7 +79,10 @@ ALLOC_ERR_NO_REQUEST = -16  # `explain` before any request was answered since th
 
 ALLOC_METHOD_NEAREST_ELEVATOR = 0  # the methods, as numbered in alloc.h
 ALLOC_METHOD_LEAST_ADDED_TIME = 1  # the default after a config, from M2b on (PLAN I1)
-METHOD_NAMES = ("nearest_elevator", "least_added_time")  # their names on the wire, in that order
+ALLOC_METHOD_LAT_PARKING = 2  # least added time, and idle elevators park where calls come from (D61)
+METHOD_NAMES = ("nearest_elevator", "least_added_time", "least_added_time_parking")  # on the wire, in order
+PARK_WINDOW = 20  # the latest requests whose source floors choose where an idle elevator parks (D61)
+NO_PARK = -1000000  # an elevator that was not sent to park; no floor is this low (LIMIT_FLOORS)
 
 # ---------------------------------------------------------------------------
 # PUBLIC: the records
@@ -92,10 +95,12 @@ class ElevatorState:
 
     last: its latest report; before the first one it stands empty at its initial floor (the contract).
     A report without persons or load_kg keeps None there. in_service: False while `service` took it out.
+    park_to: the floor `park` sent it to, or NO_PARK (D61).
     """
 
     last: StateReport
     in_service: bool = True
+    park_to: int = NO_PARK  # the floor it was sent to park at, until it gets a passenger (D61)
 
 
 @dataclass
@@ -159,6 +164,7 @@ class Allocator:
     time_s: the time of the last accepted message, seconds (rule V10). requests: requests answered
     since the config, the last `number`. counters: see Counters. config: the building in use, None before.
     elevators: the state of each elevator, in config order. explanation: the last request's numbers.
+    recent, recent_count, recent_next: a ring of the source floors of the latest PARK_WINDOW requests (D61).
     """
 
     configured: bool = False
@@ -169,3 +175,6 @@ class Allocator:
     config: SimConfig | None = None
     elevators: list[ElevatorState] = field(default_factory=list)
     explanation: Explanation = field(default_factory=Explanation)
+    recent: list[int] = field(default_factory=lambda: [0] * PARK_WINDOW)  # the latest source floors (D61)
+    recent_count: int = 0  # how many places of `recent` hold a floor, at most PARK_WINDOW
+    recent_next: int = 0  # the place of `recent` the next source floor goes to

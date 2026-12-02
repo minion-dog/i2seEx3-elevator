@@ -110,6 +110,9 @@ MACHINE_PAIR = NamePair(
         "_enter",
         "planned_stops",
         "rest_to_rest_time",
+        "park",  # parking (D61): only the simulator parks; the allocator's copies never do, a parked
+        "end_parking",  # elevator is reported idle, so machine.c needs none of these three
+        "nearest_brake_floor",
     ),
     c_only=("machine_trip_src", "machine_trip_dst", "machine_trip_want", "say", "append"),
 )
@@ -130,6 +133,7 @@ MODEL_PAIR = NamePair(
         "alloc_set_config",
         "alloc_on_state",
         "alloc_on_service",
+        "alloc_on_park",
         "alloc_predict",
         "alloc_info",
         "alloc_find_elevator",

@@ -16,7 +16,7 @@ from collections.abc import Callable
 from dataclasses import astuple, dataclass, field
 from typing import Any, Protocol, TypeVar
 
-from sim.elevator_machine import ElevatorMachine, MachineError, max_play_events, planned_stops
+from sim.elevator_machine import IDLE, ElevatorMachine, MachineError, max_play_events, planned_stops
 from sim.model import Request, SimConfig, StateReport, Trip
 from sim.motion import EPS
 from sim.recording import ElevatorInfo, PassengerRecord, Recording, StopRow
@@ -29,6 +29,7 @@ MAX_QUEUE_REPORT = 32  # the most floors in the queue of a state report (BUILD_S
 NEAR_TIE_S = 1e-6  # a request this close, in seconds, to an elevator event counts as a near tie
 DEFAULT_WEIGHT_KG = 80.0  # the weight of one passenger when the scenario names none, in kilograms
 LIMIT_ID_BYTES = 31  # the longest id the allocator takes, in UTF-8 bytes (BUILD_SPEC 8.3 V7)
+PARKING_METHOD = "least_added_time_parking"  # the one method whose idle elevators park (decision D61)
 
 Answer = TypeVar("Answer")  # what one call to the allocator returns
 
@@ -70,6 +71,10 @@ class Allocator(Protocol):
 
     def explain(self) -> object | None:
         """Returns the numbers behind the last answer, or None when the allocator cannot explain."""
+
+    def park(self, elevator_id: str, time_s: float) -> int | None:
+        """Returns where an elevator that just went idle should wait, or None to stay (decision D61).
+        elevator_id: which. time_s: now, seconds."""
 
     def predict(self) -> object | None:
         """Returns the allocator's forecast of every open trip, or None when it has none."""
@@ -295,6 +300,8 @@ def _elevator_event(world: World, machine: ElevatorMachine) -> None:
             )
             world.retries.append(again)
         machine.released.clear()
+        if world.settings.method == PARKING_METHOD and machine.phase == IDLE:
+            _park(world, machine)
 
 
 def _request(world: World, trip: Trip) -> None:
@@ -328,6 +335,23 @@ def _request(world: World, trip: Trip) -> None:
         world.predicts[len(world.predicts) - 1] = _tell("predict", world.allocator.predict)
     if world.settings.on_response is not None:
         world.settings.on_response(world, trip)
+
+
+def _park(world: World, machine: ElevatorMachine) -> None:
+    """Asks the allocator where an elevator that just went idle should wait, and sends it there (D61).
+
+    world: the run. machine: the idle elevator. An answer of None, or of the floor it stands at, keeps it
+    where it is. Raises RunError for a floor this elevator does not stop at.
+    """
+    now = world.time_s
+    floor = _tell(f'park "{machine.model.id}" at {now:.2f} s', world.allocator.park, machine.model.id, now)
+    if floor is None or floor == machine.floor:
+        return
+    if not machine.model.serves(floor):
+        raise RunError(f'the allocator parked "{machine.model.id}" at floor {floor}, where it does not stop')
+    machine.park(floor, now)
+    _collect(world, machine)
+    world.recording.parkings += 1
 
 
 def _report(world: World, machine: ElevatorMachine) -> None:

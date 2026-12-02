@@ -71,8 +71,12 @@ typedef enum
 typedef enum
 {
     ALLOC_METHOD_NEAREST_ELEVATOR = 0,
-    ALLOC_METHOD_LEAST_ADDED_TIME = 1   /* the default after a config, from M2b on (PLAN I1) */
+    ALLOC_METHOD_LEAST_ADDED_TIME = 1,  /* the default after a config, from M2b on (PLAN I1) */
+    ALLOC_METHOD_LAT_PARKING = 2        /* least added time, and idle elevators park where calls come from (D61) */
 } AllocMethod;
+
+#define PARK_WINDOW 20                  /* the latest requests whose source floors choose where to park (D61) */
+#define NO_PARK (-1000000)              /* not sent to park; no floor is this low (LIMIT_FLOORS) */
 
 /* ------------------------------------------------------------------------- */
 /* PUBLIC: the records                                                       */
@@ -133,6 +137,7 @@ typedef struct
 {
     StateReport last;                   /* its latest report; before the first one: standing empty at its initial floor */
     bool in_service;                    /* false while a `service` message has taken it out */
+    int park_to;                        /* the floor `park` sent it to, until it gets a passenger; or NO_PARK (D61) */
 } ElevatorState;
 
 /* One request: one passenger asks to go from one floor to another. */
@@ -287,6 +292,9 @@ typedef struct Allocator
                                                    a time (Python: not None), TRIP_LEFT that it was left behind */
     LookAhead look;                             /* what the last look-ahead copy found besides the trips */
     Explanation explanation;                    /* the numbers of the last request, for `explain` */
+    int recent[PARK_WINDOW];                    /* a ring of the source floors of the latest requests (D61) */
+    int recent_count;                           /* how many places of recent[] hold a floor, at most PARK_WINDOW */
+    int recent_next;                            /* the place of recent[] the next source floor goes to */
     /*
      * The one look-ahead machine and the config draft are work space, not state: the machine points into
      * its own Allocator, and a refused config may leave anything in the draft. Both stay LAST, because
@@ -339,6 +347,20 @@ int alloc_on_state(Allocator *a, const StateReport *report);
  * Returns ALLOC_OK, ALLOC_ERR_NO_CONFIG, ALLOC_ERR_UNKNOWN_ELEVATOR or ALLOC_ERR_TIME_BACK.
  */
 int alloc_on_service(Allocator *a, int elevator, double time_s, bool in_service);
+
+/*
+ * Says where an elevator that just went idle should wait (`park`, ours, D61).
+ * a: the allocator. elevator: its index or a negative code. time_s: now, seconds.
+ * floor_out: gets the floor, or NO_PARK to stay; only the method least_added_time_parking parks.
+ * Returns ALLOC_OK, ALLOC_ERR_NO_CONFIG, ALLOC_ERR_UNKNOWN_ELEVATOR or ALLOC_ERR_TIME_BACK.
+ */
+int alloc_on_park(Allocator *a, int elevator, double time_s, int *floor_out);
+
+/*
+ * Picks the floor where elevator e parks under least_added_time_parking (D61), and notes it.
+ * a: the allocator, caught up. e: the elevator's index. Returns the floor or NO_PARK.
+ */
+int alloc_park(Allocator *a, int e);
 
 /*
  * Answers one request: picks the elevator by the method in use (BUILD_SPEC 8.2); then the tracked

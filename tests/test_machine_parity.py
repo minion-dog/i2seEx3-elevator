@@ -68,6 +68,9 @@ NOT_PORTED = {
     "_enter",
     "planned_stops",
     "rest_to_rest_time",
+    "park",  # parking (D61): only the simulator parks; the allocator's copies never do
+    "end_parking",
+    "nearest_brake_floor",
 }  # Python functions of the simulator only: the state report, the track pieces, the copy (machine.h)
 C_ONLY = {"machine_trip_src", "machine_trip_dst", "machine_trip_want", "say", "append"}  # C storage helpers
 C_DEFINITION = re.compile(r"^(?:static\s+)?[A-Za-z_][\w\s\*]*?\b(\w+)\(")  # a function's first line, column 0

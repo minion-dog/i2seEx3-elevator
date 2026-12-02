@@ -99,6 +99,17 @@ export class WasmAllocator
         return whole;
     }
 
+    /** Returns where an idle elevator should wait, or null to stay (D61). id: the elevator. timeS: now. */
+    park(id, timeS)
+    {
+        const body = this.may("park", { elevator_id: id, time_s: timeS }, "park");
+        if (body === null || body.floor === null || body.floor === undefined)
+        {
+            return null;
+        }
+        return body.floor;
+    }
+
     /** Returns what the allocator says about itself. */
     info()
     {

@@ -193,6 +193,7 @@ class Recording:
     stops: list[StopRow] = field(default_factory=list)
     metrics: dict[str, Any] = field(default_factory=dict)
     near_ties: int = 0
+    parkings: int = 0  # how many times an idle elevator was sent to park (decision D61); not saved
 
     def output_rows(self) -> list[OutputRow]:
         """Returns the rows of output.csv, not rounded and not sorted: the writer does both.

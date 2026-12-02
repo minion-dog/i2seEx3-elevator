@@ -748,6 +748,9 @@ int alloc_set_config(Allocator *a, const SimConfig *cfg)
     memset(a->before_s, 0, sizeof(a->before_s));
     memset(a->before_flags, 0, sizeof(a->before_flags));
     memset(&a->explanation, 0, sizeof(a->explanation));
+    memset(a->recent, 0, sizeof(a->recent));
+    a->recent_count = 0;
+    a->recent_next = 0;
     a->trip_count = 0;
     a->passenger_kg = PASSENGER_KG;
     for (i = 0; i < a->config.elevator_count; i++)
@@ -755,6 +758,7 @@ int alloc_set_config(Allocator *a, const SimConfig *cfg)
         ElevatorState *state = &a->elevators[i];
 
         state->in_service = true;
+        state->park_to = NO_PARK;
         state->last.elevator = i;
         state->last.floor = a->config.elevators[i].initial_floor;   /* at time 0 it stands there, empty (contract) */
         state->last.has_persons = true;
@@ -791,6 +795,21 @@ int alloc_on_service(Allocator *a, int elevator, double time_s, bool in_service)
     catch_up(a, elevator, time_s);
     a->elevators[elevator].in_service = in_service;
     a->time_s = time_s;
+    return ALLOC_OK;
+}
+
+/* Says where an elevator that just went idle should wait (details in alloc.h). */
+int alloc_on_park(Allocator *a, int elevator, double time_s, int *floor_out)
+{
+    int code = check_message(a, elevator, time_s);
+
+    if (code != ALLOC_OK)
+    {
+        return code;
+    }
+    catch_up(a, elevator, time_s);
+    a->time_s = time_s;
+    *floor_out = alloc_park(a, elevator);
     return ALLOC_OK;
 }
 

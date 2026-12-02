@@ -160,10 +160,18 @@ enum
     SERVICE_TIME,
     SERVICE_FLAG
 };
+static const char *const PARK_KEYS[] = {"elevator_id", "time_s"};    /* `park` (ours, D61) */
+#define PARK_REPLY_EXTRA_BYTES 64       /* a `park` reply without its id: the keys, a floor, the newline */
+enum
+{
+    PARK_ELEVATOR,
+    PARK_TIME
+};
 static const char *const METHOD_KEYS[] = {"name"};
 static const char *const FROM_KEYS[] = {"from"};      /* the body of `predict` and of `explain` */
 static const char *const STATUS_WORDS[] = {"idle", "moving", "at_stop"};   /* by Tracked.status (model.h) */
-static const char *const METHOD_NAMES[] = {"nearest_elevator", "least_added_time"};    /* in AllocMethod order */
+static const char *const METHOD_NAMES[] = {"nearest_elevator", "least_added_time",
+                                           "least_added_time_parking"};    /* in AllocMethod order */
 
 /* Where one reply is written: the one writer that can never pass the end of its buffer. */
 typedef struct
@@ -766,6 +774,56 @@ static const char *on_service(Allocator *a, JsonReader *r, Reply *reply)
     return answer(reply, alloc_on_service(a, alloc_find_elevator(a, id), time_s, in_service), ACK_TEXT);
 }
 
+/* Handles `park` (ours, D61): where an elevator that just went idle should wait, or null to stay. */
+static const char *on_park(Allocator *a, JsonReader *r, Reply *reply)
+{
+    char id[LIMIT_ID_BYTES + 1] = "";
+    double time_s = 0.0;
+    unsigned seen = 0;
+    int floor = NO_PARK;
+    int field;
+    int code;
+
+    json_open(r, '{');
+    while ((field = next_field(r, PARK_KEYS, COUNT_OF(PARK_KEYS), &seen)) != NO_FIELD)
+    {
+        if (field == PARK_ELEVATOR)
+        {
+            read_id(r, id);
+        }
+        else
+        {
+            time_s = json_read_number(r, TIME_MIN_S, TIME_MAX_S);
+        }
+    }
+    need_keys(r, seen, COUNT_OF(PARK_KEYS));
+    if (r->error != NULL)
+    {
+        return r->error;
+    }
+    if (!has_room(reply, strlen(id) + PARK_REPLY_EXTRA_BYTES))
+    {
+        return WORDS_REPLY_TOO_LONG;
+    }
+    code = alloc_on_park(a, alloc_find_elevator(a, id), time_s, &floor);
+    if (code != ALLOC_OK)
+    {
+        return error_words(code);
+    }
+    put_text(reply, "{\"type\":\"park\",\"body\":{\"elevator_id\":\"");
+    put_text(reply, id);
+    if (floor == NO_PARK)
+    {
+        put_text(reply, "\",\"floor\":null}}");
+    }
+    else
+    {
+        put_whole(reply, "\",\"floor\":", floor);
+        put_text(reply, "}}");
+    }
+    return NULL;
+}
+
 /* Handles `state`: one state report of one elevator. */
 static const char *on_state(Allocator *a, JsonReader *r, Reply *reply)
 {
@@ -1063,9 +1121,9 @@ static const char *on_explain(Allocator *a, JsonReader *r, Reply *reply)
 /* The message types, and the handler of each in the same order. */
 typedef const char *(*Handler)(Allocator *a, JsonReader *r, Reply *reply);
 static const char *const MESSAGE_TYPES[] = {"config", "method",  "service", "state",
-                                            "request", "info",   "predict", "explain"};
+                                            "request", "info",   "predict", "explain", "park"};
 static const Handler HANDLERS[] = {on_config,  on_method, on_service, on_state,
-                                   on_request, on_info,   on_predict, on_explain};
+                                   on_request, on_info,   on_predict, on_explain, on_park};
 
 /* ------------------------------------------------------------------------- */
 /* PUBLIC                                                                    */

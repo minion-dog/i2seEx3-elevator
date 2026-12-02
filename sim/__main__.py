@@ -81,6 +81,8 @@ PUBLISHED_PAGE = REPO_ROOT / "docs" / "demo" / "index.html"  # the recorded copy
 NEAREST = "nearest_elevator"  # the simple method, and the default of `run` (as in M1)
 LEAST = "least_added_time"  # the best method (PLAN M2b)
 METHODS = (NEAREST, LEAST)  # every method, in the order of the tables: the baseline first
+PARKING = "least_added_time_parking"  # least added time, and idle elevators park where calls come from (D61)
+RUN_METHODS = (*METHODS, PARKING)  # every method `run` can ask for
 STANDIN = "standin"  # --allocator: build the C stand-in on this PC and start it
 TWIN = "twin"  # --allocator: start the Python twin as its own process
 LADDER = "ladder"  # the demo's allocator: the C stand-in if it proves itself, else the twin (D30)
@@ -326,7 +328,7 @@ def _command(words: list[str], started: float) -> int:
     one.add_argument("--scenario", default=None, help="a name of scenarios/ or a *.scenario.json file")
     one.add_argument("--config", type=Path, default=None, help="a class config file")
     one.add_argument("--requests", type=Path, default=None, help="a requests.csv file")
-    one.add_argument("--method", default=NEAREST, choices=METHODS, help="the method to ask for")
+    one.add_argument("--method", default=NEAREST, choices=RUN_METHODS, help="the method to ask for")
     one.add_argument("--allocator", default=STANDIN, help="standin, twin, tcp://HOST:PORT or serial:PORT")
     one.add_argument("--out", type=Path, default=None, help="the output folder")
     one.add_argument("--wire-log", action="store_true", help="also write session.jsonl")
