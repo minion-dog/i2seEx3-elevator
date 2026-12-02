@@ -27,7 +27,7 @@ The runs are one JSON block, `<script type="application/json" id="data">`, forma
 
 `recorded` is `{"date": "YYYY-MM-DD"}` for the recorded page; `run_info` is `out/run-info.json`, `comparison` is `out/comparison.json` (both may be `null`). `first` is the race the page opens on (office_morning, the scenario of look A, when the page holds it). `lobby` is resolved by the simulator's own rule (`generator.lobby_of`), so the page holds no rule of the building. Every `<`, `>` and `&` inside the block is written as a JSON escape, so a title with `</script>` cannot end it.
 
-`tour` is the script of the video (M5), `web/tour.json` when it is written, else `null`: a list of steps, each `{"at_s": seconds of real time from the start}` with any of `"scenario"`, `"speed"`, `"time_s"`, `"play"` (true or false), `"select"` (a request id, or null) and `"caption"` (`{"he": ..., "en": ...}`, or null). With `?tour=1` the page plays each step when its time has come, its parts in that order, and shows the caption in a line above the decision list; without it, or with no tour, that line is not there.
+`tour` is the script of the video (M5), `web/tour.json` when it is written, else `null`: a list of steps, each `{"at_s": seconds of real time from the start}` with any of `"scenario"`, `"speed"`, `"time_s"`, `"play"` (true or false), `"select"` (a request id, or null) and `"caption"` (`{"he": ..., "en": ...}`, or null). With `?tour=1` the page plays each step when its time has come, its parts in that order, and shows the caption in a bar at the bottom centre of the window, about 1.4 rem, at most two lines; the sheet leaves a strip for it, so it hides nothing of the race (the video is recorded at 1920x1080 and must read at 1280x720 too). Without `?tour=1`, or with no tour, there is no caption.
 
 The comparison does not change while the page plays, so `sim/page.py` writes its lines once into `<ul id="cmp">` (the building titles come from `scenarios/comparison_set.json`), and adds their texts to `texts`: `b_` + building, and `verdict_now`, the verdict sentence that names the best method.
 
@@ -55,9 +55,8 @@ Per frame the script only changes each elevator box's transform (and its arrow's
 | Family | Files | Licence |
 |---|---|---|
 | IBM Plex Sans Hebrew, 400 and 600 | `ibm-plex-sans-hebrew-{hebrew,latin}-{400,600}-normal.woff2`, unchanged from `@fontsource/ibm-plex-sans-hebrew` 5.3.0 | `fonts/OFL-IBM-Plex-Sans-Hebrew.txt` |
-| Playpen Sans Hebrew, 500 (the hand notes only) | `playpen-sans-hebrew-{hebrew,latin}-500-subset.woff2`: subsets of `@fontsource/playpen-sans-hebrew` 5.3.0 with the Hebrew letters, maqaf, geresh and gershayim, and a-z, 0-9, space and `. , - + % / : ( )`; layout features kern, mark, mkmk, ccmp, liga | `fonts/OFL-Playpen-Sans-Hebrew.txt` |
 
-The subsets were made once with the npm package `subset-font` 2 (`subsetFont(buffer, text, {targetFormat: "woff2", keepFeatures: [...]})`), outside the repo. A hand note with another letter falls back to IBM Plex Sans Hebrew. The arrow between two floors is an SVG symbol (`#to`), not a glyph: the Plex latin subset has no U+2192.
+It is the only family: the hand notes (the leader's stamp, the state words) use its 600 in orange. A hand font was used for them at first (Playpen Sans Hebrew); it was dropped because its ayin reads like a 3 ("בעצ3רה" for "בעצירה"), on the page and in the video. The arrow between two floors is an SVG symbol (`#to`), not a glyph: the Plex latin subset has no U+2192.
 
 ## Checks
 

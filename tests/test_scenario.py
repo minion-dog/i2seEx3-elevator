@@ -68,19 +68,32 @@ SET_SEEDS = (1, 2, 3, 4, 5)  # the seeds of the comparison set
 # of morning_up and afternoon_down), before Least added time existed; the lunch and mixed lists did not move.
 SET_SHA256 = "bf1112fed6197d6a413d3934adce171696fff05f2f586532af45c5d9df2e2fe2"
 WEAK_KG = 50.0  # TC-GEN-31: an elevator that carries less than one passenger of 80 kg
-BYHAND_ANSWERS = ("E1", "E2", "E1")  # who takes R1, R2, R3 (Nearest elevator; scenarios/README.md)
-BYHAND_TIMES = (  # (id, ASSIGN, PICKUP, DROPOFF) in seconds, as worked out in scenarios/README.md
-    ("R1", 1.0, 3.0, 18.0),
-    ("R2", 2.0, 4.0, 13.0),
-    ("R3", 6.5, 10.0, 18.0),
-)
-BYHAND_STOPS = (  # (elevator, floor, arrive, doors open, closing start, closed, off, on), seconds,
-    ("E1", 0, 1.0, 3.0, 4.0, 6.0, 0, 1),  # in the order the doors closed
-    ("E2", 3, 2.0, 4.0, 5.0, 7.0, 0, 1),
-    ("E1", 1, 8.0, 10.0, 11.0, 13.0, 0, 1),
-    ("E2", 0, 11.0, 13.0, 14.0, 16.0, 1, 0),
-    ("E1", 3, 16.0, 18.0, 20.0, 22.0, 2, 0),
-)
+BYHAND_ANSWERS = {  # who takes R1, R2, R3 with each method (scenarios/README.md, docs/07_BY_HAND.md)
+    NEAREST: ("E1", "E2", "E2"),
+    LEAST: ("E1", "E2", "E1"),
+}
+BYHAND_TIMES = {  # (id, ASSIGN, PICKUP, DROPOFF) in seconds, as worked out in scenarios/README.md
+    NEAREST: (("R1", 1.0, 3.0, 12.0), ("R2", 2.0, 4.0, 13.0), ("R3", 6.5, 21.0, 28.0)),
+    LEAST: (("R1", 1.0, 3.0, 18.0), ("R2", 2.0, 4.0, 13.0), ("R3", 6.5, 11.0, 18.0)),
+}
+BYHAND_STOPS = {  # (elevator, floor, arrive, doors open, closing start, closed, off, on), seconds,
+    NEAREST: (  # in the order the doors closed
+        ("E1", 0, 1.0, 3.0, 4.0, 6.0, 0, 1),
+        ("E2", 3, 2.0, 4.0, 5.0, 7.0, 0, 1),
+        ("E1", 3, 10.0, 12.0, 13.0, 15.0, 1, 0),
+        ("E2", 0, 11.0, 13.0, 14.0, 16.0, 1, 0),
+        ("E2", 2, 19.0, 21.0, 22.0, 24.0, 0, 1),
+        ("E2", 3, 26.0, 28.0, 29.0, 31.0, 1, 0),
+    ),
+    LEAST: (
+        ("E1", 0, 1.0, 3.0, 4.0, 6.0, 0, 1),
+        ("E2", 3, 2.0, 4.0, 5.0, 7.0, 0, 1),
+        ("E1", 2, 9.0, 11.0, 12.0, 14.0, 0, 1),
+        ("E2", 0, 11.0, 13.0, 14.0, 16.0, 1, 0),
+        ("E1", 3, 16.0, 18.0, 20.0, 22.0, 2, 0),
+    ),
+}
+BYHAND_END_S = {NEAREST: 31.0, LEAST: 22.0}  # the end of each run: the last doors closed, seconds
 
 
 def changed(base: dict[str, Any], **change: Any) -> dict[str, Any]:
@@ -189,8 +202,16 @@ def schema_validator() -> Any:
 
 def run_nearest(loaded: scenario.Scenario) -> Recording:
     """Runs a scenario through the engine with the twin's Nearest elevator; returns the recording."""
+    return run_method(loaded, NEAREST)
+
+
+def run_method(loaded: scenario.Scenario, method: str) -> Recording:
+    """Runs a scenario through the engine with the twin and one method; returns the recording.
+
+    loaded: the scenario. method: nearest_elevator or least_added_time.
+    """
     allocator = WireAllocator(CallableTransport(TwinAllocator().handle_line))
-    settings = scenario.run_settings(loaded, NEAREST)
+    settings = scenario.run_settings(loaded, method)
     recording = engine.run(loaded.config, loaded.requests, settings, allocator)
     allocator.close()
     return recording
@@ -436,20 +457,23 @@ def test_tc_gen_31_an_elevator_out_of_service_that_is_too_weak_is_refused_too(tm
 # ---------------------------------------------------------------------------
 
 
-def test_tc_gen_10_the_by_hand_scenario_gives_the_round_times_of_the_readme() -> None:
-    """TC-GEN-10: byhand_4_floors with Nearest elevator: R1 and R3 ride E1, R2 rides E2; every time is the
-    round number worked out by hand in scenarios/README.md, and so is every stop."""
+@pytest.mark.parametrize("method", [NEAREST, LEAST])
+def test_tc_gen_10_the_by_hand_scenario_gives_the_round_times_of_the_readme(method: str) -> None:
+    """TC-GEN-10: byhand_4_floors with each method: every time is the round number worked out by hand in
+    scenarios/README.md and docs/07_BY_HAND.md, and so is every stop. The methods differ at R3 (from
+    floor 2 up): Nearest elevator gives it E2, which stands 1 floor away but first takes R2 down; Least
+    added time gives it E1, which passes floor 2 on its way up."""
     loaded = scenario.load_scenario(SCENARIOS / "byhand_4_floors.scenario.json")
-    recording = run_nearest(loaded)
+    recording = run_method(loaded, method)
     found = [(p.id, p.t_req, p.pickup_s, p.dropoff_s) for p in recording.passengers]
-    assert found == list(BYHAND_TIMES)
-    assert tuple(p.elevator for p in recording.passengers) == BYHAND_ANSWERS
+    assert found == list(BYHAND_TIMES[method])
+    assert tuple(p.elevator for p in recording.passengers) == BYHAND_ANSWERS[method]
     stops = [
         (s.elevator, s.floor, s.arrive_s, s.open_s, s.closing_s, s.closed_s, s.off, s.on)
         for s in recording.stops
     ]
-    assert stops == list(BYHAND_STOPS)
-    assert recording.end_time_s == 22.0
+    assert stops == list(BYHAND_STOPS[method])
+    assert recording.end_time_s == BYHAND_END_S[method]
 
 
 def test_tc_gen_11_in_tower_overload_at_least_20_percent_meet_a_full_elevator() -> None:

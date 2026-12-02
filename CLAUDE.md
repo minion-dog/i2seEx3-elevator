@@ -75,7 +75,7 @@ def travel_time(distance_floors: float, v_max: float, accel: float) -> float:
 - For Maor, on Windows (double-click): `Run Demo.bat` (needs nothing installed but Python), `Setup.bat` once for the tests, then `Run Tests.bat`.
 - Linux twins: `./run_demo.sh`, `./setup.sh`, `./run_tests.sh` (`--quick` skips the slow tests and the planted bugs, `--no-save` only prints; `EX3_SANITIZE=1` builds the C code with the sanitizers; `EX3_OUT=DIR` is where a run writes when `--out` names no folder).
 - The simulator's command line (BUILD_SPEC §13):
-    - `python -m sim demo [--no-browser] [--out DIR]`: the demo set with both methods, then the race page `out/demo.html`
+    - `python -m sim demo [--no-browser] [--out DIR]`: the demo set with both methods, the comparison set (`out/comparison.json`), then the race page `out/demo.html`
     - `python -m sim run --scenario NAME --method nearest_elevator|least_added_time --allocator standin|twin|tcp://HOST:PORT|serial:PORT [--explain] [--wire-log] --out DIR` (the older `--config FILE --requests FILE` still works)
     - `python -m sim compare [--quick]`: both methods on the comparison set, `out/comparison.json`
     - `python -m sim generate ...`, `python -m sim replay ...`, `python -m sim page [--publish]`
