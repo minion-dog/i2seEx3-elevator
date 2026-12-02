@@ -18,6 +18,7 @@ What is done, what is next, and what was decided on the way. Newest entry first.
 | Stand-out: a chip-like CPU (RISC-V, doubles in software) | built, passing (entry 8) |
 | M4 Board-ready, first part | built and reviewed (entry 7); the run on a real board waits for Maor |
 | M5 Wrap-up (README, conclusion, by-hand sheet, final docs, video, slides) | built, reviewed, integrated (entry 9) |
+| On `main` | `74108c1`, 2 Dec 2026: M0 to M5 and the saved test report; CI green on Linux, Windows (3 paths), firmware (3 chips, images published on `firmware`) and RISC-V. The tag `handin-1` was not made: the build session could not push a tag |
 | What waits for Maor | the list at the end of entry 9 |
 
 Open for Maor at the end (never claimed before he did them): a real double-click of `Run Demo.bat` on his PC; his read of the Hebrew files; the by-hand sheet; the board; the 3 clicks for the live link; the defence questions with Noam.
