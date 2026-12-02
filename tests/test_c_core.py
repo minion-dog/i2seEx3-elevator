@@ -9,11 +9,18 @@ Run: python -m pytest tests/test_c_core.py
      EX3_SANITIZE=1 python -m pytest tests/test_c_core.py
 """
 
+import copy
 import json
 import re
+import struct
 import subprocess
 from pathlib import Path
 
+import test_parity  # the stream generator of check P6
+
+from allocator.twin import model
+from allocator.twin.protocol import TwinAllocator
+from sim.model import Trip
 from tools import c_build
 
 # ---------------------------------------------------------------------------
@@ -34,6 +41,11 @@ C_SOURCES = ("allocator/core/*.c", "allocator/core/*.h", "allocator/host/standin
 MATH_LIBS: tuple[str, ...] = (
     () if c_build.IS_WINDOWS else ("m",)
 )  # machine.c calls sqrt: libm with gcc and clang
+ADDED_ORDER_SOURCE = C_TESTS_DIR / "added_order.c"  # prints every added_s next to its two sums
+NUMBER_ORDER_STREAM = REPO_ROOT / "tests" / "vectors" / "streams" / "number_order.txt"  # README there
+ORDER_CASE = (52, 0)  # (request number, elevator index) of that stream where the two orders differ in bits
+ADDED_LINE = re.compile(r"^ADDED (\d+) (\d+) (\S+) (\S+) (\S+)$")  # a line of added_order.c
+CONTRADICTION_SEED = 5  # the contradiction stream of check P6 (tests/test_parity.py), also summed here
 DEFINITION_HEAD = re.compile(r"^[A-Za-z_].*\)$")  # the first line of a function definition, at column 0
 BRACE_ON_SAME_LINE = re.compile(r"^\s*(typedef\s+)?(enum|struct)\b[^;]*\{")  # not Allman (CLAUDE.md)
 
@@ -63,6 +75,68 @@ def run_c_test(name: str) -> str:
     assert done.returncode == 0, f"{name} (built with {built.compiler.name}) failed:\n{output}"
     assert " 0 failed" in output, f"{name} did not print its totals:\n{output}"
     return output
+
+
+def bits(value: float) -> bytes:
+    """Returns the 8 bytes of a double, so that two floats are compared bit for bit. value: the float."""
+    return struct.pack("<d", value)
+
+
+def added_rows(lines: list[str]) -> list[tuple[int, int, float, float, float]]:
+    """Runs allocator/tests/added_order.c on message lines and returns what it printed for each candidate
+    with room of each request: (request number, elevator index, explain's added_s, the sum in order of
+    number, the sum in list order). lines: the message lines, without newlines.
+    """
+    sources = [ADDED_ORDER_SOURCE, *sorted(CORE_DIR.glob("*.c"))]
+    built = c_build.build(sources, "added_order", include_dirs=[CORE_DIR], libs=MATH_LIBS)
+    done = subprocess.run(
+        [str(built.output)],
+        input="".join(text + "\n" for text in lines),
+        capture_output=True,
+        encoding="utf-8",
+        timeout=RUN_TIMEOUT_S,
+        check=False,
+    )
+    assert done.returncode == 0, f"added_order failed ({done.returncode}):\n{done.stdout}{done.stderr}"
+    rows: list[tuple[int, int, float, float, float]] = []
+    for text in done.stdout.splitlines():
+        found = ADDED_LINE.match(text)
+        assert found is not None, text
+        number = int(found.group(1))
+        e = int(found.group(2))
+        rows.append((number, e, float(found.group(3)), float(found.group(4)), float(found.group(5))))
+    return rows
+
+
+def twin_sums(saved: model.Allocator, e: int, body: dict[str, object]) -> tuple[float, float]:
+    """Returns the sum of added times of one candidate by the twin's own look-ahead, in order of number
+    and in list order (BUILD_SPEC 8.2), the oracle of TC-ALC-10 on the Python side.
+
+    saved: a copy of the twin's allocator just before the request; it is used up. e: the elevator's index.
+    body: the request's body (request_id, time_s, src, dst).
+    """
+    a = saved
+    time_s = float(str(body["time_s"]))
+    for k in range(len(a.elevators)):
+        model.catch_up(a, k, time_s)
+    rid = str(body["request_id"])
+    p = Trip(a.requests + 1, rid, rid, time_s, time_s, int(str(body["src"])), int(str(body["dst"])))
+    model.look_ahead(a, e, time_s)
+    before = [copy.copy(trip) for trip in a.scratch[: len(a.trips)]]
+    model.look_ahead(a, e, time_s, p)
+    terms: list[tuple[int, float]] = []
+    for k in range(len(a.trips)):
+        after_s = a.scratch[k].dropoff_s
+        before_s = before[k].dropoff_s
+        if a.trips[k].elevator == e and after_s is not None and before_s is not None:
+            terms.append((a.trips[k].trip.number, after_s - before_s))
+    in_list_order = 0.0
+    for _, change in terms:
+        in_list_order = in_list_order + change
+    in_number_order = 0.0
+    for _, change in sorted(terms):
+        in_number_order = in_number_order + change
+    return in_number_order, in_list_order
 
 
 # ---------------------------------------------------------------------------
@@ -153,3 +227,44 @@ def test_tc_alc_7_every_function_has_a_comment_and_braces_are_allman() -> None:
                     if not above.endswith("*/"):
                         problems.append(f"{where}: no comment above {line.strip()}")
     assert problems == [], "\n".join(problems)
+
+
+def test_tc_alc_10_added_times_are_summed_in_order_of_number() -> None:
+    """TC-ALC-10: BUILD_SPEC 8.2 and section 1 rule 7: `added` is a plain loop in order of `number`. On the
+    stored stream number_order.txt (one elevator, passengers of 120 kg, boarders moved to the end of the
+    list by departures) C's added_s equals the sum in order of number bit for bit for every candidate with
+    room, and at request 52 the sum in list order differs from it in the last bit: a slip to list order
+    fails here. The twin gives the same added_s bit for bit, and its own look-ahead gives the same two
+    sums. The contradiction stream of check P6 holds the first rule too."""
+    lines = NUMBER_ORDER_STREAM.read_text(encoding="utf-8").splitlines()
+    rows = added_rows(lines)
+    differ: list[tuple[int, int]] = []
+    for number, e, added, in_number_order, in_list_order in rows:
+        assert bits(added) == bits(in_number_order), (number, e, added, in_number_order)
+        if bits(in_list_order) != bits(in_number_order):
+            differ.append((number, e))
+    assert differ == [ORDER_CASE], differ
+    twin = TwinAllocator()
+    by_twin: list[tuple[int, int, float]] = []
+    for text in lines:
+        saved = copy.deepcopy(twin.a)
+        if json.loads(twin.handle_line(text))["type"] != "response":
+            continue
+        explanation = twin.a.explanation
+        for e, c in enumerate(explanation.candidates):
+            if c.candidate and c.has_room and c.added_s is not None:
+                by_twin.append((explanation.number, e, c.added_s))
+                if (explanation.number, e) == ORDER_CASE:
+                    in_number_order, in_list_order = twin_sums(saved, e, json.loads(text)["body"])
+                    assert bits(c.added_s) == bits(in_number_order)
+                    assert bits(in_list_order) != bits(in_number_order)
+    assert [(n, e, bits(x)) for n, e, x, _, _ in rows] == [(n, e, bits(x)) for n, e, x in by_twin]
+    contradiction_lines = [
+        line.decode("utf-8") for line in test_parity.contradiction_stream(CONTRADICTION_SEED)
+    ]
+    checked = 0
+    for number, e, added, in_number_order, _ in added_rows(contradiction_lines):
+        assert bits(added) == bits(in_number_order), (number, e, added, in_number_order)
+        checked += 1
+    print(len(rows), "candidates of number_order.txt and", checked, "of the contradiction stream summed")
+    assert checked >= 50

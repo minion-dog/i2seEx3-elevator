@@ -17,7 +17,8 @@ from typing import Any
 import helpers
 import pytest
 
-from sim import contract_io, engine, generator, metrics, scenario
+from allocator.twin.protocol import TwinAllocator
+from sim import contract_io, engine, generator, link, metrics, scenario
 from sim.recording import ElevatorInfo, PassengerRecord, Recording, StopRow
 
 # ---------------------------------------------------------------------------
@@ -29,6 +30,8 @@ SCENARIOS = REPO_ROOT / "scenarios"
 PRINTED = 0.0101  # times in the CSV files have 2 decimals: a difference of two of them is off by 0.01 s
 NEAREST = "nearest_elevator"
 BEST = "least_added_time"
+COMPARED_ROW = ("ariel_tower", "afternoon_down")  # TC-MET-12: the comparison-set row it recomputes
+COMPARED_SEEDS = 2  # TC-MET-12: the first this-many seeds of that row (a small set)
 ONE_PERSON = 1  # the hand-made elevators take one passenger, so a second one in line is left behind
 BOARDING_S = 1.0  # the hand-made passengers take 1 s through the door, in and out
 
@@ -395,3 +398,85 @@ def test_tc_met_9_a_real_run_gives_the_numbers_of_its_output_files(tmp_path: Pat
     assert found["end_time_s"] == pytest.approx(
         max(float(row["doors_closed_s"]) for row in stops), abs=PRINTED
     )
+
+
+def file_numbers(folder: Path) -> dict[str, float]:
+    """Returns the numbers of one saved run that compare() combines, computed from output.csv and
+    retries.csv alone (as TC-MET-9 does): mean, worst and 90th-percentile total time, mean waiting time,
+    seconds; left_behind (passengers) and retries (new requests). folder: where the run was saved."""
+    output = read_rows(folder / "output.csv")
+    retries = read_rows(folder / "retries.csv")
+    first_of = {row["new_id"]: row["first_id"] for row in retries}
+    asked: dict[str, float] = {}
+    picked: dict[str, float] = {}
+    dropped: dict[str, float] = {}
+    for row in output:
+        if row["event"] == "ASSIGN":
+            asked[row["request_id"]] = float(row["time_s"])
+        elif row["event"] == "PICKUP":
+            picked[row["request_id"]] = float(row["time_s"])
+        else:
+            dropped[row["request_id"]] = float(row["time_s"])
+    totals = sorted(dropped[key] - asked[first_of.get(key, key)] for key in dropped)
+    waits = [picked[key] - asked[first_of.get(key, key)] for key in picked]
+    return {
+        "mean_total_s": sum(totals) / len(totals),
+        "max_total_s": totals[-1],
+        "p90_total_s": totals[math.ceil(0.9 * len(totals)) - 1],
+        "mean_wait_s": sum(waits) / len(waits),
+        "left_behind": len({row["first_id"] for row in retries}),
+        "retries": len(retries),
+    }
+
+
+def test_tc_met_12_a_row_of_the_comparison_table_equals_the_one_recomputed_from_the_run_files(
+    tmp_path: Path,
+) -> None:
+    """TC-MET-12: a second way for compare(): the first COMPARED_SEEDS seeds of one row of the comparison
+    set, both methods, through the twin; the row of compare() equals the row recomputed from each run's
+    output.csv and retries.csv alone: the mean over the seeds of the mean total, mean waiting and 90th
+    percentile times, the worst passenger and the worst seed's mean, the sums of left_behind and
+    retries (times within the 2 decimals of the files), and best_not_worse from the recomputed means."""
+    chosen = []
+    for loaded in scenario.load_comparison_set():
+        assert loaded.traffic is not None
+        if (
+            loaded.building,
+            loaded.traffic.profile,
+        ) == COMPARED_ROW and loaded.traffic.seed <= COMPARED_SEEDS:
+            chosen.append(loaded)
+    assert len(chosen) == COMPARED_SEEDS
+    runs: list[metrics.RunResult] = []
+    again: dict[str, list[dict[str, float]]] = {NEAREST: [], BEST: []}
+    for loaded in chosen:
+        for method in (NEAREST, BEST):
+            allocator = link.WireAllocator(link.CallableTransport(TwinAllocator().handle_line))
+            recording = engine.run(
+                loaded.config, loaded.requests, scenario.run_settings(loaded, method), allocator
+            )
+            allocator.close()
+            folder = tmp_path / loaded.name / method
+            recording.save(folder)
+            runs.append(metrics.result_of(loaded, recording))
+            again[method].append(file_numbers(folder))
+    table = metrics.compare(runs, BEST)
+    assert len(table["rows"]) == 1
+    row = table["rows"][0]
+    assert (row["building"], row["profile"], row["seeds"]) == (*COMPARED_ROW, COMPARED_SEEDS)
+    for method in (NEAREST, BEST):
+        seeds = again[method]
+        means = [one["mean_total_s"] for one in seeds]
+        assert row["mean_total_s"][method] == pytest.approx(sum(means) / len(means), abs=PRINTED)
+        assert row["worst_mean_total_s"][method] == pytest.approx(max(means), abs=PRINTED)
+        worst = max(one["max_total_s"] for one in seeds)
+        assert row["max_total_s"][method] == pytest.approx(worst, abs=PRINTED)
+        p90 = sum(one["p90_total_s"] for one in seeds) / len(seeds)
+        assert row["p90_total_s"][method] == pytest.approx(p90, abs=PRINTED)
+        wait = sum(one["mean_wait_s"] for one in seeds) / len(seeds)
+        assert row["mean_wait_s"][method] == pytest.approx(wait, abs=PRINTED)
+        assert row["left_behind"][method] == sum(int(one["left_behind"]) for one in seeds)
+        assert row["retries"][method] == sum(int(one["retries"]) for one in seeds)
+    lat = sum(one["mean_total_s"] for one in again[BEST])
+    nearest = sum(one["mean_total_s"] for one in again[NEAREST])
+    assert abs(lat - nearest) > COMPARED_SEEDS * PRINTED  # the verdict below is not decided by rounding
+    assert row["best_not_worse"] == (lat < nearest)

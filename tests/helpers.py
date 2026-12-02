@@ -20,10 +20,11 @@ from typing import Any
 import pytest
 
 from allocator.twin.protocol import TwinAllocator
-from sim import contract_io, engine
+from sim import contract_io, engine, link
 from sim.elevator_machine import ElevatorMachine
 from sim.link import CallableTransport, WireAllocator
 from sim.model import ASSIGN, DROPOFF, PICKUP, ElevatorModel, Request, SimConfig, StateReport, Trip
+from tools import c_build
 
 # ---------------------------------------------------------------------------
 # CONSTANTS
@@ -47,6 +48,8 @@ BOARDING_MIN_S = 0.3  # the shortest time through the door, seconds
 SKIP_SHARE = 0.3  # with skip_floors, each elevator after the second also skips floors this often
 LOBBY_SHARE = 0.4  # this share of random requests starts at the lowest floor, so that lines form there
 TICKS_PER_SECOND = 100  # request times are whole hundredths of a second: 2 decimals, as in requests.csv
+REAL_STANDIN = "standin"  # real_allocator(): the C stand-in answers, built on this PC
+REAL_TWIN = "twin"  # real_allocator(): the Python twin answers, as its own process (no C compiler here)
 
 # ---------------------------------------------------------------------------
 # PUBLIC: scripted allocators
@@ -458,6 +461,26 @@ def run_twin(
     return worlds[0], twin
 
 
+def real_allocator() -> str:
+    """Returns which allocator a test runs through the wire: REAL_STANDIN when this PC has a C compiler
+    (the C stand-in, as on Maor's PC), else REAL_TWIN (the Python twin, as the demo ladder does).
+    Also the word that `python -m sim run --allocator` takes for it."""
+    if len(c_build.find_compilers()) > 0:
+        return REAL_STANDIN
+    return REAL_TWIN
+
+
+def launch_real_allocator(mode: str = link.TCP) -> link.AllocatorProcess:
+    """Starts the allocator that real_allocator() names, as its own process, and returns it.
+
+    mode: link.TCP or link.STDIO. Use it in a `with` block; it must end with exit code 0.
+    Raises c_build.BuildError when the C code does not build, link.LinkError when it does not start.
+    """
+    if real_allocator() == REAL_STANDIN:
+        return link.launch_standin(mode)
+    return link.launch_twin(mode)
+
+
 def forecast_of(prediction: object, number: int) -> dict[str, Any]:
     """Returns the row of one trip in a `prediction` body. prediction: the body. number: the trip's number.
 
@@ -522,7 +545,7 @@ def _check_output_rows(
             dropoffs_of[first_of[request_id]] += 1
     assert all(count == 1 for count in dropoffs_of.values()), "a passenger without exactly one DROPOFF"
     facts.requests = len(rows_of)
-    facts.dropoffs = len(requests)
+    facts.dropoffs = len([row for row in output if row["event"] == DROPOFF])  # the rows, not the requests
     facts.retries = len(retries)
 
 

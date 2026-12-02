@@ -346,7 +346,7 @@ def test_tc_net_16_wire_allocator_sends_the_messages_of_the_spec() -> None:
     assert bodies[2] == {"elevator_id": "E2", "time_s": 0.0, "in_service": False}
     assert contract_io.body_to_state(bodies[3]) == state
     assert contract_io.body_to_request(bodies[4]) == Request("R1", 6.6000000000000005, 0, 7)  # not rounded
-    assert bodies[5] == {} and bodies[6] == {}
+    assert bodies[5] == {"from": 0} and bodies[6] == {}  # explain asks for its first page (D49)
     assert allocator.refused == []
 
 
@@ -748,3 +748,35 @@ def test_tc_net_33_the_stand_in_links_the_math_library() -> None:
         finally:
             monkeypatch.undo()
     assert built != [], "no compiler of this PC built the stand-in"
+
+
+def test_tc_net_34_explain_reads_every_page() -> None:
+    """TC-NET-34: explain asks {"from": 0}, then {"from": next} until `next` is null (D49), and returns one
+    body with the candidates of every page in order and `next` null; an endless explanation is stopped."""
+    asked: list[dict[str, Any]] = []
+    first = [{"elevator_id": f"E{n}"} for n in range(1, 9)]
+    second = [{"elevator_id": "E9"}]
+
+    def pages(line: str) -> str:
+        """Answers `explain` with two pages: 8 candidates, then 1."""
+        body = json.loads(line)["body"]
+        asked.append(body)
+        part = {"number": 3, "method": "least_added_time", "chosen": "E9", "candidates": first, "next": 8}
+        if body["from"] == 8:
+            part = {**part, "candidates": second, "next": None}
+        return json.dumps({"type": "explanation", "body": part})
+
+    allocator = link.WireAllocator(link.CallableTransport(pages))
+    explained = allocator.explain()
+    assert asked == [{"from": 0}, {"from": 8}]
+    assert explained == {
+        "number": 3,
+        "method": "least_added_time",
+        "chosen": "E9",
+        "candidates": first + second,
+        "next": None,
+    }
+    one_more = '{"type":"explanation","body":{"number":1,"candidates":[],"next":1}}'
+    endless = link.WireAllocator(link.CallableTransport(always(one_more)))
+    with pytest.raises(link.LinkError, match="pages"):
+        endless.explain()

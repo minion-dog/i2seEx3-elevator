@@ -346,7 +346,7 @@ look_ahead(e, now, extra=None):                  # the copy that cost, predict a
 ```
 
 - Passenger weight in the allocator (D47): 80 until a state report with `persons` above 0 and a `load_kg` measures it; then the latest measured `load_kg / persons`, for every elevator, lighter or heavier, until the next `config`. Before the first measurement the allocator cannot know another weight: the contract's config carries none.
-- Counters, all returned by `info` and `predict`: `contradictions` (0 at every std), `early_replays` (0 at std 0), `play_overruns` (0 always), `events` and `visits` of the last request (work done, the same on PC and chip; counted from M2b with check P9, 0 until then).
+- Counters, all returned by `info` and `predict`: `contradictions` (0 at every std), `early_replays` (0 at std 0), `play_overruns` (0 whenever `contradictions` is 0, D52), `events` and `visits` of the last request (work done, the same on PC and chip; counted from M2b with check P9, 0 until then).
 - `machine.c` holds the whole machine, because the copy needs it. What does not exist is a second way of ending a stop.
 
 ## 8. The allocator: interface, methods, messages
@@ -369,7 +369,7 @@ Candidates of a request: elevators that serve `src` and `dst` and are in service
     - Room: `own = after.dropoff[new] - t_req`. `added` = the sum, with its sign, of `after.dropoff[k] - before.dropoff[k]` over the passengers who arrive in both, added in order of `number`. `cost = own + added`.
     - Choice among elevators with room: the lowest cost; costs within `TIE_BAND_S` of the lowest count as equal; then the earliest pickup of the new passenger, pickups within `TIE_BAND_S` of the earliest count as equal; then the first in the config.
     - No elevator has room: the fewest newly left behind; then the earliest `arrival_s` of the new passenger (within `TIE_BAND_S`); then the first in the config.
-    - A copy that hit `MAX_PLAY_EVENTS` counts as an elevator with no room and `new_left` = a very large number.
+    - A copy that hit `MAX_PLAY_EVENTS`, or met a rule it cannot follow (a leg with no stop at its target, which only a contradiction can cause), counts as an elevator with no room and `new_left` = a very large number; both add 1 to `play_overruns` (D52).
 - After the choice: `assign(e, p, t)` in the tracked model. The numbers of every candidate are stored for `explain`.
 
 ### 8.3 Messages (PLAN I1): one JSON object per line, `{"type": ..., "body": ...}`, UTF-8, ended by `\n`, lock-step

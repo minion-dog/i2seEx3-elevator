@@ -1,8 +1,9 @@
 """Links the simulator to an allocator: one JSON line out, one JSON line back (PLAN I1 and I5).
 
-A Transport moves whole lines: over TCP, through the pipes of a child process, or straight into a
-Python function (for fast tests). WireAllocator turns the engine's calls into the messages of
-BUILD_SPEC section 8.3 and reads the replies; it is what sim/engine.py gets as its allocator.
+A Transport moves whole lines: over TCP, over a serial port (the board's USB cable; needs pyserial),
+through the pipes of a child process, or straight into a Python function (for fast tests).
+WireAllocator turns the engine's calls into the messages of BUILD_SPEC section 8.3 and reads the replies;
+it is what sim/engine.py gets as its allocator.
 The bodies of the class's own messages come from sim/contract_io.py (decision D4).
 launch_standin() builds the allocator's C code for this PC, starts it as its own process and ends it
 again on close; launch_twin() starts the Python twin (python -m allocator.twin) the same way, so the
@@ -13,6 +14,7 @@ replies by the rules of check P6 (BUILD_SPEC 8.3 and 11).
 Not run on its own. Its tests: python -m pytest tests/test_link.py
 """
 
+import importlib
 import json
 import queue
 import re
@@ -53,6 +55,10 @@ MAX_PORT = 65535  # the largest TCP port number
 CHUNK_BYTES = 4096  # how many bytes are read from a socket at once
 MAX_LINE_BYTES = 1 << 20  # a reply longer than this is not a reply: the read gives up
 MAX_PREDICT_PAGES = 128  # 512 open trips need 64 pages of 8 (D45); more than twice that never ends
+MAX_EXPLAIN_PAGES = 16  # 16 candidates need 2 pages of 8 (D49); even one per page needs no more than 16
+SERIAL_PREFIX = "serial:"  # how a serial port is named on the command line: serial:COM3, serial:/dev/ttyUSB0
+SERIAL_BAUD = 115200  # bits per second on the board's USB cable; the firmware of M4 uses the same
+SERIAL_POLL_S = 0.05  # one read of the serial port waits at most this long, in seconds
 SHOWN_CHARS = 80  # how much of a bad reply an error message shows
 SENT = "sent"  # direction of a wire-log row: simulator to allocator
 RECEIVED = "received"  # direction of a wire-log row: allocator to simulator
@@ -203,6 +209,65 @@ class CallableTransport:
         self.closed = True
 
 
+class SerialTransport:
+    """Lines over a serial port: the board on its USB cable (PLAN I5). It needs the pyserial package,
+    which only the board's tools install; the demo never opens a serial port.
+
+    port: the open pyserial port. received: bytes not handed out yet.
+    """
+
+    def __init__(self, port_name: str, baud: int = SERIAL_BAUD) -> None:
+        """Opens a serial port. port_name: for example COM3 or /dev/ttyUSB0. baud: bits per second.
+        Raises LinkError when pyserial is missing or the port cannot be opened."""
+        try:
+            serial = importlib.import_module("serial")
+        except ImportError:
+            raise LinkError("a serial port needs the pyserial package (pip install pyserial)") from None
+        try:
+            self.port: Any = serial.Serial(port_name, baudrate=baud, timeout=SERIAL_POLL_S)
+        except (OSError, ValueError) as error:
+            raise LinkError(f"the serial port {port_name} cannot be opened ({error})") from error
+        self.received: bytes = b""
+
+    def send_line(self, text: str) -> None:
+        """Sends one line. text: the line, without its newline. Raises LinkError on a broken port."""
+        try:
+            self.port.write(text.encode("utf-8") + b"\n")
+            self.port.flush()
+        except (OSError, ValueError) as error:
+            raise LinkError(f"the serial port is closed or broken ({error})") from error
+
+    def read_line(self, timeout_s: float) -> str:
+        """Returns the next line, without its newline. timeout_s: the longest wait in all, in seconds.
+        Raises LinkTimeout after that time, LinkError on a broken port or an endless line."""
+        deadline = time.monotonic() + timeout_s
+        while b"\n" not in self.received:
+            if time.monotonic() >= deadline:
+                raise LinkTimeout(_no_answer(timeout_s))
+            try:
+                self.received += self.port.read(CHUNK_BYTES)
+            except (OSError, ValueError) as error:
+                raise LinkError(f"the serial port is closed or broken ({error})") from error
+            if len(self.received) > MAX_LINE_BYTES:
+                raise LinkError(f"the allocator sent more than {MAX_LINE_BYTES} bytes without a line end")
+        line, _, self.received = self.received.partition(b"\n")
+        return _to_text(line)
+
+    def close(self) -> None:
+        """Closes the port; safe to call twice."""
+        self.port.close()
+
+
+def parse_serial_address(text: str) -> str:
+    """Returns the port name of a serial address. text: "serial:PORT". Raises LinkError for any other text."""
+    name = text.removeprefix(SERIAL_PREFIX)
+    if not text.startswith(SERIAL_PREFIX) or name.strip() == "":
+        raise LinkError(
+            f'a serial port must be written as serial:PORT, for example serial:COM3; found "{text}"'
+        )
+    return name
+
+
 def parse_tcp_address(text: str) -> tuple[str, int]:
     """Returns (host, port) of an allocator's address. text: "tcp://HOST:PORT".
     Raises LinkError for any other text."""
@@ -268,8 +333,25 @@ class WireAllocator:
         return elevator_id
 
     def explain(self) -> object | None:
-        """Returns the numbers behind the last answer, or None when the allocator cannot explain."""
-        return self._may("explain", {}, "explanation")
+        """Returns the numbers behind the last answer, with the candidates of every page in one body, or
+        None when the allocator cannot explain. The pages of D49: {"from": 0}, then {"from": next} until
+        `next` is null. Raises LinkError when a later page is refused or the pages never end."""
+        whole = self._may("explain", {"from": 0}, "explanation")
+        if whole is None:
+            return None
+        candidates = list(whole.get("candidates", []))
+        following = whole.get("next")
+        pages = 1
+        while following is not None:
+            if pages >= MAX_EXPLAIN_PAGES:
+                raise LinkError(f"its explanation has more than {MAX_EXPLAIN_PAGES} pages")
+            page = self._must("explain", {"from": following}, "explanation")
+            candidates.extend(page.get("candidates", []))
+            following = page.get("next")
+            pages += 1
+        whole["candidates"] = candidates
+        whole["next"] = None
+        return whole
 
     def predict(self) -> object | None:
         """Returns the allocator's forecast with the trips of every page, or None when it has none."""

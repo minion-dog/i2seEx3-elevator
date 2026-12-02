@@ -51,7 +51,7 @@ Within a kind, every trip (src, dst) that an elevator in service connects is equ
 | Scenario | Building | Requests | What it shows |
 |---|---|---|---|
 | `byhand_4_floors` | `byhand_4_floors` | 3, stored | The by-hand sheet: every time is a round number (below) |
-| `video_4_floors` | `video_4_floors` | 12 in 86 s, stored | The video: four single trips, then 7 people at the lobby within 2.4 s for elevators of 6: one is left behind and asks again |
+| `video_4_floors` | `video_4_floors` | 12 in 86 s, stored | The video: four single trips, then 7 people at the lobby within 2.4 s for elevators of 6. With Nearest elevator all 7 go to one elevator: one is left behind and asks again. Least added time spreads them over both elevators, so nobody is left behind (`tests/test_scenario.py`, TC-GEN-37) |
 | `check_7_floors` | `check_7_floors` | 25 in 138 s, stored | A check by eye. Made once by the generator: profile `mixed`, 25 requests, mean gap 8 s, entry share 0.85, seed 7 (`tests/test_generator.py` makes it again and compares) |
 | `office_morning` | `ariel_tower` | 200, `morning_up` | Morning rush |
 | `office_lunch` | `ariel_tower` | 200, `lunch` | Lunch break |

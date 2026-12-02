@@ -46,6 +46,7 @@ DEMO_SET = (  # the demo set of BUILD_SPEC section 9
     "tower_overload",
 )
 NEAREST = "nearest_elevator"  # the method that exists before Least added time
+LEAST = "least_added_time"  # the best method (PLAN M2b)
 OVERLOAD_SHARE = 0.20  # tower_overload: at least this share of passengers meets a full elevator (PLAN M2b)
 RARELY_FULL_SHARE = 0.05  # office scenarios: at most this share of passengers meets a full elevator
 BUSY_SHARE = 0.5  # office scenarios: some elevator is busy (not idle) at least this share of the run
@@ -491,3 +492,24 @@ def test_tc_gen_13_the_small_scenarios_have_their_size_and_move_both_elevators()
         for elevator in recording.elevators:
             carried = [stop for stop in recording.stops if stop.elevator == elevator.id and stop.on > 0]
             assert len(carried) > 0, (loaded.name, elevator.id)
+
+
+def test_tc_gen_37_the_video_scenario_leaves_one_behind_with_nearest_and_none_with_least_added_time() -> None:
+    """TC-GEN-37: video_4_floors does what scenarios/README.md and its title say, with both methods of
+    the demo: Nearest elevator sends the 7 lobby passengers (R5 to R11) to one elevator of 6, so exactly
+    one is left behind, asks again and still arrives; Least added time spreads the same 7 over both
+    elevators, so nobody is left behind. Every passenger arrives with both methods."""
+    loaded = scenario.load_scenario(SCENARIOS / "video_4_floors.scenario.json")
+    assert "Nearest" in loaded.title["en"]
+    lobby = [f"R{number}" for number in range(5, 12)]
+    nearest = run_nearest(loaded)
+    left = [p.first_id for p in nearest.passengers if p.left_s is not None]
+    assert len(left) == 1 and left[0] in lobby, left
+    assert len([p for p in nearest.passengers if p.id != p.first_id]) == 1
+    allocator = WireAllocator(CallableTransport(TwinAllocator().handle_line))
+    best = engine.run(loaded.config, loaded.requests, scenario.run_settings(loaded, LEAST), allocator)
+    allocator.close()
+    assert [p.id for p in best.passengers if p.left_s is not None] == []
+    assert len({p.elevator for p in best.passengers if p.id in lobby}) == 2
+    for recording in (nearest, best):
+        assert len([p for p in recording.passengers if p.dropoff_s is not None]) == len(loaded.requests)

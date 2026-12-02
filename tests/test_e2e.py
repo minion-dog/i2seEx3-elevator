@@ -28,8 +28,8 @@ from typing import Any
 import helpers
 import pytest
 
-from sim import contract_io, engine, link, recording
-from sim.__main__ import DEMO_NAME, DEMO_REQUESTS, RUN_INFO_FILE, RUN_LOG_FILE, STREAMS_DIR, main
+from sim import contract_io, engine, link, recording, scenario
+from sim.__main__ import DEMO_SET, RUN_INFO_FILE, RUN_LOG_FILE, STREAMS_DIR, main
 from sim.model import Request, SimConfig
 
 # ---------------------------------------------------------------------------
@@ -38,6 +38,15 @@ from sim.model import Request, SimConfig
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 NEAREST = "nearest_elevator"  # the method of M1
+LEAST = "least_added_time"  # the best method (M2b)
+EXAMPLE_REQUESTS = (  # a small fixed list on the example building; R1 is the contract's own example request
+    Request("R1", 3.1, 0, 7),
+    Request("R2", 9.85, 0, 12),
+    Request("R3", 14.0, 5, -2),
+    Request("R4", 20.5, 15, 0),
+    Request("R5", 26.0, 0, 18),
+    Request("R6", 31.0, -1, 3),
+)
 RUN_FILES = (recording.OUTPUT_FILE, recording.STOPS_FILE, recording.RETRIES_FILE, recording.RECORDING_FILE)
 EXAMPLE_OUTPUT = (  # the contract's own example, CONTRACT.md section 12
     "request_id,time_s,src,dst,elevator_id,event,floor\n"
@@ -123,8 +132,16 @@ def scripted(answer: Callable[[dict[str, Any]], str | None]) -> link.WireAllocat
     return link.WireAllocator(link.CallableTransport(handle))
 
 
+@pytest.fixture(autouse=True)
+def own_out(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Points EX3_OUT at a folder of this test, so that no command of these tests (in this process or
+    started by sim_command) writes into the project's out/ when --out names no folder (D48)."""
+    monkeypatch.setenv("EX3_OUT", str(tmp_path_factory.mktemp("ex3_out")))
+
+
 def sim_command(arguments: list[str]) -> "subprocess.CompletedProcess[str]":
     """Runs `python -m sim` with arguments, from the project folder, and returns what it printed.
+    EX3_OUT comes from the fixture own_out.
 
     arguments: the words after `python -m sim`.
     """
@@ -246,7 +263,7 @@ def test_tc_e2e_4_stdio_and_tcp_write_the_same_bytes(tmp_path: Path, which: str)
     """TC-E2E-4: the same run over --stdio and over TCP gives byte-identical files; the rules hold in them."""
     if which == "example":
         config = helpers.example_config(boarding_std_s=None)  # the example's own boarding std, 0.3 and 0.2
-        requests = list(DEMO_REQUESTS)
+        requests = list(EXAMPLE_REQUESTS)
     else:
         config, requests = helpers.random_scenario(
             7 if which == "random" else 101,
@@ -348,23 +365,37 @@ def test_tc_e2e_8_an_allocator_that_never_answers_ends_the_run(tmp_path: Path) -
 # ---------------------------------------------------------------------------
 
 
+def demo_scenario(name: str) -> scenario.Scenario:
+    """Returns one scenario of the demo set, loaded from scenarios/. name: its name."""
+    return scenario.load_scenario(REPO_ROOT / "scenarios" / f"{name}{scenario.SCENARIO_SUFFIX}")
+
+
 def test_tc_e2e_9_demo_command_runs_and_names_its_allocator(tmp_path: Path) -> None:
-    """TC-E2E-9: `python -m sim demo --no-browser`: exit code 0, a result table, the files, run-info.json."""
+    """TC-E2E-9: `python -m sim demo --no-browser` with the C stand-in: exit code 0; for every scenario of
+    the demo set and both methods the four files, which pass the rules of the output files (PLAN M1, P4);
+    run-info.json names the allocator, why, and all the runs; one table per scenario on the console."""
     done = sim_command(["demo", "--no-browser", "--out", str(tmp_path)])
     assert done.returncode == 0, done.stdout + done.stderr
     assert "Traceback" not in done.stdout + done.stderr
-    assert table_row(done.stdout, "request") == ["request", "elevator", "pickup", "drop-off", "total"]
-    for request in DEMO_REQUESTS:
-        cells = table_row(done.stdout, request.request_id)
-        assert len(cells) == 5 and cells[1] in ("E1", "E2")
-        assert float(cells[4]) == pytest.approx(float(cells[3]) - request.time_s, abs=0.011)
-    folder = tmp_path / DEMO_NAME / NEAREST
-    for name in RUN_FILES:
-        assert (folder / name).stat().st_size > 0, name
-    config = contract_io.load_config(REPO_ROOT / "contract" / "example.config.json")
-    facts = helpers.check_run_files(folder, config, list(DEMO_REQUESTS))
-    assert facts.dropoffs == len(DEMO_REQUESTS)
     info = json.loads((tmp_path / RUN_INFO_FILE).read_text(encoding="utf-8"))
+    runs: list[dict[str, str]] = []
+    for name in DEMO_SET:
+        loaded = demo_scenario(name)
+        assert sum(line.startswith(f"{name}: ") for line in done.stdout.splitlines()) == 1, done.stdout
+        for method in (NEAREST, LEAST):
+            folder = tmp_path / name / method
+            runs.append({"scenario": name, "method": method, "folder": f"{name}/{method}"})
+            facts = helpers.check_run_files(
+                folder, loaded.config, loaded.requests, loaded.passenger_weight_kg
+            )
+            assert facts.requests >= len(loaded.requests)
+            saved = json.loads((folder / recording.RECORDING_FILE).read_text(encoding="utf-8"))
+            assert saved["allocator"]["kind"] == "c_standin"
+            assert saved["allocator"]["why"] == info["allocator"]["why"]
+            assert saved["scenario"]["name"] == name and saved["method"] == method
+            assert saved["metrics"]["passengers"] == len(loaded.requests)
+            assert all(p["explain"]["chosen"] == p["elevator"] for p in saved["passengers"])
+    assert info["runs"] == runs
     assert info["command"] == "demo"
     assert info["python"]["version"] == platform.python_version()
     assert info["allocator"]["kind"] == "c_standin"
@@ -376,10 +407,6 @@ def test_tc_e2e_9_demo_command_runs_and_names_its_allocator(tmp_path: Path) -> N
     )
     assert info["allocator"]["why"] in done.stdout  # the console says it too
     assert info["build_s"] >= 0.0 and info["seconds"] > 0.0
-    assert info["runs"] == [{"scenario": DEMO_NAME, "method": NEAREST, "folder": f"{DEMO_NAME}/{NEAREST}"}]
-    saved = json.loads((folder / recording.RECORDING_FILE).read_text(encoding="utf-8"))
-    assert saved["allocator"]["kind"] == "c_standin" and saved["allocator"]["why"] == info["allocator"]["why"]
-    assert saved["scenario"]["name"] == DEMO_NAME and saved["method"] == NEAREST
     assert not (tmp_path / RUN_LOG_FILE).exists()
 
 
@@ -447,7 +474,7 @@ def test_tc_e2e_12_a_failed_command_prints_three_plain_lines(tmp_path: Path) -> 
     cases: list[tuple[str, list[str], str]] = [
         ("missing", ["run", *missing, "--allocator", "standin"], "no_such.config.json"),
         ("rows", ["run", *scenario[:2], "--requests", str(broken_rows), "--allocator", "standin"], "line 2"),
-        ("method", ["run", *scenario, "--allocator", "standin", "--method", "least_added_time"], "method"),
+        ("method", ["run", *scenario, "--allocator", "standin", "--method", "fastest_guess"], "method"),
         ("nobody", ["run", *scenario, "--allocator", nobody], "no allocator answers at 127.0.0.1"),
         ("pigeon", ["run", *scenario, "--allocator", "pigeon"], '"pigeon"'),
     ]
@@ -562,6 +589,7 @@ def seeded_requests(seed: int, count: int) -> list[Request]:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.slow
 def test_tc_e2e_15_demo_without_a_compiler_is_answered_by_the_twin(tmp_path: Path) -> None:
     """TC-E2E-15: with no C compiler (EX3_CC=none) `python -m sim demo --no-browser` still exits 0; the twin
     answered as its own process, and run-info.json and the console say so in one plain sentence."""
@@ -574,11 +602,13 @@ def test_tc_e2e_15_demo_without_a_compiler_is_answered_by_the_twin(tmp_path: Pat
     assert info["allocator"]["info"]["build"] == "twin"
     assert info["compiler"] is None and info["build_s"] is None
     assert info["allocator"]["why"] in done.stdout
-    folder = tmp_path / DEMO_NAME / NEAREST
-    config = contract_io.load_config(REPO_ROOT / "contract" / "example.config.json")
-    assert helpers.check_run_files(folder, config, list(DEMO_REQUESTS)).dropoffs == len(DEMO_REQUESTS)
-    saved = json.loads((folder / recording.RECORDING_FILE).read_text(encoding="utf-8"))
-    assert saved["allocator"]["kind"] == "twin" and saved["allocator"]["why"] == info["allocator"]["why"]
+    loaded = demo_scenario(DEMO_SET[0])
+    for method in (NEAREST, LEAST):
+        folder = tmp_path / DEMO_SET[0] / method
+        facts = helpers.check_run_files(folder, loaded.config, loaded.requests)
+        assert facts.dropoffs == len(loaded.requests)
+        saved = json.loads((folder / recording.RECORDING_FILE).read_text(encoding="utf-8"))
+        assert saved["allocator"]["kind"] == "twin" and saved["allocator"]["why"] == info["allocator"]["why"]
 
 
 def test_tc_e2e_16_a_stand_in_with_one_wrong_reply_is_rejected(
@@ -707,3 +737,16 @@ def test_tc_e2e_20_the_stored_sessions_are_what_the_twin_records_and_c_answers(t
     assert total <= MOST_STORED_LINES
     small = [json.loads(sent) for sent, _ in link.read_session(STREAMS_DIR / "small_elevators.jsonl")]
     assert any("~" in item["body"].get("request_id", "") for item in small)  # somebody was left behind
+
+
+def test_tc_e2e_21_a_failing_command_of_these_tests_never_writes_into_the_projects_out() -> None:
+    """TC-E2E-21: every `python -m sim` these tests start (sim_command) has EX3_OUT pointed outside the
+    project's out/ (D48), so a command that fails writes its run-log.txt there, never over the
+    out/run-log.txt that the starters tell Maor to send."""
+    done = sim_command(["fly"])
+    assert done.returncode == 1, done.stdout + done.stderr
+    details = done.stdout.splitlines()[-1]
+    assert details.startswith("Details: "), done.stdout
+    written = Path(details.removeprefix("Details: ")).resolve()
+    assert written.is_file(), written
+    assert (REPO_ROOT / "out").resolve() not in written.parents, written

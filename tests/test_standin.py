@@ -677,40 +677,25 @@ class ExplainingStandin(test_lat.ExplainingTwin, StandinLines):
         self.standin = standin
 
 
-@pytest.mark.parametrize("kind", ["example", "zero_doors", "skipping"])
+@pytest.mark.parametrize("kind", test_lat.P3_KINDS)
 def test_tc_net_46_every_cost_of_the_c_core_equals_a_replay(standin_binary: Path, kind: str) -> None:
-    """TC-NET-46: check P3 with the C core choosing (TC-LAT-13 on the stand-in): std 0, nobody left behind;
-    for every request i and candidate e, explain's cost equals (D1[i] - t_i) plus the sum over earlier
-    passengers of (D1[k] - D0[k]), the simulation of requests 1 to i-1 (D0) and the same with request i
-    forced onto e (D1); explain's pickup is D1's; the answer is the winner by the tie rules on these
-    numbers. The same three buildings and seeded requests as TC-LAT-13."""
+    """TC-NET-46: check P3 with the C core choosing (TC-LAT-13 on the stand-in, by test_lat.check_p3): std 0,
+    nobody left behind; for every request i, explain lists exactly the elevators that stop at both floors,
+    in config order; for each, its own_s, added_s and pickup_s equal a replay of the simulator (requests 1
+    to i-1, then the same with request i forced onto it), its cost_s is own_s + added_s, and the answer is
+    the winner by the tie rules on the replayed numbers. The same five buildings and request lists as
+    TC-LAT-13; in the first four every elevator wins at least once."""
     config = test_lat.p3_building(kind)
-    requests = test_lat.seeded_requests(config, 3, test_lat.P3_REQUESTS, test_lat.P3_GAPS_S)
+    requests = test_lat.p3_requests(config, kind)
     with running(standin_binary, "stdio") as standin:
         recording, explaining = test_lat.run(config, requests, twin=ExplainingStandin(standin))
         assert standin.ask_json(INFO_LINE)["body"]["build"] == "pc"  # the C core answered, not the twin
     assert all(p.left_s is None for p in recording.passengers)
-    answers = [p.elevator for p in recording.passengers]
-    several = 0
-    for i in range(1, len(requests) + 1):
-        t_i = requests[i - 1].time_s
-        before = test_lat.dropoffs(config, requests[: i - 1], answers[: i - 1]) if i > 1 else {}
-        costs: list[float] = []
-        pickups: list[float] = []
-        for row in explaining.explains[i - 1]:
-            after = test_lat.dropoffs(config, requests[:i], [*answers[: i - 1], row["elevator_id"]])
-            cost = after[i].dropoff_s - t_i
-            for k in range(1, i):
-                cost += after[k].dropoff_s - before[k].dropoff_s
-            where = f"request {i} on {row['elevator_id']}"
-            assert row["has_room"] and row["new_left"] == 0, where
-            assert row["cost_s"] == pytest.approx(cost, abs=test_lat.REPLAY_S), where
-            assert row["pickup_s"] == pytest.approx(after[i].pickup_s, abs=test_lat.REPLAY_S), where
-            costs.append(cost)
-            pickups.append(after[i].pickup_s)
-        several += len(costs) > 1
-        assert explaining.explains[i - 1][test_lat.winner(costs, pickups)]["elevator_id"] == answers[i - 1], i
-    assert several >= 5 and len(set(answers)) >= 2
+    facts = test_lat.check_p3(config, requests, recording, explaining.explains)
+    print(kind, facts.compared, "costs compared,", facts.several, "requests with more than one candidate")
+    assert facts.several >= 5 and len(set(facts.chosen)) >= 2
+    if kind in test_lat.P3_EVERY_ELEVATOR:
+        assert {elevator.id for elevator in config.building.elevators} == set(facts.chosen)
     assert explaining.bodies[0]["method"] == test_lat.LAT
 
 

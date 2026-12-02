@@ -7,10 +7,8 @@ methods.c. Python is read with ast, C with a simple pattern for a function defin
 Then the named constants (EPS, BRAKE_SLACK, TIE_BAND_S, the event guard and its formula, every limit
 of alloc_limits.h, MAX_QUEUE_REPORT) are compared. Every check names the file and the name that
 drifted; TC-X-45 proves that on patched copies of the files.
-M2b adds Least added time and `explain` to the twin first; TC-X-46 holds the C port to their function
-names (M2B_NOT_IN_C_YET) and constants (M2B_CONSTANTS). Until the port it is an expected failure, and
-strict: the port makes it pass, and then it moves them into METHODS_PAIR and SHARED_CONSTANTS and removes
-the mark (see TC-X-46).
+M2b added Least added time and `explain` to both sides; TC-X-46 holds methods.c to their function
+names (M2B_FUNCTIONS) and their constants (M2B_CONSTANTS, also part of SHARED_CONSTANTS).
 
 Run: python -m pytest tests/test_names.py
 """
@@ -18,10 +16,8 @@ Run: python -m pytest tests/test_names.py
 import ast
 import re
 import shutil
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
-
-import pytest
 
 # ---------------------------------------------------------------------------
 # CONSTANTS
@@ -54,6 +50,11 @@ LIMITS_C_ONLY = (  # limits that are about the C object's memory: the twin has n
     "LIMIT_TRIP_BYTES",
     "LIMIT_ALLOCATOR_BYTES",
 )
+M2B_CONSTANTS = (  # the constants of Least added time and `explain` (M2b), compared like SHARED_CONSTANTS
+    ("LIMIT_EXPLAIN_PAGE", TWIN_STATE_PY, LIMITS_H),  # candidates in one `explain` reply (D49)
+    ("ALLOC_ERR_NO_REQUEST", TWIN_STATE_PY, ALLOC_H),  # `explain` before any request: an enum value
+    ("NEW_LEFT_OVERRUN", TWIN_METHODS_PY, ALLOC_H),  # new_left of a copy that hit MAX_PLAY_EVENTS
+)
 SHARED_CONSTANTS = (  # (name, the Python file, the C header): each must hold the same number on both sides
     ("EPS", MOTION_PY, MACHINE_H),
     ("BRAKE_SLACK", MOTION_PY, MACHINE_H),
@@ -69,13 +70,9 @@ SHARED_CONSTANTS = (  # (name, the Python file, the C header): each must hold th
     ("LIMIT_ID_BYTES", ENGINE_PY, LIMITS_H),  # the engine refuses a longer retry id before the run (D42)
     ("ALLOC_METHOD_NEAREST_ELEVATOR", TWIN_STATE_PY, ALLOC_H),  # an enum value of alloc.h
     ("ALLOC_METHOD_LEAST_ADDED_TIME", TWIN_STATE_PY, ALLOC_H),
+    *M2B_CONSTANTS,  # the C port of M2b landed: TC-X-43 compares them too
 )
-M2B_CONSTANTS = (  # the constants of Least added time and `explain` (M2b), compared like SHARED_CONSTANTS
-    ("LIMIT_EXPLAIN_PAGE", TWIN_STATE_PY, LIMITS_H),  # candidates in one `explain` reply (D49)
-    ("ALLOC_ERR_NO_REQUEST", TWIN_STATE_PY, ALLOC_H),  # `explain` before any request: an enum value
-    ("NEW_LEFT_OVERRUN", TWIN_METHODS_PY, ALLOC_H),  # new_left of a copy that hit MAX_PLAY_EVENTS
-)
-M2B_NOT_IN_C_YET = (  # the functions of methods.py that the C port of M2b adds to methods.c, in this order
+M2B_FUNCTIONS = (  # the functions of methods.py that M2b added, in this order in methods.c too
     "is_candidate",  # after nearest_elevator
     "explain_nearest",
     "measure",
@@ -144,7 +141,7 @@ METHODS_PAIR = NamePair(
     python=(TWIN_METHODS_PY,),
     c=METHODS_C,
     prefixes=(),
-    python_only=M2B_NOT_IN_C_YET,  # until the C port of M2b; then ()
+    python_only=(),
     c_only=(),
 )
 
@@ -498,16 +495,11 @@ def test_tc_x_45_a_side_that_drifts_is_named_with_its_file_and_name(tmp_path: Pa
     assert queue_differences(queue) == [f"{MODEL_H}: MAX_QUEUE_REPORT is 31; {ENGINE_PY} has 32"]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="M2b: the twin has Least added time and explain; the C port adds them next. Then: move "
-    "M2B_CONSTANTS into SHARED_CONSTANTS, set METHODS_PAIR.python_only to (), remove this mark.",
-)
 def test_tc_x_46_methods_c_has_least_added_time_and_explain_as_the_twin_does() -> None:
-    """TC-X-46: methods.c defines every function of methods.py, the M2b ones of M2B_NOT_IN_C_YET
+    """TC-X-46: methods.c defines every function of methods.py, the M2b ones of M2B_FUNCTIONS
     included, under the same names and in the same order; LIMIT_EXPLAIN_PAGE, ALLOC_ERR_NO_REQUEST and
     NEW_LEFT_OVERRUN hold the same numbers in the C headers as in the twin."""
     files = repo_files()
-    full = replace(METHODS_PAIR, python_only=())
-    assert python_functions(files[TWIN_METHODS_PY], full)[2:4] == ["is_candidate", "explain_nearest"]
-    assert name_differences(full, files) + constant_differences(files, M2B_CONSTANTS) == []
+    functions = python_functions(files[TWIN_METHODS_PY], METHODS_PAIR)
+    assert tuple(functions[2 : 2 + len(M2B_FUNCTIONS)]) == M2B_FUNCTIONS
+    assert name_differences(METHODS_PAIR, files) + constant_differences(files, M2B_CONSTANTS) == []

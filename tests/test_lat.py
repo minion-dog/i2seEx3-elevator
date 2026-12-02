@@ -12,6 +12,7 @@ Most runs go through the engine with the twin behind an in-process line transpor
 Run: python -m pytest tests/test_lat.py
 """
 
+import copy
 import dataclasses
 import json
 import random
@@ -19,6 +20,7 @@ from typing import Any
 
 import helpers
 import pytest
+import test_parity
 from test_model import stretched_length
 
 from allocator.twin import methods, model, state
@@ -26,7 +28,7 @@ from allocator.twin.protocol import TwinAllocator
 from sim import contract_io, elevator_machine, engine
 from sim.elevator_machine import PlayOverrun
 from sim.link import CallableTransport, WireAllocator
-from sim.model import Request, SimConfig
+from sim.model import Request, SimConfig, Trip
 from sim.motion import TIE_BAND_S
 
 # ---------------------------------------------------------------------------
@@ -41,6 +43,12 @@ PAGE = state.LIMIT_EXPLAIN_PAGE  # candidates in one `explain` page (D49)
 SPACING = 8  # floors between two elevators' first floors in the largest building: 16 * 8 = 128 floors
 P3_REQUESTS = 22  # requests of one P3 building: 20 or more (the task of M2b)
 P3_GAPS_S = (2, 9)  # the fewest and the most whole seconds between two P3 requests
+P3_BURST_GAPS_S = (0.0, 0.01, 0.5, 1.5, 4.0)  # gaps of the "bursty" P3 building, s: the same instant,
+# a hundredth later, and requests that land during a stop
+P3_SEED = 3  # the seed of every P3 request list
+P3_SIXTEEN_REQUESTS = 10  # requests of the 16-elevator P3 building: each is replayed on 16 candidates
+P3_KINDS = ("example", "zero_doors", "skipping", "bursty", "sixteen")  # the buildings of check P3
+P3_EVERY_ELEVATOR = ("example", "zero_doors", "skipping", "bursty")  # each of their elevators wins once
 STRESS_REQUESTS = 300  # requests of the stress run of check P9
 STRESS_GAP_S = 3.0  # their mean gap, seconds: the small elevators overload, passengers are left behind
 STRESS_SEED = 9  # the seed of the stress run
@@ -66,6 +74,7 @@ CANDIDATE_KEYS = [
     "new_left",
 ]
 EXPLAIN_KEYS = ["number", "method", "chosen", "candidates", "next"]
+RESCUE_SEEDS = (1, 5)  # contradiction streams of TC-LAT-15 that hold the case (5 is check P6's own)
 
 # ---------------------------------------------------------------------------
 # HELPERS
@@ -174,7 +183,9 @@ def p3_building(kind: str) -> SimConfig:
     """Returns one building of check P3, boarding std 0, where nobody fills an elevator.
 
     kind: "example" (the contract's example), "zero_doors" (three elevators, one with doors that open and
-    close in no time) or "skipping" (three elevators, one stopping only at every third floor).
+    close in no time), "skipping" (three elevators, one stopping only at every third floor), "bursty"
+    (the zero_doors building; its requests come in bursts, see p3_requests) or "sixteen" (16 elevators,
+    the most a config may hold, with different speeds, doors and first floors).
     """
     if kind == "example":
         return helpers.example_config(0.0)
@@ -183,15 +194,44 @@ def p3_building(kind: str) -> SimConfig:
     shape["max_persons"] = 20
     shape["max_weight_kg"] = 2000
     floors = {"min": 0, "max": 15}
+    if kind == "sixteen":
+        many = []
+        for k in range(state.LIMIT_ELEVATORS):
+            item = dict(shape, id=f"E{k + 1}", floors=floors, initial_floor=k)
+            item["max_speed_floors_per_s"] = 1.0 + 0.1 * (k % 4)
+            item["door_open_s"] = 0.5 * (k % 3)
+            many.append(item)
+        raw = {"seed": 7, "building": {"name": kind, "floors": floors, "elevators": many}}
+        return contract_io.parse_config(raw)
     first = dict(shape, id="E1", floors=floors, initial_floor=0)
     second = dict(shape, id="E2", floors=floors, initial_floor=9, max_speed_floors_per_s=1.6)
     third = dict(shape, id="E3", floors=floors, initial_floor=15, acceleration_floors_per_s2=0.8)
-    if kind == "zero_doors":
+    if kind in ("zero_doors", "bursty"):
         second = dict(second, door_open_s=0.0, door_close_s=0.0)
     else:
         third = dict(third, floors=[0, 3, 6, 9, 12, 15])
     raw = {"seed": 7, "building": {"name": kind, "floors": floors, "elevators": [first, second, third]}}
     return contract_io.parse_config(raw)
+
+
+def p3_requests(config: SimConfig, kind: str) -> list[Request]:
+    """Returns the seeded request list of one P3 building. config, kind: as p3_building() gives them.
+
+    "bursty": gaps drawn from P3_BURST_GAPS_S, so requests share an instant, come a hundredth apart or
+    land during a stop. "sixteen": P3_SIXTEEN_REQUESTS requests. The others: P3_REQUESTS, P3_GAPS_S apart.
+    """
+    if kind == "sixteen":
+        return seeded_requests(config, P3_SEED, P3_SIXTEEN_REQUESTS, P3_GAPS_S)
+    requests = seeded_requests(config, P3_SEED, P3_REQUESTS, P3_GAPS_S)
+    if kind != "bursty":
+        return requests
+    rng = random.Random(P3_SEED)
+    ticks = TICKS_PER_SECOND  # the first request at 1.00 s
+    bursty: list[Request] = []
+    for rq in requests:
+        bursty.append(Request(rq.request_id, ticks / TICKS_PER_SECOND, rq.src, rq.dst))
+        ticks += int(rng.choice(P3_BURST_GAPS_S) * TICKS_PER_SECOND)
+    return bursty
 
 
 def winner(costs: list[float], pickups: list[float]) -> int:
@@ -317,9 +357,11 @@ def test_tc_lat_3b_the_forecast_after_the_thirteenth_gives_it_no_times() -> None
 
 def test_tc_lat_4_ties_go_by_cost_then_pickup_then_config_order() -> None:
     """TC-LAT-4: the choice of BUILD_SPEC 8.2 on hand-made candidate numbers: costs within TIE_BAND_S
-    are equal and the earlier pickup wins; pickups within the band too: the first in the config; a cost
-    lower by more than the band wins outright; any elevator with room beats every one without; without
-    room: the fewest newly left behind, then the earliest arrival (within the band), then the first."""
+    are equal and the earlier pickup wins; a pickup later than the earliest by less than the band counts
+    as equal, so the first in the config wins even when the second has the earliest pickup; later by more
+    than the band, it loses; a cost lower by more than the band wins outright; any elevator with room
+    beats every one without; without room: the fewest newly left behind, then the earliest arrival
+    (within the band), then the first."""
     a = model.Allocator()
     a.explanation.candidates = [state.Candidate(), state.Candidate(), state.Candidate()]
 
@@ -337,6 +379,11 @@ def test_tc_lat_4_ties_go_by_cost_then_pickup_then_config_order() -> None:
     assert methods.choose_least(a) == 1  # E3's cost is out of the band; E1 and E2 tie, E2 is earlier
     room(1, 10.0, 5.0 + 0.5 * TIE_BAND_S)
     assert methods.choose_least(a) == 0  # costs and pickups both tie: the first in the config
+    room(0, 10.0, 5.0 + 0.5 * TIE_BAND_S)
+    room(1, 10.0, 5.0)
+    assert methods.choose_least(a) == 0  # E2's pickup is the earliest, but E1's is within the band
+    room(0, 10.0, 5.0 + 2.0 * TIE_BAND_S)
+    assert methods.choose_least(a) == 1  # E1's pickup is later by more than the band: E2 wins
     room(0, 10.0 + 2.0 * TIE_BAND_S, 0.0)
     assert methods.choose_least(a) == 1  # lower by more than the band
     no_room(1, 1, 0.0)
@@ -523,10 +570,11 @@ def test_tc_lat_11_the_work_of_one_request_by_hand() -> None:
     assert (counters["events"], counters["visits"]) == (0, 1)
 
 
-def stress_work() -> tuple[list[tuple[int, int]], int, dict[str, int]]:
-    """Runs the stress run of check P9 and returns the work of every request, the passengers left behind
-    and the twin's last counters. The building is tower_small_elevators (4 elevators for 6 persons);
-    STRESS_REQUESTS seeded requests (seeded_requests, seed STRESS_SEED) come 1 to 5 s apart."""
+def stress_work() -> tuple[list[tuple[int, int]], int, dict[str, int], list[list[dict[str, Any]]]]:
+    """Runs the stress run of check P9 and returns the work of every request, the passengers left behind,
+    the twin's last counters and the candidates of every explanation. The building is
+    tower_small_elevators (4 elevators for 6 persons); STRESS_REQUESTS seeded requests (seeded_requests,
+    seed STRESS_SEED) come 1 to 5 s apart."""
     config = contract_io.load_config(helpers.REPO_ROOT / "scenarios" / "tower_small_elevators.config.json")
     gap = (STRESS_GAP_S - 2.0, STRESS_GAP_S + 2.0)
     requests = seeded_requests(config, STRESS_SEED, STRESS_REQUESTS, gap)
@@ -535,16 +583,17 @@ def stress_work() -> tuple[list[tuple[int, int]], int, dict[str, int]]:
     for p in recording.passengers:
         if p.left_s is not None:
             left += 1
-    return twin.work, left, dataclasses.asdict(twin.a.counters)
+    return twin.work, left, dataclasses.asdict(twin.a.counters), twin.explains
 
 
-@pytest.mark.slow
 def test_tc_lat_12_the_work_per_request_stays_under_its_budget() -> None:
     """TC-LAT-12: check P9: on the stress run (300 requests 1 to 5 s apart on the small elevators, which
     leave passengers behind) every request plays at most WORK_EVENTS_BUDGET machine events and copies at
     most WORK_VISITS_BUDGET trips; the counters that must stay 0 do. A look-ahead that copies every open
-    trip of the building, not only the elevator's own (the planted "scan every trip"), fails this test."""
-    work, left, counters = stress_work()
+    trip of the building, not only the elevator's own (the planted "scan every trip"), fails this test.
+    Not slow (under a second), so --quick keeps it. Also BUILD_SPEC 8.2: an elevator has room exactly
+    when nobody is newly left behind, for every candidate of every request, some without room."""
+    work, left, counters, explains = stress_work()
     most_events = max(events for events, _ in work)
     most_visits = max(visits for _, visits in work)
     print(
@@ -554,6 +603,12 @@ def test_tc_lat_12_the_work_per_request_stays_under_its_budget() -> None:
     assert most_events <= WORK_EVENTS_BUDGET, most_events
     assert most_visits <= WORK_VISITS_BUDGET, most_visits
     assert (counters["contradictions"], counters["play_overruns"]) == (0, 0)
+    without_room = 0
+    for rows in explains:
+        for row in rows:
+            assert row["has_room"] == (row["new_left"] == 0), row
+            without_room += not row["has_room"]
+    assert without_room >= 1
 
 
 # ---------------------------------------------------------------------------
@@ -561,44 +616,85 @@ def test_tc_lat_12_the_work_per_request_stays_under_its_budget() -> None:
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("kind", ["example", "zero_doors", "skipping"])
-def test_tc_lat_13_every_cost_equals_a_replay_of_the_requests_so_far(kind: str) -> None:
-    """TC-LAT-13: check P3, std 0, nobody left behind: for every request i and every candidate e,
-    explain's cost equals (D1[i] - t_i) plus the sum over earlier passengers of (D1[k] - D0[k]), D0 the
-    drop-offs of the simulation of requests 1 to i-1 with the answers given, D1 the same with request i
-    forced onto e; explain's pickup is D1's; and the answer is the winner by the tie rules on these
-    replayed numbers. On the contract's example, a building with doors of no time, and one with an
-    elevator that skips floors; P3_REQUESTS requests each."""
-    config = p3_building(kind)
-    if kind == "skipping":
-        assert helpers.has_skipping_elevator(config)
-    requests = seeded_requests(config, 3, P3_REQUESTS, P3_GAPS_S)
-    recording, twin = run(config, requests)
+@dataclasses.dataclass
+class ReplayFacts:
+    """What check_p3() compared. compared: candidate costs. several: requests with more than one
+    candidate. chosen: the ids of the elevators that won, in order of the requests."""
+
+    compared: int
+    several: int
+    chosen: list[str]
+
+
+def check_p3(config: SimConfig, requests: list[Request], recording: Any, explains: list[Any]) -> ReplayFacts:
+    """Checks P3 (BUILD_SPEC 11) on one run and returns what it compared; fails the test on a difference.
+
+    config, requests: the run's building and requests (std 0, nobody left behind). recording: the run.
+    explains: the candidates of every request's explanation, in order (ExplainingTwin.explains).
+    For request i: the candidates explain lists are exactly the elevators that stop at both floors, in
+    config order (all are in service); for each, the simulation of requests 1 to i-1 (D0) and the same
+    with request i forced onto it (D1) give own = D1[i] - t_i and added = the sum over earlier passengers
+    of D1[k] - D0[k], in order of number; explain's own_s, added_s and pickup_s equal them within REPLAY_S,
+    its cost_s is own_s + added_s exactly, and the answer is the winner by the tie rules on these numbers.
+    """
     assert all(p.left_s is None for p in recording.passengers)
     answers = [p.elevator for p in recording.passengers]
-    compared = 0
-    several = 0
+    facts = ReplayFacts(0, 0, answers)
     for i in range(1, len(requests) + 1):
-        t_i = requests[i - 1].time_s
+        rq = requests[i - 1]
+        rows = explains[i - 1]
+        expected = []
+        for elevator in config.building.elevators:
+            if elevator.serves(rq.src) and elevator.serves(rq.dst):
+                expected.append(elevator.id)
+        assert [row["elevator_id"] for row in rows] == expected, i
         before = dropoffs(config, requests[: i - 1], answers[: i - 1]) if i > 1 else {}
         costs: list[float] = []
         pickups: list[float] = []
-        for row in twin.explains[i - 1]:
+        for row in rows:
             after = dropoffs(config, requests[:i], [*answers[: i - 1], row["elevator_id"]])
-            cost = after[i].dropoff_s - t_i
+            own = after[i].dropoff_s - rq.time_s
+            added = 0.0
             for k in range(1, i):
-                cost += after[k].dropoff_s - before[k].dropoff_s
+                added += after[k].dropoff_s - before[k].dropoff_s
             where = f"request {i} on {row['elevator_id']}"
             assert row["has_room"] and row["new_left"] == 0, where
-            assert row["cost_s"] == pytest.approx(cost, abs=REPLAY_S), where
+            assert row["own_s"] == pytest.approx(own, abs=REPLAY_S), where
+            assert row["added_s"] == pytest.approx(added, abs=REPLAY_S), where
+            assert row["cost_s"] == row["own_s"] + row["added_s"], where
+            assert row["cost_s"] == pytest.approx(own + added, abs=REPLAY_S), where
             assert row["pickup_s"] == pytest.approx(after[i].pickup_s, abs=REPLAY_S), where
-            costs.append(cost)
+            costs.append(own + added)
             pickups.append(after[i].pickup_s)
-            compared += 1
-        several += len(costs) > 1
-        assert twin.explains[i - 1][winner(costs, pickups)]["elevator_id"] == answers[i - 1], i
-    print(kind, compared, "costs compared,", several, "requests with more than one candidate")
-    assert several >= 5 and len(set(answers)) >= 2
+            facts.compared += 1
+        facts.several += len(costs) > 1
+        assert rows[winner(costs, pickups)]["elevator_id"] == answers[i - 1], i
+    return facts
+
+
+@pytest.mark.parametrize("kind", P3_KINDS)
+def test_tc_lat_13_every_cost_equals_a_replay_of_the_requests_so_far(kind: str) -> None:
+    """TC-LAT-13: check P3, std 0, nobody left behind, by check_p3(): for every request i, explain lists
+    exactly the elevators that stop at both floors; for each of them its own_s, added_s and pickup_s
+    equal a replay of the simulator (requests 1 to i-1, then the same with request i forced onto it),
+    its cost_s is own_s + added_s, and the answer is the winner by the tie rules on the replayed numbers.
+    On the contract's example, a building with doors of no time, one with an elevator that skips floors,
+    the doors-of-no-time building with requests at the same instant, a hundredth apart and during stops,
+    and 16 elevators. In the first four every elevator wins at least once."""
+    config = p3_building(kind)
+    if kind == "skipping":
+        assert helpers.has_skipping_elevator(config)
+    requests = p3_requests(config, kind)
+    recording, twin = run(config, requests)
+    facts = check_p3(config, requests, recording, twin.explains)
+    print(kind, facts.compared, "costs compared,", facts.several, "requests with more than one candidate")
+    assert facts.several >= 5 and len(set(facts.chosen)) >= 2
+    if kind in P3_EVERY_ELEVATOR:
+        assert {elevator.id for elevator in config.building.elevators} == set(facts.chosen)
+    if kind == "bursty":
+        times = [rq.time_s for rq in requests]
+        assert len(set(times)) < len(times)  # some requests share an instant
+        assert any(round(b - a, 2) == 0.01 for a, b in zip(times, times[1:], strict=False))
 
 
 def test_tc_lat_14_the_stored_prototype_answers_come_out_of_least_added_time() -> None:
@@ -622,3 +718,88 @@ def test_tc_lat_14_the_stored_prototype_answers_come_out_of_least_added_time() -
         assert got == rows, scenario["name"]
         trips += len(rows)
     assert trips > 200
+
+
+# ---------------------------------------------------------------------------
+# TESTS: the sum of added times, on a stream the engine never sends
+# ---------------------------------------------------------------------------
+
+
+def plans_of(a: model.Allocator, e: int, p: Trip) -> tuple[list[Any], list[Any]]:
+    """Returns the plan of one elevator without and with a new passenger, as two lists of trip copies.
+
+    a: a copy of the allocator, caught up to the request's time; it is used up. e: the elevator's index.
+    p: the new passenger. Each list holds, per open trip of a.trips, the copy's result for that trip.
+    """
+    model.look_ahead(a, e, p.t_req)
+    before = [copy.copy(trip) for trip in a.scratch[: len(a.trips)]]
+    model.look_ahead(a, e, p.t_req, p)
+    after = [copy.copy(trip) for trip in a.scratch[: len(a.trips)]]
+    return before, after
+
+
+def test_tc_lat_15_added_counts_only_the_passengers_who_arrive_in_both_plans() -> None:
+    """TC-LAT-15: BUILD_SPEC 8.2: `added` sums after.dropoff - before.dropoff only over the passengers of
+    the candidate who arrive in both plans. The engine never makes a passenger who is left behind without
+    the new passenger arrive with it while nobody is newly left behind (2,000 seeded runs searched), but
+    the contradiction stream of check P6 does. For every candidate with room, explain's added_s equals
+    the sum over a separate before and after look-ahead of a copy of the allocator taken just before the
+    request; at least one candidate has a passenger left behind in before who arrives in after, and
+    there counting that passenger would give another sum."""
+    checked = 0
+    rescued = 0
+    for seed in RESCUE_SEEDS:
+        found = added_checks(seed)
+        checked += found[0]
+        rescued += found[1]
+    print(
+        f"{checked} candidates with room checked, {rescued} passengers left behind only without the new one"
+    )
+    assert checked >= 50 and rescued >= len(RESCUE_SEEDS)
+
+
+def added_checks(seed: int) -> tuple[int, int]:
+    """Checks explain's added_s on one contradiction stream (TC-LAT-15) and returns how many candidates
+    with room it checked and how many passengers were left behind only in the plan without the new one.
+
+    seed: the seed of test_parity.contradiction_stream.
+    """
+    twin = TwinAllocator()
+    checked = 0
+    rescued = 0
+    for line in test_parity.contradiction_stream(seed):
+        text = line.decode("utf-8")
+        message = json.loads(text)
+        saved = copy.deepcopy(twin.a)
+        reply = json.loads(twin.handle_line(text))
+        if reply["type"] != "response":
+            continue
+        body = message["body"]
+        _, rows = explain_all(twin)
+        by_id = {row["elevator_id"]: row for row in rows}
+        assert saved.config is not None
+        for e, elevator in enumerate(saved.config.building.elevators):
+            row = by_id.get(elevator.id)
+            if row is not None:
+                assert row["has_room"] == (row["new_left"] == 0), row  # also after an overrun
+            if row is None or not row["has_room"]:
+                continue
+            a = copy.deepcopy(saved)
+            for k in range(len(a.elevators)):
+                model.catch_up(a, k, body["time_s"])
+            number = a.requests + 1
+            rid = body["request_id"]
+            p = Trip(number, rid, rid, body["time_s"], body["time_s"], body["src"], body["dst"])
+            before, after = plans_of(a, e, p)
+            mine = [k for k in range(len(a.trips)) if a.trips[k].elevator == e]
+            mine.sort(key=lambda k: a.trips[k].trip.number)
+            added = 0.0
+            for k in mine:
+                if after[k].dropoff_s is not None and before[k].dropoff_s is not None:
+                    added = added + (after[k].dropoff_s - before[k].dropoff_s)
+                if before[k].left_s is not None and after[k].dropoff_s is not None:
+                    rescued += 1  # a sum over every passenger would count a drop-off that before lacks
+            assert row["added_s"] == added, (body["request_id"], elevator.id)
+            assert row["cost_s"] == row["own_s"] + row["added_s"]
+            checked += 1
+    return checked, rescued

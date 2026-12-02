@@ -322,8 +322,9 @@ static void test_tc_alc_902_the_two_request_example_of_plan_m2b(void)
 
 /*
  * TC-ALC-903 (TC-LAT-4): the choice of BUILD_SPEC 8.2 on hand-made candidate numbers: costs within
- * TIE_BAND_S are equal and the earlier pickup wins; pickups within the band too: the first in the config;
- * a cost lower by more than the band wins outright; any elevator with room beats every one without;
+ * TIE_BAND_S are equal and the earlier pickup wins; pickups within the band too: the first in the config,
+ * even when the second has the earliest pickup; a pickup later by more than the band loses; a cost
+ * lower by more than the band wins outright; any elevator with room beats every one without;
  * without room: the fewest newly left behind, then the earliest arrival (within the band), then the first;
  * a copy that overran (NEW_LEFT_OVERRUN) loses to any real count.
  */
@@ -338,6 +339,11 @@ static void test_tc_alc_903_ties_go_by_cost_then_pickup_then_config_order(void)
     CHECK_INT(choose_least(&alloc), E1);    /* costs and pickups both tie: the first in the config */
     room(E1, 10.0 + 2.0 * TIE_BAND_S, 0.0);
     CHECK_INT(choose_least(&alloc), E2);    /* lower by more than the band */
+    room(E1, 10.0, 5.0 + 0.5 * TIE_BAND_S);
+    room(E2, 10.0, 5.0);
+    CHECK_INT(choose_least(&alloc), E1);    /* E2's pickup is the earliest, but E1's is within the band */
+    room(E1, 10.0, 5.0 + 2.0 * TIE_BAND_S);
+    CHECK_INT(choose_least(&alloc), E2);    /* E1's pickup is later by more than the band: E2 wins */
     no_room(E2, 1, true, 0.0);
     no_room(E3, 0, true, 0.0);              /* never happens with room, but shows that room is asked first */
     CHECK_INT(choose_least(&alloc), E1);
