@@ -37,6 +37,7 @@ import subprocess
 import sys
 import tempfile
 import webbrowser
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 from typing import Any
 
@@ -452,6 +453,12 @@ def close_enough(got: Any, want: Any) -> bool:
     return abs(float(got) - float(want)) <= NUMBER_TOLERANCE
 
 
+def shown_tenths(value: float) -> int:
+    """Returns a time as the page shows it, in whole tenths of a second: JavaScript's toFixed(1) rounds the
+    exact value of the number, a half up (Python's own format rounds a half to even). value: seconds, >= 0."""
+    return int(Decimal(value).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP) * 10)
+
+
 def sample_times(item: dict[str, Any], count: int, seed: int) -> list[float]:
     """Returns sorted seeded times from 0 to just after the end of a run. item: the recording.
     count: how many. seed: the seed."""
@@ -834,8 +841,9 @@ def _check_positions(method: str, tmp_path: Path) -> None:
 @pytest.mark.skipif(not node_ready(), reason="node is not installed here; the page's numbers are not checked")
 def test_tc_web_10_states_and_live_numbers_equal_a_slow_python_count(tmp_path: Path) -> None:
     """TC-WEB-10: at 20 sample times of each stored recording, every passenger's state and the live numbers
-    of the page equal a slow Python computation from the same file; the leader too (from 5 arrived). After
-    the end of each run the live numbers equal the run's own numbers by sim/metrics.py."""
+    of the page equal a slow Python computation from the same file; the leader too, from the mean total
+    times as shown (one decimal): named from 5 arrived, or at once when the race is over or everyone
+    arrived. After the end of each run the live numbers equal the run's own numbers by sim/metrics.py."""
     for name in (TOWER, SMALL, EXPLAIN):
         items = [stored(name, method) for method in METHODS]
         paths = [str(STORED_DIR / name / method / "recording.json") for method in METHODS]
@@ -865,18 +873,23 @@ def test_tc_web_10_states_and_live_numbers_equal_a_slow_python_count(tmp_path: P
                 ("max_wait_s", "max_wait"),
             ):
                 assert abs(finished[a] - last[b]) <= NUMBER_TOLERANCE, (name, run_index, a)
+        end = max(float(item["end_time_s"]) for item in items)
         for time_index, t in enumerate(times):
             first, second = (slow_numbers(item, t) for item in items)
             lead = got["leaders"][time_index]
-            if first["arrived"] < TOO_EARLY or second["arrived"] < TOO_EARLY:
+            everyone = first["arrived"] == first["total"] and second["arrived"] == second["total"]
+            assert lead["final"] == (t >= end or everyone), (name, t)
+            early = first["arrived"] < TOO_EARLY or second["arrived"] < TOO_EARLY
+            if early and not lead["final"]:
                 assert lead["lead"] is None, (name, t)
                 continue
-            diff = first["mean_total"] - second["mean_total"]
-            assert close_enough(lead["by"], abs(diff)), (name, t)
-            if f"{abs(diff):.1f}" == "0.0":
+            diff = shown_tenths(first["mean_total"]) - shown_tenths(second["mean_total"])
+            assert close_enough(lead["by"], abs(diff) / 10), (name, t)
+            if diff == 0:
                 assert lead["lead"] == -1
             else:
                 assert lead["lead"] == (0 if diff < 0 else 1), (name, t)
+        assert got["leaders"][-1]["lead"] is not None, name  # at the end a leader or a tie is named
         if name == TOWER:
             assert {"absent", "waiting", "left", "gone", "riding", "arrived"} <= seen, seen
 
@@ -910,8 +923,13 @@ def test_tc_web_20_every_text_has_both_languages(tmp_path: Path) -> None:
 @pytest.mark.skipif(not node_ready(), reason="node is not installed here; the page's leader is not checked")
 def test_tc_web_28_the_shown_leader_does_not_jump(tmp_path: Path) -> None:
     """TC-WEB-28: played through in steps of 0.5 s, the leader the page shows never names the panel that is
-    behind (it may show a tie instead), and once a panel was named, the other panel is named only after
-    LEAD_CALM_S seconds of the run: on check_7_floors the raw leader changes panels 1 s apart (101 s)."""
+    behind (it may show "close" instead), and once a panel was named, the other panel is named only after
+    LEAD_CALM_S seconds of the run (on check_7_floors the raw leader changes panels 1 s apart, at 101 s),
+    but for the final result. The stamps' "ahead by" and "behind by" are the difference of the two mean
+    total times shown beside them; "tied" stands only for two equal numbers and then neither gets the
+    check mark; at the end a leader or the tie is named, never "too early". With fewer than 5
+    passengers the leader is named once everyone arrived, or at the end."""
+    texts = json.loads(TEXTS_FILE.read_text(encoding="utf-8"))
     for name in (EXPLAIN, TOWER, SMALL):
         items = [stored(name, method) for method in METHODS]
         paths = [str(STORED_DIR / name / method / "recording.json") for method in METHODS]
@@ -922,12 +940,50 @@ def test_tc_web_28_the_shown_leader_does_not_jump(tmp_path: Path) -> None:
         for t, step in zip(times, got, strict=True):
             shown, now = step["shown"], step["now"]
             assert shown["lead"] in (None, -1, now["lead"]), (name, t, step)
+            _check_stamps(texts, step, (name, t))
             if shown["lead"] is None or shown["lead"] < 0:
                 continue
-            if named is not None and named[0] != shown["lead"]:
+            if named is not None and named[0] != shown["lead"] and not now["final"]:
                 assert t - named[1] >= LEAD_CALM_S, (name, t, named)
             named = (shown["lead"], t)
         assert named is not None, name
+        assert got[-1]["now"]["final"] and got[-1]["shown"] == got[-1]["now"], name
+        assert got[-1]["stamps"][0] != texts["early"][0], name
+    few = {"total": 3, "arrived": 3, "mean_total": 20.04, "mean_wait": 5.0, "max_wait": 9.0, "left": 0}
+    more = dict(few, mean_total=21.06)
+    waiting = dict(more, arrived=2)
+    asks = [[few, more, False], [few, waiting, False], [few, waiting, True]]
+    leads = []
+    for args in asks:
+        leads.append(run_node("pure.js", {"do": "call", "fn": "leaderOf", "args": args}, tmp_path, NODE_WAIT_S))
+    assert [lead["lead"] for lead in leads] == [0, None, 0]
+    assert close_enough(leads[0]["by"], 1.1)  # 21.1 - 20.0 as shown, not 21.06 - 20.04
+
+
+def _check_stamps(texts: dict[str, list[str]], step: dict[str, Any], where: tuple[str, float]) -> None:
+    """Checks what one moment of the race shows in the two panels' headers (TC-WEB-28).
+
+    texts: the page's texts. step: what pure.js "leads" gives for the moment. where: for the messages.
+    """
+    shown = step["shown"]
+    stamps = step["stamps"]
+    if shown["lead"] is None:
+        assert stamps == [texts["early"][0]] * 2 and step["check"] is None, (where, step)
+        return
+    means = [round(float(value) * 10) for value in step["means"]]
+    gap = abs(means[0] - means[1])
+    if shown["lead"] == -1 and gap == 0:
+        assert stamps == [texts["even"][0]] * 2 and step["check"] is None, (where, step)
+        return
+    lower = 0 if means[0] < means[1] else 1
+    assert step["check"] == lower, (where, step)
+    if shown["lead"] == -1:
+        assert stamps == [texts["close"][0]] * 2, (where, step)
+        return
+    assert shown["lead"] == lower, (where, step)
+    assert stamps[lower].startswith(texts["ahead"][0].split("{}")[0]), (where, step)
+    assert stamps[1 - lower].startswith(texts["behind"][0].split("{}")[0]), (where, step)
+    assert numbers_in(stamps[0]) == numbers_in(stamps[1]) == [gap / 10], (where, step)
 
 
 @pytest.mark.skipif(not node_ready(), reason="node is not installed here; the page's sums are not checked")

@@ -7,9 +7,12 @@
          -> {"E1": [[position in floors, kind], ...], ...}
      {"do": "replay", "recordings": [PATH, PATH], "times": [seconds, ...]}
          -> {"runs": [{"states": [[state per passenger] per time], "numbers": [liveNumbers per time]}],
-             "leaders": [leaderOf(first run, second run) per time]}
+             "leaders": [leaderOf(first run, second run, the race is over) per time]}
      {"do": "leads", "recordings": [PATH, PATH], "times": [seconds, ascending]}
-         -> [{"now": leaderOf, "shown": holdLead of the shown lead so far} per time]
+         -> [{"now": leaderOf, "shown": holdLead of the shown lead so far, "means": the two mean total
+              times as shown, "stamps": the two panels' stamps, "check": the panel whose mean total time
+              gets the check mark, or null} per time], played in order as the page plays
+     {"do": "call", "fn": NAME, "args": [...]} -> what app[NAME](...args) returns
      {"do": "why", "recording": PATH} -> [{"id": request id, "html": whyLines of its explanation}]
      {"do": "texts"} -> the page's dictionary TEXTS: {key: [Hebrew, English]} */
 "use strict";
@@ -21,6 +24,11 @@ const app = require(path.join(__dirname, "..", "..", "web", "app.js"));
 /** Returns a parsed JSON file. file: its path. */
 function readJson(file) {
   return JSON.parse(fs.readFileSync(file, "utf8"));
+}
+
+/** Returns the end of a race: the later end of its runs, seconds. runs: the prepared runs. */
+function endOf(runs) {
+  return Math.max(...runs.map((run) => run.end_time_s));
 }
 
 /** Returns each elevator's position and kind at its own sample times. ask: the request. */
@@ -39,6 +47,7 @@ function positions(ask) {
 /** Returns every passenger's state, the live numbers and the leader at each sample time. ask: the request. */
 function replay(ask) {
   const runs = ask.recordings.map((file) => app.prepare(readJson(file)));
+  const end = endOf(runs);
   const out = { runs: [], leaders: [] };
   for (const run of runs) {
     out.runs.push({
@@ -47,20 +56,36 @@ function replay(ask) {
     });
   }
   for (const t of ask.times) {
-    out.leaders.push(app.leaderOf(app.liveNumbers(runs[0], t), app.liveNumbers(runs[1], t)));
+    out.leaders.push(app.leaderOf(app.liveNumbers(runs[0], t), app.liveNumbers(runs[1], t), t >= end));
   }
   return out;
 }
 
-/** Returns the leader now and the leader the page shows at each time, played in order. ask: the request. */
+/** Returns what the two panels' headers show at each time, played in order: the leader now, the leader
+ *  shown, the two mean total times as shown, both stamps and the hero's check mark. ask: the request. */
 function leads(ask) {
   const runs = ask.recordings.map((file) => app.prepare(readJson(file)));
-  let shown = { lead: null, by: null };
+  const end = endOf(runs);
+  let shown = { lead: null, by: null, final: false };
   return ask.times.map((t) => {
-    const now = app.leaderOf(app.liveNumbers(runs[0], t), app.liveNumbers(runs[1], t));
+    const a = app.liveNumbers(runs[0], t);
+    const b = app.liveNumbers(runs[1], t);
+    const now = app.leaderOf(a, b, t >= end);
     shown = app.holdLead(shown.lead, now);
-    return { now: now, shown: shown };
+    const checks = app.checksOf(app.shownNumbers(a), app.shownNumbers(b), shown);
+    return {
+      now: now,
+      shown: shown,
+      means: [app.shownNumbers(a).mean_total, app.shownNumbers(b).mean_total],
+      stamps: [app.stampText(shown, 0, true), app.stampText(shown, 1, true)],
+      check: checks.mean_total,
+    };
   });
+}
+
+/** Returns what one function of the page gives for the arguments asked. ask: the request. */
+function call(ask) {
+  return app[ask.fn](...ask.args);
 }
 
 /** Returns the "Why this elevator?" lines of every passenger with a recorded explanation. ask: the request. */
@@ -71,7 +96,7 @@ function why(ask) {
 
 const ask = readJson(process.argv[2]);
 Object.assign(app.TEXTS, readJson(path.join(__dirname, "..", "..", "web", "texts.json")));
-const answers = { positions: positions, replay: replay, leads: leads, why: why };
+const answers = { positions: positions, replay: replay, leads: leads, call: call, why: why };
 let answer = app.TEXTS;
 if (answers[ask.do] !== undefined) {
   answer = answers[ask.do](ask);
