@@ -2,14 +2,15 @@
 <html lang="he" dir="rtl">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=1280">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>מעלית חכמה</title>
 <!--
   The race page (milestone M3): this file is the page's markup. sim/page.py puts style.css, app.js
   and the runs into it and writes one self-contained file; open that file in any browser.
   The texts of both languages are in texts.json; an element with data-t="KEY" gets that text, its
   {} marks filled with the words of data-v (ids and numbers, each kept left to right). sim/page.py also
-  writes the comparison's lines at the mark in <ul id="cmp">, and their texts.
+  writes the comparison's lines at the mark in <ul id="cmp">, and their texts. The caption line #cap
+  shows only while the page plays its tour (?tour=1).
 -->
 <!--@STYLE-->
 </head>
@@ -36,7 +37,10 @@
 <div class="key q">
 <span><span class="grp"><b class="tag n">E2</b><svg class="p" aria-hidden="true"><use href="#up"/></svg><svg class="p" aria-hidden="true"><use href="#dn"/></svg></span> <span data-t="keyWait"></span></span>
 <span class="on"><svg class="p lb" aria-hidden="true"><use href="#lb"/></svg> <span data-t="keyLeft"></span></span>
-<span><b class="elkey n">E1 <span>9<small>/13</small></span></b> <span data-t="keyEl" data-v="E1 9 13"></span></span>
+<span><b class="elkey" id="elkey"></b> <span id="elkey-t" data-t="keyEl"></span></span>
+<span><i class="swatch open" aria-hidden="true"></i> <span data-t="st_open"></span></span>
+<span><i class="swatch idle" aria-hidden="true"></i> <span data-t="st_idle"></span></span>
+<span><i class="nxkey" aria-hidden="true"></i> <span data-t="keyNext"></span></span>
 <span><i class="skipkey" aria-hidden="true"></i> <span data-t="keySkip"></span></span>
 </div>
 <div class="ctl">
@@ -48,6 +52,7 @@
 </div>
 </div>
 <aside class="side">
+<p class="tcap" id="cap" hidden></p>
 <section class="dec">
 <h2 class="cap"><span data-t="decisions"></span><span class="q" data-t="newest"></span></h2>
 <div class="dr dh q"><span data-t="request"></span><span data-t="time"></span><span data-t="fromTo"></span><span><b class="bub mk m0 n">1</b> <span data-t="simple"></span></span><span><b class="bub mk m1 n">2</b> <span data-t="ours"></span></span></div>
@@ -87,7 +92,7 @@
 </section>
 </template>
 <template id="shaft-t">
-<div class="sh"><span class="bub n"></span><div class="el"><b class="n eid"></b><span class="n cnt"></span><i class="load"></i></div><span class="st hand"></span></div>
+<div class="sh"><span class="bub n"></span><i class="nx" hidden></i><div class="el"><b class="n eid"></b><span class="n cnt"></span><i class="load"></i></div><i class="dir" hidden></i><span class="st hand"></span></div>
 </template>
 <script type="application/json" id="data"><!--@DATA--></script>
 <!--@SCRIPT-->

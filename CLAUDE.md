@@ -7,7 +7,7 @@ Read this file first in every session. Then read `CONSTITUTION.md` (Maor's rules
 - Assignment 3 of Intro to Software Engineering, Ariel University, fall 2026: an end-to-end smart elevator system.
 - Pair work: Maor (GitHub `minion-dog`) does the build with the assistant; Noam is his partner.
 - What gets built: a Python simulator on the PC, one allocation method in C that also runs on a real ESP32, a browser replay page as the GUI, tests, short Hebrew documents, a video under one minute.
-- State: M0, M1, M2a and M2b are built; M3 (the race page) is in work. On 1 Dec 2026 Maor asked for the whole build in one go (`CONSTITUTION.md` §9). `plans/BUILD_LOG.md` says what is done and what is next.
+- State: M0 to M3 and the first part of M4 are built; M5 (the hand-in) is next. The run on a real board waits for Maor. On 1 Dec 2026 Maor asked for the whole build in one go (`CONSTITUTION.md` §9). `plans/BUILD_LOG.md` says what is done and what is next.
 
 ## Where things are
 

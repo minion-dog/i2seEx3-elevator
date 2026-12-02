@@ -13,10 +13,12 @@ from tools import test_report
 # CONSTANTS
 # ---------------------------------------------------------------------------
 
-# A JUnit file as pytest writes it with --junitxml, after a run with TC-STR-1 (record_testsuite_property).
+# A JUnit file as pytest writes it with --junitxml, after a run with TC-STR-1 and TC-WEB-14, which store
+# the stress run's time and the race page's mean frame time (record_testsuite_property).
 JUNIT_WITH_STRESS = """<?xml version="1.0" encoding="utf-8"?>
 <testsuites><testsuite name="pytest" errors="0" failures="0" skipped="1" tests="5" time="80.2">
-<properties><property name="stress_run_s" value="9.6" /></properties>
+<properties><property name="page_frame_ms" value="16.7" /><property name="stress_run_s" value="9.6" />
+</properties>
 <testcase classname="tests.test_stress" name="test_tc_str_1" time="12.0" />
 </testsuite></testsuites>
 """
@@ -102,10 +104,11 @@ def test_tc_tool_4_readme_lists_runs_newest_first() -> None:
     assert page.index("bbb") < page.index("aaa")
 
 
-def test_tc_tool_18_the_python_tests_row_shows_the_time_of_the_stress_run(tmp_path: Path) -> None:
+def test_tc_tool_18_the_python_tests_row_shows_the_measured_times(tmp_path: Path) -> None:
     """TC-TOOL-18: the note of the python-tests row names the time of the 1,000-request run that TC-STR-1
-    stores in the JUnit file as the test-suite property stress_run_s ("stress run 9.6 s"), after any
-    other note; a run without it (--quick) has no such note."""
+    stores in the JUnit file as the test-suite property stress_run_s, then the race page's mean frame
+    time that TC-WEB-14 stores as page_frame_ms ("stress run 9.6 s; page frame 16.7 ms"), whatever their
+    order in the file, after any other note; a run without them (--quick) has no such note."""
     with_stress = tmp_path / "with.xml"
     with_stress.write_text(JUNIT_WITH_STRESS, encoding="utf-8")
     without_stress = tmp_path / "without.xml"
@@ -113,8 +116,8 @@ def test_tc_tool_18_the_python_tests_row_shows_the_time_of_the_stress_run(tmp_pa
     suite_with = ElementTree.parse(with_stress).getroot().find("testsuite")
     suite_without = ElementTree.parse(without_stress).getroot().find("testsuite")
     assert suite_with is not None and suite_without is not None
-    assert test_report.stress_run_note(suite_with) == "stress run 9.6 s"
-    assert test_report.stress_run_note(suite_without) == ""
+    assert test_report.measured_note(suite_with) == "stress run 9.6 s; page frame 16.7 ms"
+    assert test_report.measured_note(suite_without) == ""
     assert test_report.join_notes(["", "stress run 9.6 s"]) == "stress run 9.6 s"
     quick = "3 slow tests left out (--quick)"
     assert test_report.join_notes([quick, ""]) == quick

@@ -1,7 +1,9 @@
 /* The race page's look (milestone M3): look A, "the section drawing" (docs/looks/look-a.html), built for
    real data. Blueprint blue, chalk lines, one signal orange. sim/page.py puts this file and its fonts
    (web/fonts/, OFL) into the page. Only logical properties, so dir="rtl" mirrors the drawing by itself.
-   What changes while playing: each elevator box's transform and --o (doors), the scrubber's fill. */
+   What changes while playing: each elevator box's transform and --o (doors), the scrubber's fill.
+   From 1,100 px wide the panels stand side by side in a fixed sheet; below that (a phone) they stand one
+   under the other and the page scrolls (the last section). */
 
 @font-face { font-family: "IBM Plex Sans Hebrew"; font-weight: 400; src: url("fonts/ibm-plex-sans-hebrew-hebrew-400-normal.woff2") format("woff2"); unicode-range: U+0307-0308, U+0590-05FF, U+200C-2010, U+20AA, U+25CC, U+FB1D-FB4F; }
 @font-face { font-family: "IBM Plex Sans Hebrew"; font-weight: 400; src: url("fonts/ibm-plex-sans-hebrew-latin-400-normal.woff2") format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
@@ -85,7 +87,6 @@ button:hover, select:hover {
   grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 23.5rem;  /* room for a scroll bar beside the list */
   box-sizing: border-box;
   height: calc(100vh - 1.1rem);
-  max-height: 60rem;  /* a phone shows the sheet whole, 1280 px wide (the viewport line): no taller than a screen */
   margin: .55rem;
   border: 1.5px solid var(--ink);
   box-shadow: inset 0 0 9rem rgba(4, 18, 40, .55);
@@ -109,10 +110,14 @@ button:hover, select:hover {
 .head h1 {
   font-size: 1.4rem;
 }
+.head > :first-child, .lang {
+  flex: none;  /* the title and the language switch never shrink: the picker and the lines give way */
+}
 .head h1, .ph h2, .nums b, .hero b, .clock b, .tag, .el, .lang [aria-pressed="true"], select {
   font-weight: 600;
 }
 select {
+  min-width: 0;
   max-width: 24rem;
   padding: .1rem .3rem;
   border-bottom: 1.5px solid var(--ink);
@@ -120,6 +125,12 @@ select {
 }
 .alloc {
   flex: 1 1 10rem;
+}
+.rec {  /* a block, so a long line ends in an ellipsis where a narrow head has no room */
+  display: block;
+  align-self: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .lang [aria-pressed="true"] {
   box-shadow: inset 0 -2px var(--signal);
@@ -220,16 +231,16 @@ select {
 .lvl > .under {
   background: var(--earth);
 }
-.core {
+.core {  /* the landing never under 5.5rem, so it always holds a chip; the shafts give way first */
   display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr) repeat(var(--e), 4.2rem);
+  grid-template: minmax(0, 1fr) / minmax(5.5rem, 1fr) repeat(var(--e), minmax(2.8rem, 4.2rem));
   border: 2px solid var(--ink);
   border-bottom-width: 3px;
   background: linear-gradient(to top, var(--hair) 1px, transparent 1px) 0 100% / 100% calc(100% / var(--n));
   contain: size layout;  /* no waiting crowd can stretch the building (panel must-fix) */
 }
 .narrow .core {
-  grid-template-columns: minmax(0, 1fr) repeat(var(--e), 2.8rem);
+  grid-template-columns: minmax(5.5rem, 1fr) repeat(var(--e), minmax(1.9rem, 2.8rem));
 }
 .dim {
   display: flex;
@@ -309,7 +320,7 @@ select {
   background: linear-gradient(to top right, var(--x)), linear-gradient(to top left, var(--x)), rgba(5, 20, 42, .62);
   opacity: .6;
 }
-.sh > .bub, .st, .skip, .el, .load {
+.sh > .bub, .st, .skip, .el, .load, .nx, .dir {
   position: absolute;
   inset-inline: 0;
 }
@@ -329,6 +340,20 @@ select {
   height: calc(100% / var(--n));
   background: var(--hatch);
 }
+.nx {  /* the next stop: a mark on the rope, one floor high, moved to its floor when a flight starts */
+  bottom: 0;
+  display: grid;
+  place-items: center;
+  height: calc(100% / var(--n));
+}
+.nx::before, .nxkey {
+  content: "";
+  width: .42rem;
+  height: .42rem;
+  border: 1.5px solid var(--signal);
+  background: var(--deep);
+  rotate: 45deg;
+}
 .el {
   --a: calc(50% - var(--o, 0) * 44%);
   --b: calc(50% + var(--o, 0) * 44%);
@@ -336,9 +361,9 @@ select {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: .4rem;
+  gap: .3rem;
   height: calc(100% / var(--n));
-  margin-inline: 3px;
+  margin-inline: 2px;
   box-shadow: inset 0 -2px color-mix(in srgb, currentColor 30%, transparent);  /* the load bar's track */
   background: var(--signal);
   color: var(--deep);
@@ -353,6 +378,26 @@ select {
   background: var(--deep);
   box-shadow: inset 0 0 0 1.5px;
   color: var(--signal);
+}
+.dir {  /* the direction of a flight: one floor high, moved with the box, its arrow on the leading edge */
+  bottom: 0;
+  height: calc(100% / var(--n));
+}
+.dir::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  width: 0;
+  margin-inline: auto;
+  border: .28rem solid transparent;
+}
+.dir.up::before {
+  bottom: 100%;
+  border-bottom-color: var(--signal);
+}
+.dir.down::before {
+  top: 100%;
+  border-top-color: var(--signal);
 }
 .sh.sel .el {
   outline: 2px solid var(--ink);
@@ -393,13 +438,30 @@ select {
   align-items: center;
   gap: .2rem 1.1rem;
 }
-.skipkey, .wkey {
+.skipkey, .wkey, .swatch, .nxkey {
   display: inline-block;
   width: .8rem;
   height: .7rem;
   vertical-align: -.1em;
 }
-.elkey {
+.swatch {
+  width: 1.2rem;
+}
+.swatch.open {  /* the doors open: the lamp between the two leaves */
+  background: linear-gradient(90deg, var(--signal) 18%, var(--lamp) 0 82%, var(--signal) 0);
+}
+.swatch.idle {
+  background: var(--deep);
+  box-shadow: inset 0 0 0 1.5px var(--signal);
+}
+.nxkey {
+  width: .42rem;
+  height: .42rem;
+  margin-inline: .2rem;
+}
+.elkey {  /* built as a box is (the id, then the count), so it mirrors with the page as the boxes do */
+  display: inline-flex;
+  gap: .3rem;
   padding: 0 .35rem;
   background: var(--signal);
   color: var(--deep);
@@ -420,9 +482,17 @@ select {
   background: var(--ink);
   color: var(--deep);
 }
-#play.on use[href="#s-play"], #play:not(.on) use[href="#s-pause"], .v:not(.best) .ok, .v.none .q,
-.narrow .eid, .flat .eid, .narrow .el small, .flat .el small {
-  display: none;
+#play.on use[href="#s-play"], #play:not(.on) use[href="#s-pause"] {
+  display: none;  /* the play button shows what a click does */
+}
+.v:not(.best) .ok, .v.none .q {
+  display: none;  /* a check mark only beside the better number; no unit beside a dash */
+}
+.slim .eid, .flat .eid, .slim .el small, .flat .el small {
+  display: none;  /* a slim shaft or a flat floor (measured by the script): the rider count only */
+}
+.thin .st {
+  display: none;  /* a thin shaft (measured by the script) has no room for a word; the box shows its state */
 }
 .scrub {  /* left to right in both languages, like every media player */
   position: relative;
@@ -478,6 +548,12 @@ select {
   justify-content: space-between;
   gap: .5rem;
   border-bottom: 1.5px solid var(--ink);
+  font-size: .95rem;
+}
+.tcap {  /* the tour's caption: two lines kept free, so a caption never moves the list */
+  min-height: 2.7em;
+  padding: .25rem .6rem;
+  border-inline-start: 3px solid var(--signal);
   font-size: .95rem;
 }
 .dec {
@@ -546,4 +622,93 @@ select {
   width: var(--w);
   height: .3rem;
   background: currentColor;
+}
+
+/* under 1,280 px the type stops shrinking with the window (15 px, the html rule), and a panel head has no
+   room for name, stamp and number side by side: the stamp takes the place of the method's subtitle (the
+   bubble still says which method), both heads alike, so a 30-floor building keeps rows a group fits in */
+@media (max-width: 1279px) {
+  .ph {
+    display: grid;
+    grid-template: "mk name hero" auto "mk stamp hero" auto / auto minmax(0, 1fr) auto;
+    column-gap: .6rem;
+  }
+  .ph > div:not(.hero) {
+    display: contents;  /* the method's name and subtitle take their own places in the head's grid */
+  }
+  .ph > .mk {
+    grid-area: mk;
+  }
+  .mname {
+    grid-area: name;
+    justify-self: start;
+  }
+  .msub {
+    display: none;
+  }
+  .stamp {
+    grid-area: stamp;
+    justify-self: start;
+    margin: .15rem 0 0;
+  }
+  .hero {
+    grid-area: hero;
+  }
+}
+
+/* narrower than 1,100 px, a phone: the panels stand one under the other, the side column under them, and
+   the page scrolls down; the controls come first, so the clock and play are in reach */
+@media (max-width: 1099px) {
+  .sheet {
+    grid-template: none / minmax(0, 1fr);
+    height: auto;
+  }
+  .head {
+    flex-wrap: wrap;
+  }
+  .head > * + * {
+    border-inline-start: 0;  /* the head wraps: a divider would stand at the end of a line */
+  }
+  .race {
+    grid-template: none / minmax(0, 1fr);
+  }
+  .ctl {
+    order: -1;
+    padding: 0 0 .45rem;
+    border-top: 0;
+    border-bottom: 1.5px solid var(--ink);
+  }
+  .scrub {
+    flex-basis: 100%;
+    order: 1;
+  }
+  .pan {
+    grid-template-rows: auto 34rem auto;
+  }
+  .ph {  /* a phone has the height: the subtitle comes back */
+    grid-template-areas: "mk name hero" "mk sub hero" "mk stamp hero";
+  }
+  .msub {
+    display: block;
+    grid-area: sub;
+  }
+  .pan + .pan {
+    margin: 0;
+    padding: .6rem 0 0;
+    border-inline-start: 0;
+    border-top: 1px solid var(--hair);
+  }
+  .nums {
+    flex-wrap: wrap;
+  }
+  .nums li {
+    flex-basis: 40%;
+  }
+  .side {
+    border-inline-start: 0;
+    border-top: 1.5px solid var(--ink);
+  }
+  .list {
+    max-height: 24rem;
+  }
 }

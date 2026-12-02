@@ -10,12 +10,14 @@ Four kinds of checks:
   at the end, as sim/metrics.py; the leader it shows never jumps or names the panel behind; every line of
   "Why this elevator?" adds up.
 - A headless browser (skipped when Node cannot load `playwright`; marked slow): the page opens from a file
-  with no console error and no request, and its controls work; it plays a 20-floor, 6-elevator race at x10
-  for 10 seconds, and the mean frame time goes into the test report; the decision list shows the elevator
-  of output.csv for every request; the waiting marks and the riders equal Recording.snapshot and no group
-  is ever out of sight; the state words do not flicker; "Why this elevator?" and the comparison show what
-  the data says; both languages read right; nothing overlaps or is cut at 1280x720 and on a phone. The
-  two stills of docs/looks/ are made the same way.
+  with no console error and no request, and its controls work (the space key too); it plays a 20-floor,
+  6-elevator race at x10 for 10 seconds, and the mean frame time goes into the test report; the decision
+  list shows the elevator of output.csv for every request; the waiting marks and the riders equal
+  Recording.snapshot and no group is ever out of sight, at 1280x720, at 1100x700 and on a phone, where
+  the panels stand one under the other; a moving elevator shows its direction and its next stop; the
+  state words do not flicker; a scrubbed moment shows the same stamps whatever came before; "Why this
+  elevator?", the comparison and the tour show what the data says; both languages read right; nothing
+  overlaps or is cut. The two stills of docs/looks/ are made the same way.
 - The command line: `page [--publish]` and the page at the end of `demo`, with EX3_OUT in a test folder.
 
 The stored recordings in tests/vectors/recordings/: web_tower6 and web_small4 come from the engine with the
@@ -72,7 +74,7 @@ EXPLAIN = "check_7_floors"  # stored: a real race of the demo set, both methods 
 COMPARISON = STORED_DIR / "comparison.json"  # stored: a real comparison table (python -m sim compare)
 HEBREW = re.compile(r"[\u0590-\u05FF]")  # a Hebrew letter or mark
 JPEG_SIZE = (2880, 1800)  # pixels of a still: 1440x900 at device scale factor 2
-TOUR: list[dict[str, Any]] = [  # a three-step tour: carried in the data for the video tool, not played
+TOUR: list[dict[str, Any]] = [  # a three-step tour, played with ?tour=1 (TC-WEB-24); the video has its own
     {"at_s": 0.0, "scenario": EXPLAIN, "speed": 100, "caption": {"he": "צעד ראשון", "en": "Step one"}},
     {"at_s": 0.6, "time_s": 40.0, "select": "R3", "caption": {"he": "צעד שני", "en": "Step two"}},
     {"at_s": 1.2, "play": False, "caption": {"he": "צעד שלישי", "en": "Step three"}},
@@ -88,9 +90,12 @@ TOO_EARLY = 5  # the leader is named only when both runs have this many passenge
 PERF_REQUESTS = 300  # passengers of each panel in the frame-time check
 BIG_REQUESTS = 120  # passengers of each panel of the 30-floor building
 BIG = "big_30x6"  # made in the test: 30 floors, 6 elevators (the largest building the page must draw)
+QUAD_REQUESTS = 160  # passengers of each panel of the 4-elevator tower: a crowd on every landing
+QUAD = "quad_20x4"  # made in the test: 20 floors, 4 elevators (the towers of the demo set have 4)
+RESCRUB_MOMENTS = 6  # moments of the re-scrub check (TC-WEB-34)
 TEXTS_FILE = REPO_ROOT / "web" / "texts.json"  # the page's texts, {key: [Hebrew, English]}
 FRAME_PROPERTY = "page_frame_ms"  # TC-WEB-14 stores the mean frame time under this name for the test report
-RECORDED_COPY_REQUIRED = False  # the integrator sets True once docs/demo/index.html is made (M3 closed)
+RECORDED_COPY_REQUIRED = True  # docs/demo/index.html is made (sim page --publish): a missing copy fails
 WORD_HOLD_S = 0.5  # a state word stays at least this long on screen (web/app.js WORD_HOLD_MS)
 LEAD_SWITCH_S = 1.0  # a new leader is named only when ahead by this much (web/app.js LEAD_SWITCH_S)
 LEAD_CALM_S = 5.0  # seconds of the run between the shown leader and a new one on the other panel
@@ -144,9 +149,10 @@ def _requests(seed: int, floors: list[int], count: int, gap_s: float, lobby: int
     return made
 
 
-def tower_building(low: int, high: int, name: str) -> SimConfig:
+def tower_building(low: int, high: int, name: str, count: int = 6) -> SimConfig:
     """Returns a building with 6 elevators: E2 small (people are left behind), E5 an express that stops
     only at the lobby and the top half, E6 for the out-of-service list. low, high: its floors. name: its name.
+    count: how many of the six it keeps, from E1 on.
     """
     every = {"min": low, "max": high}
     express = [0] + list(range((high + 1) // 2, high + 1))
@@ -164,7 +170,7 @@ def tower_building(low: int, high: int, name: str) -> SimConfig:
             "name": name,
             "floors": every,
             "metadata": {"building_type": "office", "lobby_floor": 0},
-            "elevators": elevators,
+            "elevators": elevators[:count],
         },
     }
     return contract_io.parse_config(raw)
@@ -467,16 +473,41 @@ def sample_times(item: dict[str, Any], count: int, seed: int) -> list[float]:
     return sorted(rng.uniform(0.0, end) for _ in range(count))
 
 
-def generated_race(name: str, low: int, high: int, count: int) -> list[dict[str, Any]]:
-    """Returns a scripted race on a 6-elevator tower made in the test (not stored).
+def generated_race(name: str, low: int, high: int, count: int, elevators: int = 6) -> list[dict[str, Any]]:
+    """Returns a scripted race on a tower made in the test (not stored).
 
-    name: the scenario's name. low, high: the floors. count: requests.
+    name: the scenario's name. low, high: the floors. count: requests. elevators: how many, up to 6.
     """
-    config = tower_building(low, high, f"{high - low + 1} floors")
+    config = tower_building(low, high, f"{high - low + 1} floors", elevators)
     requests = _requests(21, list(range(low, high + 1)), count, 1.5, 0)
     floors = high - low + 1
-    title = {"he": f"מגדל של {floors} קומות, {count} נוסעים", "en": f"{floors} floors, {count} passengers"}
+    title = {
+        "he": f"מגדל של {floors} קומות ו-{elevators} מעליות, {count} נוסעים",
+        "en": f"{floors} floors, {elevators} elevators, {count} passengers",
+    }
     return race(name, title, config, requests, ())
+
+
+def close_moments(items: list[dict[str, Any]], count: int) -> list[float]:
+    """Returns moments of a race, spread over it, at which the leader at the end leads by less than
+    LEAD_SWITCH_S as shown (but is not level): there the page would keep naming a leader it named before
+    and show "close" when it named none, so a scrub to them depends on what came before unless the page
+    forgets the shown leader on every jump. items: the two recordings. count: how many moments at most.
+    """
+    end = max(float(item["end_time_s"]) for item in items)
+    final = [shown_tenths(slow_numbers(item, end)["mean_total"]) for item in items]
+    leader = 0 if final[0] < final[1] else 1
+    found: list[float] = []
+    for step in range(int(end / LEAD_STEP_S)):
+        t = step * LEAD_STEP_S
+        numbers = [slow_numbers(item, t) for item in items]
+        if min(n["arrived"] for n in numbers) < TOO_EARLY:
+            continue
+        diff = shown_tenths(numbers[0]["mean_total"]) - shown_tenths(numbers[1]["mean_total"])
+        if diff != 0 and abs(diff) < LEAD_SWITCH_S * 10 and (0 if diff < 0 else 1) == leader:
+            found.append(t)
+    spread = max(1, len(found) // count)
+    return found[::spread][:count]
 
 
 # ---------------------------------------------------------------------------
@@ -896,9 +927,13 @@ def test_tc_web_10_states_and_live_numbers_equal_a_slow_python_count(tmp_path: P
 
 @pytest.mark.skipif(not node_ready(), reason="node is not installed here; the page's texts are not checked")
 def test_tc_web_20_every_text_has_both_languages(tmp_path: Path) -> None:
-    """TC-WEB-20: every key of the page's dictionary (web/texts.json) has a Hebrew text (with Hebrew letters)
-    and an English one (with none); every key the markup and the script ask for is in the dictionary, also
-    each allocator kind of the command line (serial for the board) and the fallback for any other."""
+    """TC-WEB-20: every key of the page's dictionary (web/texts.json) is given once and has a Hebrew text
+    (with Hebrew letters) and an English one (with none); every key the markup and the script ask for is
+    in the dictionary, also each allocator kind of the command line (serial for the board) and the
+    fallback for any other."""
+    pairs = json.loads(TEXTS_FILE.read_text(encoding="utf-8"), object_pairs_hook=lambda found: found)
+    keys = [key for key, _value in pairs]
+    assert len(keys) == len(set(keys)), [key for key in keys if keys.count(key) > 1]
     texts = run_node("pure.js", {"do": "texts"}, tmp_path, NODE_WAIT_S)
     for key, pair in texts.items():
         assert isinstance(pair, list) and len(pair) == 2, key
@@ -916,7 +951,7 @@ def test_tc_web_20_every_text_has_both_languages(tmp_path: Path) -> None:
     asked |= {f"k_{kind}" for kind in (cli.KIND_C, cli.KIND_TWIN, cli.KIND_TCP, cli.KIND_SERIAL, "other")}
     asked.discard(page.VERDICT_KEY)  # made by sim/page.py for each page, in both languages (TC-WEB-30)
     asked |= {f"{part}_{method}" for part in ("m", "s") for method in METHODS}
-    assert {key for key in found if key.endswith("_")} == {"p_", "st_"}
+    assert {key for key in found if key.endswith("_")} == {"p_", "st_", "k_"}
     assert asked - set(texts) == set()
 
 
@@ -955,7 +990,9 @@ def test_tc_web_28_the_shown_leader_does_not_jump(tmp_path: Path) -> None:
     asks = [[few, more, False], [few, waiting, False], [few, waiting, True]]
     leads = []
     for args in asks:
-        leads.append(run_node("pure.js", {"do": "call", "fn": "leaderOf", "args": args}, tmp_path, NODE_WAIT_S))
+        leads.append(
+            run_node("pure.js", {"do": "call", "fn": "leaderOf", "args": args}, tmp_path, NODE_WAIT_S)
+        )
     assert [lead["lead"] for lead in leads] == [0, None, 0]
     assert close_enough(leads[0]["by"], 1.1)  # 21.1 - 20.0 as shown, not 21.06 - 20.04
 
@@ -978,7 +1015,7 @@ def _check_stamps(texts: dict[str, list[str]], step: dict[str, Any], where: tupl
     lower = 0 if means[0] < means[1] else 1
     assert step["check"] == lower, (where, step)
     if shown["lead"] == -1:
-        assert stamps == [texts["close"][0]] * 2, (where, step)
+        assert stamps == [texts["tight"][0]] * 2, (where, step)
         return
     assert shown["lead"] == lower, (where, step)
     assert stamps[lower].startswith(texts["ahead"][0].split("{}")[0]), (where, step)
@@ -1021,13 +1058,15 @@ def browser_report(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     """Runs tests/web/browser.js once on two pages and returns what it saw, with the test's own data.
 
     The full page: the two stored scripted races, a 20-floor 6-elevator race with 300 passengers in each
-    panel (the frame-time check), a 30-floor 6-elevator race (the largest building the page must draw) and
-    the stored real race with `explain`; the stored comparison table and the run info.
-    The bare page: the two stored scripted races only, with no comparison table and no run info.
+    panel (the frame-time check), a 20-floor 4-elevator race, a 30-floor 6-elevator race (the largest
+    building the page must draw) and the stored real race with `explain`; the stored comparison table,
+    the run info and the tour TOUR.
+    The bare page: the two stored scripted races only, with no comparison table, no run info, no tour.
     """
     folder = tmp_path_factory.mktemp("browser")
     recordings = all_stored()
     recordings += generated_race("perf_20x6", -2, 17, PERF_REQUESTS)
+    recordings += generated_race(QUAD, -2, 17, QUAD_REQUESTS, 4)
     recordings += generated_race(BIG, -2, 27, BIG_REQUESTS)
     real, no_room = explain_race()
     recordings += real
@@ -1037,16 +1076,20 @@ def browser_report(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     bare = folder / "bare page.html"
     page.make_page(all_stored(), None, None, bare)
     whys = [no_room] + [request_id for request_id in ("R1", "R2", "R5") if request_id != no_room]
+    moments = close_moments(real, RESCRUB_MOMENTS)
     request = {
         "page": str(out),
         "bare": str(bare),
         "decisions": [TOWER, SMALL, EXPLAIN],
         "why": {"scenario": EXPLAIN, "ids": whys, "none": TOWER},
-        "landing": [TOWER, BIG],
+        "landing": [TOWER, QUAD, BIG],
+        "tour": [step["caption"]["he"] for step in TOUR],
+        "rescrub": {"scenario": EXPLAIN, "times": moments},
         "shots": str(folder / "stills"),
     }
     report: dict[str, Any] = run_node("browser.js", request, folder, BROWSER_WAIT_S)
     facts: dict[str, Any] = {"recordings": recordings, "no_room": no_room, "whys": whys, "folder": folder}
+    facts["rescrub"] = moments
     report["test"] = facts
     return report
 
@@ -1061,8 +1104,9 @@ slow_browser = pytest.mark.skipif(
 def test_tc_web_11_the_page_opens_with_no_error_and_no_request(browser_report: dict[str, Any]) -> None:
     """TC-WEB-11: opened from a file, the page shows no console error, makes no request, and starts in
     Hebrew, right to left, with the first scenario (the page holds no office_morning) and its two panels,
-    the allocator line and the recorded-run line; no text is under 12 px at 1280x720; a phone shows the
-    whole sheet, 1280 px wide and scaled to its screen, with nothing to scroll sideways."""
+    the allocator line, the recorded-run line, the legend's sample elevator (the race's E1, 70% full)
+    and no tour caption; no text is under 12 px at 1280x720; on a phone the panels stand one under the
+    other at the phone's own width, with nothing to scroll sideways."""
     assert browser_report["errors"] == []
     assert browser_report["requests"] == []
     first = browser_report["first"]
@@ -1072,30 +1116,44 @@ def test_tc_web_11_the_page_opens_with_no_error_and_no_request(browser_report: d
     assert first["floors_label"] == "20 קומות"
     assert "התאום בפייתון" in first["allocator"]
     assert first["rec"].startswith("הרצה מוקלטת")
+    assert first["key"] == "E1" + "9/13"
+    assert first["cap_hidden"] is True
     assert first["min_font_px"] >= 12.0, first["min_font_px"]
     assert browser_report["english"]["min_font_px"] >= 12.0
-    phone = browser_report["phone"]
-    assert phone["layout_width"] == 1280 and phone["scroll_width"] <= 1280 and phone["sheet_right"] <= 1280
-    assert abs(phone["scale"] - 390 / 1280) < 0.01, phone
+    assert browser_report["phone"] == {"layout_width": 390, "scroll_width": 390, "stacked": True}
 
 
 @pytest.mark.slow
 @slow_browser
 def test_tc_web_12_the_picker_and_the_language_switch_work(browser_report: dict[str, Any]) -> None:
     """TC-WEB-12: the picker lists every scenario by its title and redraws the race (a race shorter than
-    120 s opens at x1, a longer one at x10); the switch turns the page to English, left to right, and
+    120 s opens at x1, a longer one at x10) with its own legend sample; the switch turns the page to English,
+    left to right, and
     back; ?lang=en opens it in English; ?r=R1 highlights that request's mark and the elevator it was
     given, in both panels; a page with no run info names each race's own allocator, in Hebrew."""
     picker = browser_report["picker"]
     assert picker["options"] == [
         "מגדל של 20 קומות ושש מעליות",
         "ארבע קומות ושתי מעליות",
-        f"מגדל של 20 קומות, {PERF_REQUESTS} נוסעים",
-        f"מגדל של 30 קומות, {BIG_REQUESTS} נוסעים",
+        f"מגדל של 20 קומות ו-6 מעליות, {PERF_REQUESTS} נוסעים",
+        f"מגדל של 20 קומות ו-4 מעליות, {QUAD_REQUESTS} נוסעים",
+        f"מגדל של 30 קומות ו-6 מעליות, {BIG_REQUESTS} נוסעים",
         stored(EXPLAIN, LEAST)["scenario"]["title"]["he"],
     ]
-    assert picker["small"] == {"floors_label": "4 קומות", "shafts": 4, "levels": 8, "speed": "1"}
-    assert picker["big"] == {"floors_label": "30 קומות", "shafts": 12, "levels": 60, "speed": "10"}
+    assert picker["small"] == {
+        "floors_label": "4 קומות",
+        "shafts": 4,
+        "levels": 8,
+        "speed": "1",
+        "key": "E14/6",
+    }
+    assert picker["big"] == {
+        "floors_label": "30 קומות",
+        "shafts": 12,
+        "levels": 60,
+        "speed": "10",
+        "key": "E19/13",
+    }
     english = browser_report["english"]
     assert (english["lang"], english["dir"], english["h1"]) == ("en", "ltr", "Smart elevator")
     assert english["floors_label"] == "20 floors"
@@ -1111,13 +1169,15 @@ def test_tc_web_12_the_picker_and_the_language_switch_work(browser_report: dict[
 @pytest.mark.slow
 @slow_browser
 def test_tc_web_13_play_pause_the_speeds_and_the_scrubber_work(browser_report: dict[str, Any]) -> None:
-    """TC-WEB-13: x1 moves the clock about 1 s per second and x100 about 100 s; pause holds it; the
-    scrubber jumps the clock and both panels' numbers, and its end is the run's true end (every elevator
-    idle there); each control shows its state."""
+    """TC-WEB-13: x1 moves the clock about 1 s per second and x100 about 100 s; pause holds it; the space
+    key plays and pauses; the scrubber jumps the clock and both panels' numbers, and its end is the run's
+    true end (every elevator idle there, and the stamps name the leader or the tie, never "too early");
+    each control shows its state."""
     controls = browser_report["controls"]
     assert 0.5 <= controls["x1_per_s"] <= 1.6, controls
     assert 60.0 <= controls["x100_per_s"] <= 130.0, controls
     assert controls["paused_moved"] == 0.0
+    assert controls["space"] == ["playing", "paused"]
     assert controls["pressed"] == {"x1": "false", "x10": "false", "x100": "true"}
     assert controls["scrub_clock"] == controls["scrub_want"]
     assert controls["scrub_arrived"][0] != "0" or controls["scrub_arrived"][1] != "0"
@@ -1125,6 +1185,7 @@ def test_tc_web_13_play_pause_the_speeds_and_the_scrubber_work(browser_report: d
     assert abs(controls["end_clock"] - controls["end_max"]) < 1e-6  # the input keeps 12 digits
     texts = browser_report["texts"]
     assert set(controls["end_words"]) <= {texts["st_idle"][0], texts["st_out"][0]}, controls["end_words"]
+    assert texts["early"][0] not in controls["end_stamps"], controls["end_stamps"]
 
 
 @pytest.mark.slow
@@ -1237,8 +1298,8 @@ def test_tc_web_22_why_this_elevator_shows_the_recorded_explanation(browser_repo
 def test_tc_web_23_the_comparison_shows_the_table_it_was_given(browser_report: dict[str, Any]) -> None:
     """TC-WEB-23: the comparison shows, per building by its Hebrew title and per kind of traffic, the mean
     total time of each method (one decimal) with a check mark beside the lower one, the best method's
-    change in percent, and a verdict sentence with the numbers of the verdict block; a page with no table
-    shows no lines and says so in one line."""
+    change in percent, and a verdict sentence that names the best method in quotes, with the numbers of
+    the verdict block; a page with no table shows no lines and says so in one line."""
     texts = browser_report["texts"]
     table = stored_comparison()
     shown = browser_report["cmp"]
@@ -1256,7 +1317,7 @@ def test_tc_web_23_the_comparison_shows_the_table_it_was_given(browser_report: d
     verdict = table["verdict"]
     want = [str(verdict["best_not_worse_on"]), str(verdict["profiles"])]
     assert re.findall(r"\d+", shown["verdict"]) == want
-    assert shown["verdict"].startswith(texts["m_" + verdict["best"]][0])
+    assert shown["verdict"].startswith("השיטה „" + texts["m_" + verdict["best"]][0] + "“ ")
     assert browser_report["cmp_bare"] == {"verdict": texts["noCmp"][0], "lines": 0}
 
 
@@ -1266,14 +1327,17 @@ def test_tc_web_25_both_languages_read_right(browser_report: dict[str, Any]) -> 
     """TC-WEB-25: in English no visible text has a Hebrew letter (but the switch's own "עברית"); in Hebrew
     every run of digits or Latin letters inside a Hebrew text is isolated left to right, and no visible
     text holds a Latin word but an id (E1, R26~2) and the switch's own "English"; ids such as R26~2 sit in
-    a left-to-right isolated box. Checked with a passenger left behind and at the end. The two stills
-    (1440x900 at scale 2) are made."""
+    a left-to-right isolated box; no tooltip of the Hebrew page holds an English word; the legend's sample
+    elevator mirrors with the page as the real boxes do (the id where the reading starts). Checked with a
+    passenger left behind and at the end. The two stills (1440x900 at scale 2) are made."""
     bidi = browser_report["bidi"]
     assert bidi["en"] == [], bidi["en"][:5]
     assert bidi["he"] == [], bidi["he"][:5]
     assert re.fullmatch(r"R\d+~\d+", bidi["retry_id"])
     assert bidi["id_style"] == ["ltr", "isolate"]
     assert bidi["checked"] >= 200
+    assert bidi["titles"] == [], bidi["titles"]
+    assert browser_report["mirror"] == {"he": [True, True], "en": [True, True]}
     stills = Path(browser_report["test"]["folder"]) / "stills"
     for name in ("page-he.jpg", "page-en.jpg"):
         assert jpeg_size(stills / name) == JPEG_SIZE
@@ -1282,12 +1346,14 @@ def test_tc_web_25_both_languages_read_right(browser_report: dict[str, Any]) -> 
 @pytest.mark.slow
 @slow_browser
 def test_tc_web_26_nothing_overlaps_or_is_cut_off(browser_report: dict[str, Any]) -> None:
-    """TC-WEB-26: at 1280x720 (Hebrew and English) and on a phone, on the 6-elevator tower with passengers
-    left behind, the 7-floor race and the 30-floor tower, with a request selected: no two texts, controls
-    or waiting groups overlap, none leaves the screen, no text is cut sideways or up and down (state words,
-    elevator boxes, tags, the state words of the decision list), and the page does not scroll."""
+    """TC-WEB-26: at 1280x720 and 1100x700 (Hebrew and English) and on a phone, on the 6-elevator tower
+    with passengers left behind, the 7-floor race, the 30-floor tower and the 4-elevator tower, with a
+    request selected: no two
+    texts, controls or waiting groups overlap, none leaves the screen (on the phone: sideways), no text is
+    cut sideways or up and down (state words, elevator boxes, tags, the state words of the decision list),
+    and the page does not scroll (the phone's stacked page scrolls down only)."""
     texts = browser_report["texts"]
-    for key in ("desk_he", "desk_en", "phone_he"):
+    for key in ("desk_he", "desk_en", "narrow_he", "narrow_en", "phone_he"):
         seen = browser_report["layout"][key]
         assert seen["checked"] >= 150, (key, seen["checked"])
         assert seen["overlaps"] == [], (key, seen["overlaps"][:5])
@@ -1320,16 +1386,32 @@ def _landing_truth(item: dict[str, Any], loaded: Recording, t: float) -> dict[st
 @pytest.mark.slow
 @slow_browser
 def test_tc_web_31_the_landings_show_who_waits_for_which_elevator(browser_report: dict[str, Any]) -> None:
-    """TC-WEB-31: at 20 times of the 6-elevator tower and of the 30-floor tower, at 1280x720, each floor of
-    each panel shows exactly the passengers who wait there: a group per elevator (its tag and as many
-    passengers as wait for it, in the order of the shafts), a "+n" chip that counts the passengers of the
-    groups that did not fit, and the passengers left behind; each elevator's rider count equals
-    Recording.snapshot. No group ever lies outside its floor's row (out of sight), here, at 1440x900 or
-    on a phone."""
+    """TC-WEB-31: at 20 times of the 6-elevator tower, the 4-elevator tower and the 30-floor tower, at
+    1280x720, at 1100x700 (the narrowest side-by-side window) and on a phone, each floor of each panel
+    shows exactly the passengers who wait there: a group per elevator (its tag and as many passengers as
+    wait for it, in the order of the shafts), a "+n" chip that counts the passengers of the groups that
+    did not fit, and the passengers left behind; a floor where one elevator's passengers wait, and nobody
+    was left behind, always shows that elevator's tag; each elevator's rider count equals
+    Recording.snapshot. No group ever lies outside its floor's row (out of sight), there or at 1440x900."""
+    for size, races in browser_report["landing"].items():
+        _check_landings(browser_report, size, races)
+    for size, races in browser_report["hidden"].items():
+        for name, samples in races.items():
+            assert [pan["hidden"] for sample in samples for pan in sample["panels"]] == [0] * (
+                2 * len(samples)
+            ), (size, name)
+
+
+def _check_landings(browser_report: dict[str, Any], size: str, races: dict[str, Any]) -> None:
+    """Checks the landings of one window size against the recordings (TC-WEB-31).
+
+    browser_report: what browser.js saw. size: the name of the size. races: its samples per race.
+    """
     recordings = browser_report["test"]["recordings"]
-    folder = Path(browser_report["test"]["folder"]) / "landing"
+    folder = Path(browser_report["test"]["folder"]) / "landing" / size
     compared = 0
-    for name, samples in browser_report["landing"].items():
+    single = 0
+    for name, samples in races.items():
         for k, method in enumerate(METHODS):
             item = next(r for r in recordings if r["scenario"]["name"] == name and r["method"] == method)
             (folder / name / method).mkdir(parents=True, exist_ok=True)
@@ -1340,24 +1422,23 @@ def test_tc_web_31_the_landings_show_who_waits_for_which_elevator(browser_report
                 t = sample["t"]
                 shown = sample["panels"][k]
                 truth = _landing_truth(item, loaded, t)
-                assert shown["hidden"] == 0, (name, method, t)
+                assert shown["hidden"] == 0, (size, name, method, t)
                 assert shown["riders"] == truth["riders"], (name, method, t)
                 for floor, want in truth["floors"].items():
                     seen = shown["floors"][str(floor)]
-                    assert sum(want["groups"].values()) + want["left"] == want["outside"], (name, t, floor)
+                    where = (size, name, method, t, floor, seen, want)
+                    assert sum(want["groups"].values()) + want["left"] == want["outside"], where
                     tags = [tag for tag, _count in seen["groups"]]
-                    assert tags == sorted(tags, key=order.index), (name, method, t, floor, seen)
+                    assert tags == sorted(tags, key=order.index), where
                     for tag, count in seen["groups"]:
-                        assert want["groups"].get(tag) == count, (name, method, t, floor, seen, want)
+                        assert want["groups"].get(tag) == count, where
                     rest = sum(n for tag, n in want["groups"].items() if tag not in tags)
-                    assert (seen["rest"], seen["left"]) == (rest, want["left"]), (name, method, t, floor)
+                    assert (seen["rest"], seen["left"]) == (rest, want["left"]), where
+                    if len(want["groups"]) == 1 and want["left"] == 0:
+                        assert tags == list(want["groups"]), where
+                        single += 1
                     compared += 1
-    assert compared >= 200, compared
-    for size, races in browser_report["hidden"].items():
-        for name, samples in races.items():
-            assert [pan["hidden"] for sample in samples for pan in sample["panels"]] == [0] * (
-                2 * len(samples)
-            ), (size, name)
+    assert compared >= 300 and single >= 20, (size, compared, single)
 
 
 @pytest.mark.slow
@@ -1365,13 +1446,82 @@ def test_tc_web_31_the_landings_show_who_waits_for_which_elevator(browser_report
 def test_tc_web_32_the_state_words_do_not_flicker(browser_report: dict[str, Any]) -> None:
     """TC-WEB-32: played for 3 s of real time at x10 and at x100 on the 6-elevator tower, no state word
     under a shaft changes more often than once per WORD_HOLD_S, and the door phases show as one word,
-    "stopped" (never opens, doors open or closes)."""
+    "stop" (never opens, doors open or closes)."""
     texts = browser_report["texts"]
     doors = {texts["st_" + word][0] for word in DOOR_WORDS}
     for speed, seen in browser_report["churn"].items():
         assert seen["most"] <= 3.0 / WORD_HOLD_S + 1, (speed, seen)
         assert doors.isdisjoint(seen["words"]), (speed, seen["words"])
         assert texts["st_stop"][0] in seen["words"], (speed, seen["words"])
+
+
+@pytest.mark.slow
+@slow_browser
+def test_tc_web_24_the_tour_plays_its_steps(browser_report: dict[str, Any]) -> None:
+    """TC-WEB-24: with ?tour=1 the page plays the tour of its data (the three steps of TOUR, at their
+    seconds of real time): each caption shows in turn, in the page's language, and the steps did what
+    they say: the race picked, x100 pressed, the clock moved to 40 s and on, R3 selected with "Why this
+    elevator?" open, paused. Without ?tour=1, or with no tour in the data, there is no caption line."""
+    tour = browser_report["tour"]
+    assert tour["captions"] == [step["caption"]["he"] for step in TOUR]
+    assert tour["pick"] == EXPLAIN
+    assert tour["pressed"] == "100"
+    assert tour["row"] == "R3" and tour["why_open"] is True
+    assert tour["play"] == "paused"
+    assert tour["time_s"] >= 40.0
+    assert browser_report["first"]["cap_hidden"] is True
+    assert browser_report["tour_bare"]["cap_hidden"] is True
+
+
+def _piece_at(track: list[dict[str, Any]], t: float) -> dict[str, Any] | None:
+    """Returns the piece of an elevator's track that has started last by a time, as the page reads it
+    (web/app.js positionAt), or None before the first. track: the pieces. t: seconds."""
+    found = None
+    for piece in track:
+        if piece["t0"] <= t:
+            found = piece
+    return found
+
+
+@pytest.mark.slow
+@slow_browser
+def test_tc_web_33_a_moving_elevator_shows_its_direction_and_next_stop(
+    browser_report: dict[str, Any],
+) -> None:
+    """TC-WEB-33: at the 20 times of each tower of TC-WEB-31 (1280x720), every elevator box in a flight
+    carries the arrow of its direction (up or down, as the recording's flight goes) and its rope shows
+    the next-stop mark in the row of the floor where that flight ends; a standing elevator shows neither."""
+    recordings = browser_report["test"]["recordings"]
+    moving = 0
+    for name, samples in browser_report["landing"]["desk"].items():
+        for k, method in enumerate(METHODS):
+            item = next(r for r in recordings if r["scenario"]["name"] == name and r["method"] == method)
+            for sample in samples:
+                shafts = sample["panels"][k]["shafts"]
+                for elevator, shaft in zip(item["elevators"], shafts, strict=True):
+                    piece = _piece_at(item["tracks"][elevator["id"]], sample["t"])
+                    classes = shaft["look"].split()
+                    where = (name, method, sample["t"], elevator["id"], shaft)
+                    if piece is None or piece["kind"] != "move":
+                        assert (shaft["way"], shaft["next"]) == (None, None) and "go" not in classes, where
+                        continue
+                    way = "up" if piece["target"] > piece["x0"] else "down"
+                    assert "go" in classes and shaft["way"] == way, where
+                    assert shaft["next"] == piece["target"], where
+                    moving += 1
+    assert moving >= 50, moving
+
+
+@pytest.mark.slow
+@slow_browser
+def test_tc_web_34_a_scrubbed_moment_shows_the_same_stamps(browser_report: dict[str, Any]) -> None:
+    """TC-WEB-34: scrubbed to a moment of the real race, from its start and from its end, both panels'
+    stamps read the same: the page forgets the leader it showed before on every jump. The moments are
+    those where the final leader leads by under LEAD_SWITCH_S (as shown), where history would show."""
+    moments = browser_report["test"]["rescrub"]
+    assert len(moments) == RESCRUB_MOMENTS
+    for t, (from_start, from_end) in zip(moments, browser_report["rescrub"], strict=True):
+        assert from_start == from_end, (t, from_start, from_end)
 
 
 if __name__ == "__main__":

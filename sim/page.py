@@ -9,16 +9,17 @@ and nothing in sim/ imports anything from web/: web/ is read here as plain files
 The data block (format 1):
     {"format": 1, "recorded": null or {"date": "YYYY-MM-DD"}, "run_info": run-info.json or null,
      "comparison": comparison.json or null, "tour": a list of steps or null,
-     "texts": web/texts.json, "first": the scenario the page opens on, or null for the first one,
-     "buildings": {building of comparison.json: {"he": ..., "en": ...}},
+     "texts": web/texts.json and the comparison's texts, "first": the scenario the page opens on, or null
+     for the first one,
      "scenarios": [{"name": ..., "title": {"he": ..., "en": ...}, "lobby": the lobby floor,
                     "runs": {"nearest_elevator": recording.json, "least_added_time": recording.json}}]}
 Scenarios keep the order in which their first recording was given; inside a scenario the runs keep theirs.
 The lobby is resolved here by the simulator's own rule (generator.lobby_of), so the page holds no rule of
-the building; the building titles come from the comparison set (scenarios/comparison_set.json).
+the building. The comparison's lines are written here into the markup; their texts go into "texts": "b_" +
+building (its title from the comparison set, scenarios/comparison_set.json) and the verdict sentence.
 A step of the tour, for the video: {"at_s": real seconds from the start, and any of "scenario", "speed",
-"time_s", "play", "select" (a request id), "caption": {"he": ..., "en": ...}}. The page itself does not play
-it (cut in M3 for the code-line budget); the video tool reads it from the data block and drives the page.
+"time_s", "play", "select" (a request id), "caption": {"he": ..., "en": ...}}. The page plays it with
+?tour=1 in its address (web/app.js); the video records that.
 
 publish() turns a finished page into the recorded copy (docs/demo/index.html, PLAN D29); read_data() and
 read_numbers() read a page file back, for the test that compares the recorded copy with a fresh run.

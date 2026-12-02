@@ -1,7 +1,8 @@
 /* The race page's script (milestone M3): replays two recorded runs of the same requests side by side.
    It only draws what the recordings say. The one rule of the elevator world it holds is the motion
    formula of BUILD_SPEC section 3, written in the same order of operations as sim/motion.py.
-   In a browser it starts by itself and reads the page's data block (format 1, see sim/page.py).
+   In a browser it starts by itself and reads the page's data block (format 1, see sim/page.py); with
+   ?tour=1 in the address it also plays the data's tour, the script of the video (M5).
    Its texts are in web/texts.json, which sim/page.py puts into the data block. In Node,
    require("web/app.js") returns the pure functions and the (empty) TEXTS for the tests
    (tests/web/pure.js fills TEXTS from web/texts.json) and nothing else happens.
@@ -20,15 +21,18 @@ const LEAD_SWITCH_S = 1.0;        // a new leader is named only once it is ahead
 const SHOWN_MARKS = 3;            // direction marks per waiting group before "+n" (panel must-fix)
 const NARROW_FROM = 5;            // from this many elevators on, the box shows the count only
 const FLAT_PITCH_REM = 1.2;       // a floor lower than this (rem) also shows the count only
+const SLIM_SHAFT_REM = 3.9;       // a shaft narrower than this (rem) has no room for "E1 12/13": the count only
+const THIN_SHAFT_REM = 2.5;       // a shaft narrower than this (rem) has no room for its state word
+const KEY_LOAD = 0.7;             // the legend's sample elevator is this full
 const START_SPEED = 10;           // simulated seconds per real second when a race opens
 const SHORT_RUN_S = 120;          // a race shorter than this (seconds) opens at x1: at x10 it is over at once
 const MERGE_FROM = 10;            // from this speed on, the three door phases show as one word
-const DOOR_WORDS = ["opening", "open", "closing"];  // the phases merged into "stopped"
+const DOOR_WORDS = ["opening", "open", "closing"];  // the phases merged into "stop"
 const WORD_HOLD_MS = 500;         // a state word stays at least this long (real ms), so it can be read
 const MAX_FRAME_S = 0.25;         // the most real time one frame plays, seconds (after a hidden tab)
 const MS_PER_S = 1000;            // milliseconds per second
 const PERCENT = 100;              // a share written in percent
-const TENTHS = 10;                // "Why this elevator?" adds its times in tenths of a second
+const TENTHS = 10;                // times are shown with one decimal: the page adds and compares them in tenths
 const SUBPIXEL = 0.5;             // pixels a measured width may be off by rounding
 const SCRUB_SNAP_S = 1e-6;        // a scrubbed time this close to the end is the end, seconds
 const TICK_STEPS_S = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];  // ruler label steps, s
@@ -38,22 +42,44 @@ const LAST_LABEL = 0.92;          // no ruler label after this share of the run:
 const SECONDS_PER_MINUTE = 60;    // for the clock
 const LRI = "⁦";             // starts a left-to-right island inside Hebrew text
 const PDI = "⁩";             // ends it
-const NO_NUMBER = "–";            // a number that does not exist yet
+const NO_NUMBER = "–";       // a number that does not exist yet
 const LIST_ROWS = 30;             // rows the decision list keeps in the page, newest first (panel must-fix)
-const MINUS = "−";                // the minus sign of a formula or a change
+const MINUS = "−";           // the minus sign of a formula or a change
 const ARROW = ' <svg class="i to" aria-hidden="true"><use href="#to"/></svg> ';  // from one floor to the other
 const CHECK = '<svg class="i ok" aria-hidden="true"><use href="#ok"/></svg>';   // the better of two numbers
-const BETTER = [["mean_total", -1], ["arrived", 1], ["mean_wait", -1], ["max_wait", -1], ["left", -1]];  // +1: more is better
+const BETTER = [  // the live numbers that get a check mark, and which way is better (+1: more is better)
+  ["mean_total", -1],
+  ["arrived", 1],
+  ["mean_wait", -1],
+  ["max_wait", -1],
+  ["left", -1],
+];
 const TEXTS = {};                 // every text of the page, {key: [Hebrew, English]}: web/texts.json, filled at start
 
 // ---------------------------------------------------------------------------
 // STATE
 // ---------------------------------------------------------------------------
 
-const ui = {  // the page: language, data, the race on screen, the clock, the selection, the shown leader
-  lang: 0, data: null, pans: [], t: 0, end: 0, speed: START_SPEED, play: true, now: 0,
-  dirty: true, select: null, clockText: "", reqs: [], row: null, listHtml: null, lead: null,
-  follow: false, why: null,
+const ui = {
+  lang: 0,             // the page's language: 0 Hebrew, 1 English
+  data: null,          // the data block
+  pans: [],            // the panels of the race on screen, one per method
+  t: 0,                // the clock, seconds of the run
+  end: 0,              // the race's end: the later end of its runs, seconds
+  speed: START_SPEED,  // simulated seconds per real second
+  play: true,          // the clock moves
+  now: 0,              // the time of the last frame, real ms
+  dirty: true,         // the next frame draws again
+  select: null,        // the first id of the selected request, or null
+  row: null,           // the selected row's place in reqs, or null
+  reqs: [],            // the rows of the decision list (requestRows), oldest first
+  clockText: "",       // the clock as written
+  listHtml: null,      // the decision list as written
+  lead: null,          // the leader shown: 0 or 1, -1 (tied or close), null (too early)
+  follow: false,       // the list scrolls once to show the selected row and its "Why this elevator?"
+  why: null,           // the "Why this elevator?" box, moved under the selected row
+  tour: null,          // the tour being played, { steps, next, start: real ms of its first frame }, or null
+  caption: null,       // the tour's caption on screen, { he, en }, or null
 };
 
 // ---------------------------------------------------------------------------
@@ -106,9 +132,11 @@ function positionAt(track, el, t) {
   if (track.length === 0) {
     return { x: el.initial_floor, kind: "idle", seg: null };
   }
-  const seg = track[Math.max(0, upperBound(track, t, (piece) => piece.t0) - 1)];
+  const started = upperBound(track, t, (piece) => piece.t0);
+  const seg = track[Math.max(0, started - 1)];
   if (seg.kind !== "move") {
-    return { x: seg.floor, kind: t >= seg.t1 ? "idle" : seg.kind, seg: seg };
+    const kind = t >= seg.t1 ? "idle" : seg.kind;
+    return { x: seg.floor, kind: kind, seg: seg };
   }
   if (seg.leg === undefined) {
     seg.leg = makeLeg(seg.t0, seg.x0, seg.v0, seg.target, el.v_max, el.accel);
@@ -212,35 +240,101 @@ function liveNumbers(run, t) {
       left.add(p.first_id);
     }
   }
-  const meanTotal = arrived > 0 ? totalSum / arrived : null;
-  const meanWait = picked > 0 ? waitSum / picked : null;
-  const numbers = { total: run.total, arrived: arrived, mean_total: meanTotal, mean_wait: meanWait };
-  return Object.assign(numbers, { max_wait: maxWait, left: left.size });
+  return {
+    total: run.total,
+    arrived: arrived,
+    mean_total: arrived > 0 ? totalSum / arrived : null,
+    mean_wait: picked > 0 ? waitSum / picked : null,
+    max_wait: maxWait,
+    left: left.size,
+  };
 }
 
-/** Returns which run leads: { lead: 0 or 1 (the lower mean total time), -1 (level at one decimal),
- *  or null (too early: fewer than TOO_EARLY arrived in a run), by: seconds apart }. a, b: liveNumbers. */
-function leaderOf(a, b) {
-  if (a.arrived < TOO_EARLY || b.arrived < TOO_EARLY) {
-    return { lead: null, by: null };
+/** Returns the live numbers as the panel writes them: seconds with one decimal (a dash for none) and
+ *  counts. n: what liveNumbers gave. */
+function shownNumbers(n) {
+  return {
+    mean_total: seconds(n.mean_total),
+    arrived: String(n.arrived),
+    mean_wait: seconds(n.mean_wait),
+    max_wait: seconds(n.max_wait),
+    left: String(n.left),
+  };
+}
+
+/** Returns which run leads, by the mean total times as the panels show them (one decimal), so that
+ *  "ahead by" is always the difference of the two numbers beside it: { lead: 0 or 1 (the lower), -1 (the
+ *  same shown number) or null (too early), by: seconds apart, in tenths, final }. It is too early while
+ *  a run has fewer than TOO_EARLY passengers arrived, unless the race is final: over, or everyone in
+ *  both runs arrived. a, b: liveNumbers of the two runs. over: the clock stands at the race's end. */
+function leaderOf(a, b, over) {
+  const everyone = a.arrived === a.total && b.arrived === b.total;
+  const final = over || everyone;
+  const early = a.arrived < TOO_EARLY || b.arrived < TOO_EARLY;
+  if ((early && !final) || a.mean_total === null || b.mean_total === null) {
+    return { lead: null, by: null, final: final };
   }
-  const diff = a.mean_total - b.mean_total;
-  const by = Math.abs(diff);
-  if (by.toFixed(1) === "0.0") {
-    return { lead: -1, by: by };
+  const diff = tenthsOf(a.mean_total) - tenthsOf(b.mean_total);
+  const by = Math.abs(diff) / TENTHS;
+  if (diff === 0) {
+    return { lead: -1, by: by, final: final };
   }
-  return { lead: diff < 0 ? 0 : 1, by: by };
+  return { lead: diff < 0 ? 0 : 1, by: by, final: final };
 }
 
 /** Returns the leader to show after a new count, so the stamp does not jump between the panels: the
  *  leader shown so far stays named while it is ahead; a panel that takes the lead is named only once it
- *  is ahead by LEAD_SWITCH_S, and until then the race shows as tied. Never names a panel that is behind.
- *  shown: the lead shown so far (0, 1, -1 or null). now: what leaderOf gives now. */
+ *  is ahead by LEAD_SWITCH_S, and until then the race shows as close (lead -1). A final result is shown
+ *  as it is. Never names a panel that is behind. shown: the lead shown so far (0, 1, -1 or null).
+ *  now: what leaderOf gives now. */
 function holdLead(shown, now) {
-  if (now.lead === null || now.lead === shown || now.by >= LEAD_SWITCH_S) {
+  if (now.lead === null || now.final || now.lead === shown || now.by >= LEAD_SWITCH_S) {
     return now;
   }
-  return { lead: -1, by: now.by };
+  return { lead: -1, by: now.by, final: now.final };
+}
+
+/** Returns one panel's stamp: "ahead by" on the leader and "behind by" on the other (the difference of
+ *  the two shown times), "tied" for two equal shown times, "close" while a new leader is not yet ahead
+ *  by LEAD_SWITCH_S, "too early" before; nothing for a race of one panel.
+ *  lead: what holdLead gave. i: the panel's place. two: the race has two panels. */
+function stampText(lead, i, two) {
+  if (!two) {
+    return "";
+  }
+  if (lead.lead === null) {
+    return tr("early");
+  }
+  if (lead.lead === -1 && lead.by === 0) {
+    return tr("even");
+  }
+  if (lead.lead === -1) {
+    return tr("tight");
+  }
+  if (lead.lead === i) {
+    return tr("ahead", lead.by.toFixed(1));
+  }
+  return tr("behind", lead.by.toFixed(1));
+}
+
+/** Returns which panel gets the check mark of each number, {key: 0, 1 or null (equal, or missing)}:
+ *  the better shown value. The mean total time gets none while it is too early to name a leader, so the
+ *  mark never runs ahead of the stamp. a, b: the panels' shownNumbers. lead: what holdLead gave. */
+function checksOf(a, b, lead) {
+  const checks = {};
+  for (const [key, sign] of BETTER) {
+    checks[key] = null;
+    const named = key !== "mean_total" || lead.lead !== null;
+    if (named && a[key] !== NO_NUMBER && b[key] !== NO_NUMBER) {
+      const diff = (Number(b[key]) - Number(a[key])) * sign;
+      if (diff > 0) {
+        checks[key] = 1;
+      } else if (diff < 0) {
+        checks[key] = 0;
+      }
+    }
+  }
+  return checks;
 }
 
 // ---------------------------------------------------------------------------
@@ -251,7 +345,8 @@ function holdLead(shown, now) {
  *  an unknown key (a method this page has no name for) is shown as it is. key: a key of TEXTS.
  *  values: what goes into the {} marks, in order. */
 function tr(key, ...values) {
-  let text = (TEXTS[key] || [key, key])[ui.lang];
+  const pair = TEXTS[key] || [key, key];
+  let text = pair[ui.lang];
   for (const value of values) {
     text = text.replace("{}", LRI + value + PDI);
   }
@@ -260,12 +355,19 @@ function tr(key, ...values) {
 
 /** Returns text safe inside HTML. text: any text from the data (an id, a title). */
 function esc(text) {
-  return String(text).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  let safe = String(text).replace(/&/g, "&amp;");
+  safe = safe.replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return safe.replace(/"/g, "&quot;");
 }
 
 /** Returns seconds with one decimal, or NO_NUMBER. value: seconds or null. */
 function seconds(value) {
   return value === null ? NO_NUMBER : value.toFixed(1);
+}
+
+/** Returns a time as the page shows it (one decimal), in whole tenths of a second. value: seconds. */
+function tenthsOf(value) {
+  return Math.round(Number(value.toFixed(1)) * TENTHS);
 }
 
 /** Returns a time as mm:ss (minutes may pass 99). t: seconds. */
@@ -280,7 +382,8 @@ function $(id) {
   return document.getElementById(id);
 }
 
-/** Switches every text and the direction of the page to a language. lang: 0 Hebrew, 1 English. */
+/** Switches every text and the direction of the page to a language, then measures the drawing again
+ *  (the texts may change its sizes). lang: 0 Hebrew, 1 English. */
 function setLang(lang) {
   const code = lang === 0 ? "he" : "en";
   ui.lang = lang;
@@ -288,7 +391,11 @@ function setLang(lang) {
   document.documentElement.dir = lang === 0 ? "rtl" : "ltr";
   document.title = tr("title");
   for (const el of document.querySelectorAll("[data-t]")) {
-    el.textContent = tr(el.dataset.t, ...(el.dataset.v ? el.dataset.v.split(" ") : []));
+    let values = [];
+    if (el.dataset.v) {
+      values = el.dataset.v.split(" ");
+    }
+    el.textContent = tr(el.dataset.t, ...values);
   }
   for (const button of document.querySelectorAll(".lang button")) {
     button.setAttribute("aria-pressed", String(button.value === code));
@@ -300,34 +407,43 @@ function setLang(lang) {
   drawAllocator();
   $("rec").hidden = !ui.data.recorded;
   $("rec").textContent = ui.data.recorded ? tr("recorded") + LRI + ui.data.recorded.date + PDI : "";
-  for (const pan of ui.pans) {
-    resetPanel(pan);
-  }
   setPlay(ui.play);
+  drawCaption();
   drawWhy();
+  measure();
 }
 
-/** Writes which allocator answered: the run info's (in English with its own sentence why), else the one
- *  this race's first run names. A kind with no name of its own is "another allocator". */
+/** Writes which allocator answered: the run info's, else the one this race's first run names; in
+ *  English with the run's own sentence why. A kind with no name of its own is "another allocator". The
+ *  line may be cut short, so its tooltip holds it whole, in the page's language. */
 function drawAllocator() {
   const info = (ui.data.run_info && ui.data.run_info.allocator) || ui.pans[0].run.allocator;
-  const named = tr(TEXTS["k_" + info.kind] ? "k_" + info.kind : "k_other");
-  $("alloc").textContent = tr("allocator") + (ui.lang === 1 && info.why ? info.why : named);
-  $("alloc").title = info.why || info.kind;
+  let text = tr("k_other");
+  if (TEXTS["k_" + info.kind]) {
+    text = tr("k_" + info.kind);
+  }
+  if (ui.lang === 1 && info.why) {
+    text = info.why;  // written in English by sim/__main__.py
+  }
+  $("alloc").textContent = tr("allocator") + text;
+  $("alloc").title = tr("allocator") + text;
 }
 
 // ---------------------------------------------------------------------------
 // HELPERS: building the race (once per scenario)
 // ---------------------------------------------------------------------------
 
-/** Draws the race of one scenario: a panel per method, the ruler, the clock at 0 (at x1 for a short
- *  race). name: the scenario's name; an unknown name takes the first scenario. */
+/** Draws the race of one scenario: a panel per method, the ruler, the legend's sample, the clock at 0
+ *  (at x1 for a short race). name: the scenario's name; an unknown name takes the first scenario. */
 function pickScenario(name) {
   const scenario = ui.data.scenarios.find((item) => item.name === name) || ui.data.scenarios[0];
   $("pick").value = scenario.name;
-  ui.pans.forEach((pan) => pan.root.remove());
+  for (const pan of ui.pans) {
+    pan.root.remove();
+  }
+  const ours = METHODS.filter((m) => scenario.runs[m] !== undefined);
   const others = Object.keys(scenario.runs).filter((m) => !METHODS.includes(m));
-  const methods = METHODS.filter((m) => scenario.runs[m] !== undefined).concat(others);
+  const methods = ours.concat(others);
   ui.pans = methods.map((m, index) => buildPanel(scenario, scenario.runs[m], index));
   ui.reqs = requestRows();
   select(null);
@@ -338,9 +454,9 @@ function pickScenario(name) {
   $("scrub").max = ui.end;
   $("end").textContent = "/ " + clock(ui.end);
   buildRuler();
+  buildKey(ui.pans[0].run.elevators[0]);
   setSpeed(ui.end < SHORT_RUN_S ? 1 : START_SPEED);
   setLang(ui.lang);
-  measure();
 }
 
 /** Returns one panel, drawn into the race: header, building, numbers. scenario: its scenario (for the
@@ -380,11 +496,15 @@ function buildPanel(scenario, run, index) {
   return pan;
 }
 
-/** Returns one elevator's shaft, drawn into the core: bubble, the floors it skips, its box, its state. pan: the panel. el: the elevator record. core: the core element. */
+/** Returns one elevator's shaft, drawn into the core: bubble, the floors it skips, the next-stop mark,
+ *  its box with the arrow of its direction, its state. pan: the panel. el: the elevator record.
+ *  core: the core element. */
 function buildShaft(pan, el, core) {
   const root = $("shaft-t").content.firstElementChild.cloneNode(true);
   const e = { info: el, track: pan.run.tracks[el.id], root: root, y: null, o: null, count: null };
   e.box = root.querySelector(".el");
+  e.nx = root.querySelector(".nx");
+  e.dir = root.querySelector(".dir");
   e.st = root.querySelector(".st");
   e.cnt = root.querySelector(".cnt");
   e.load = root.querySelector(".load");
@@ -404,7 +524,13 @@ function buildShaft(pan, el, core) {
 /** Draws the ruler under the scrubber: labels at the smallest round step that gives at most MAX_TICKS,
  *  and MINOR_TICKS small ticks per step. */
 function buildRuler() {
-  const step = TICK_STEPS_S.find((s) => ui.end / s <= MAX_TICKS) || TICK_STEPS_S[TICK_STEPS_S.length - 1];
+  let step = TICK_STEPS_S[TICK_STEPS_S.length - 1];  // the largest step, for a very long run
+  for (const candidate of TICK_STEPS_S) {
+    if (ui.end / candidate <= MAX_TICKS) {
+      step = candidate;
+      break;
+    }
+  }
   let html = "";
   for (let at = 0; at <= ui.end * LAST_LABEL; at += step) {
     html += '<span style="left:' + (at * PERCENT / ui.end) + '%">' + clock(at) + "</span>";
@@ -413,9 +539,20 @@ function buildRuler() {
   $("ruler").style.setProperty("--minor", (step / MINOR_TICKS) * PERCENT / ui.end + "%");
 }
 
-/** Measures what the drawing needs from the screen, once per race and after a resize: each landing's
- *  free width and the gap between its groups (to fit the waiting groups), and the floor height (a flat
- *  floor shows the rider count only, panel must-fix). */
+/** Writes the legend's sample elevator from the race's first elevator ("E1 9/13"), built as a real box
+ *  is (the id, then the count), so it mirrors with the page as the boxes do. el: its record. */
+function buildKey(el) {
+  const riders = Math.round(el.max_persons * KEY_LOAD);
+  let html = '<b class="n">' + esc(el.id) + "</b>";
+  html += '<span class="n">' + riders + "<small>/" + el.max_persons + "</small></span>";
+  $("elkey").innerHTML = html;
+  $("elkey-t").dataset.v = [el.id, riders, el.max_persons].join(" ");
+}
+
+/** Measures what the drawing needs from the screen, once per race, after a resize and after a language
+ *  switch: each landing's free width and the gap between its groups (to fit the waiting groups), the
+ *  floor height (a flat floor shows the rider count only, panel must-fix) and the shaft width (a slim
+ *  shaft shows the count only, a thin one no state word). Then everything is drawn again. */
 function measure() {
   const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
   for (const pan of ui.pans) {
@@ -423,7 +560,10 @@ function measure() {
     const style = getComputedStyle(row);
     pan.room = row.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
     pan.gap = parseFloat(style.columnGap);
+    const shaft = pan.els[0].root.clientWidth;
     pan.root.classList.toggle("flat", row.clientHeight < FLAT_PITCH_REM * rem);
+    pan.root.classList.toggle("slim", shaft < SLIM_SHAFT_REM * rem);
+    pan.root.classList.toggle("thin", shaft < THIN_SHAFT_REM * rem);
     resetPanel(pan);
   }
 }
@@ -444,15 +584,21 @@ function resetPanel(pan) {
 // HELPERS: drawing (every frame: transforms, a few classes and texts; the rest only on events)
 // ---------------------------------------------------------------------------
 
-/** Plays one frame: moves the clock when playing, then draws what changed. now: rAF time, ms. */
+/** Plays one frame: plays the tour's due steps, moves the clock when playing, then draws what changed.
+ *  At the end of the race it stops and draws everything once more (the leader is now final).
+ *  now: rAF time, ms. */
 function frame(now) {
   const step = Math.min((now - ui.now) / MS_PER_S, MAX_FRAME_S);
   ui.now = now;
+  if (ui.tour !== null) {
+    playTour(now);
+  }
   if (ui.play) {
     ui.t = Math.min(ui.t + step * ui.speed, ui.end);
     ui.dirty = true;
     if (ui.t >= ui.end) {
       setPlay(false);
+      ui.pans.forEach(resetPanel);
     }
   }
   if (ui.dirty) {
@@ -466,7 +612,9 @@ function frame(now) {
 function draw() {
   let changed = false;
   for (const pan of ui.pans) {
-    pan.els.forEach((e) => drawElevator(pan, e));
+    for (const e of pan.els) {
+      drawElevator(pan, e);
+    }
     const idx = upperBound(pan.run.times, ui.t);
     if (idx !== pan.idx) {
       pan.idx = idx;
@@ -484,18 +632,20 @@ function draw() {
     $("now").textContent = text;
   }
   $("scrub").value = ui.t;
-  $("fill").style.transform = "scaleX(" + (ui.end > 0 ? ui.t / ui.end : 0) + ")";
+  const share = ui.end > 0 ? ui.t / ui.end : 0;
+  $("fill").style.transform = "scaleX(" + share + ")";
 }
 
-/** Moves one elevator's box (a transform of one floor-high box) and opens its doors; when its piece
- *  changes, sets the box's look (moving, standing, idle, out of service).
- *  pan: the panel. e: the elevator's drawing. */
+/** Moves one elevator's box and its direction arrow (transforms of one floor-high boxes) and opens its
+ *  doors; when its piece changes, sets the box's look and its flight's marks. The arrow is a mark of
+ *  its own beside the box, so the box keeps its own size. pan: the panel. e: the elevator's drawing. */
 function drawElevator(pan, e) {
   const at = positionAt(e.track, e.info, ui.t);
   const y = (at.x - pan.low) * -PERCENT;  // in % of the box, which is one floor high
   if (y !== e.y) {
     e.y = y;
     e.box.style.transform = "translateY(" + y + "%)";
+    e.dir.style.transform = "translateY(" + y + "%)";
   }
   let doors = at.kind === "open" ? 1 : 0;
   if (at.kind === "opening" || at.kind === "closing") {
@@ -510,9 +660,36 @@ function drawElevator(pan, e) {
   if (at.seg !== e.seg || at.kind !== e.kind) {
     e.seg = at.seg;
     e.kind = at.kind;
-    e.box.className = "el " + ({ out: "out", idle: "idle", up: "go", down: "go" }[word] || "stop");
+    e.box.className = "el " + boxLook(word);
+    drawFlight(pan, e, at);
   }
   drawWord(e, word);
+}
+
+/** Returns the class of an elevator box for its state word: in a flight, idle, out of service, else
+ *  standing at a stop (the doors drawn by --o). word: what wordOf gave. */
+function boxLook(word) {
+  if (word === "up" || word === "down") {
+    return "go";
+  }
+  if (word === "idle" || word === "out") {
+    return word;
+  }
+  return "stop";
+}
+
+/** Shows the marks of a flight: the arrow of its direction on the box's leading edge, and the next stop
+ *  as a mark on the rope, at the floor where the flight ends; a standing elevator has neither.
+ *  pan: the panel. e: the elevator's drawing. at: what positionAt gave. */
+function drawFlight(pan, e, at) {
+  const flying = at.kind === "move";
+  e.nx.hidden = !flying;
+  e.dir.hidden = !flying;
+  if (flying) {
+    const y = (at.seg.target - pan.low) * -PERCENT;  // in % of the mark, which is one floor high
+    e.nx.style.transform = "translateY(" + y + "%)";
+    e.dir.className = at.seg.target > at.seg.x0 ? "dir up" : "dir down";
+  }
 }
 
 /** Returns the state word of an elevator: out, idle, up, down, or its door phase (one word, "stop",
@@ -586,15 +763,20 @@ function drawLanding(pan, floors) {
       changed.push(f);
     }
   });
-  const tight = changed.filter((f) => widthOf(pan, [...pan.rows[f].children]) > pan.room + SUBPIXEL);
+  const tight = changed.filter((f) => overflows(pan, pan.rows[f]));
   for (const f of tight) {
     pan.rows[f].innerHTML = landingHtml(pan, floors[f], true, Infinity);
   }
-  const cut = tight.filter((f) => widthOf(pan, [...pan.rows[f].children]) > pan.room + SUBPIXEL);
+  const cut = tight.filter((f) => overflows(pan, pan.rows[f]));
   const keep = cut.map((f) => chipsThatFit(pan, pan.rows[f]));
   cut.forEach((f, k) => {
     pan.rows[f].innerHTML = landingHtml(pan, floors[f], true, keep[k]);
   });
+}
+
+/** Checks whether a row's chips are wider than its landing. pan: the panel. row: the row. */
+function overflows(pan, row) {
+  return widthOf(pan, [...row.children]) > pan.room + SUBPIXEL;
 }
 
 /** Returns the width a row of chips takes with its gaps, px. pan: the panel. chips: elements. */
@@ -631,18 +813,19 @@ function landingHtml(pan, floor, compact, keep) {
   });
   const mine = groups.findIndex((group) => group.ps.some((p) => p.first_id === ui.select));
   if (mine > 0) {
-    groups.unshift(groups.splice(mine, 1)[0]);
+    const selected = groups.splice(mine, 1)[0];
+    groups.unshift(selected);
   }
   let html = "";
   let rest = 0;
   groups.forEach((group, k) => {
-    if (k < keep) {
-      const sel = k === 0 && mine >= 0 ? " sel" : "";
-      html += '<span class="grp' + sel + '"><b class="tag n">' + esc(group.id) + "</b>";
-      html += marksHtml(group.ps, false, compact) + "</span>";
-    } else {
+    if (k >= keep) {
       rest += group.ps.length;
+      return;
     }
+    const sel = k === 0 && mine >= 0 ? " sel" : "";
+    html += '<span class="grp' + sel + '"><b class="tag n">' + esc(group.id) + "</b>";
+    html += marksHtml(group.ps, false, compact) + "</span>";
   });
   if (rest > 0) {
     html += '<span class="grp rest n">+' + rest + "</span>";
@@ -657,7 +840,9 @@ function landingHtml(pan, floor, compact, keep) {
  *  compact: only the count (with one mark for the left behind). ps: passenger records. left: true draws
  *  the left-behind mark, false the direction each wants to go. compact: as above. */
 function marksHtml(ps, left, compact) {
-  const ordered = ps.filter((p) => p.first_id === ui.select).concat(ps.filter((p) => p.first_id !== ui.select));
+  const mine = ps.filter((p) => p.first_id === ui.select);
+  const others = ps.filter((p) => p.first_id !== ui.select);
+  const ordered = mine.concat(others);
   let shown = SHOWN_MARKS;
   if (compact) {
     shown = left ? 1 : 0;
@@ -668,8 +853,8 @@ function marksHtml(ps, left, compact) {
     if (!left) {
       symbol = p.dst > p.src ? "up" : "dn";
     }
-    const mine = p.first_id === ui.select ? " sel" : "";
-    html += '<svg class="p ' + symbol + mine + '" aria-hidden="true"><use href="#' + symbol + '"/></svg>';
+    const sel = p.first_id === ui.select ? " sel" : "";
+    html += '<svg class="p ' + symbol + sel + '" aria-hidden="true"><use href="#' + symbol + '"/></svg>';
   }
   if (compact) {
     html += '<span class="tally n">' + ps.length + "</span>";
@@ -679,7 +864,7 @@ function marksHtml(ps, left, compact) {
   return html;
 }
 
-/** Writes one elevator's riders ("9/13"; the style keeps "9" alone on a narrow shaft or a flat floor)
+/** Writes one elevator's riders ("9/13"; the style keeps "9" alone on a slim shaft or a flat floor)
  *  and its load bar. e: the elevator's drawing. count: riders. chosen: it carries the selected request. */
 function drawRiders(e, count, chosen) {
   if (count !== e.count) {
@@ -691,54 +876,43 @@ function drawRiders(e, count, chosen) {
 }
 
 /** Writes both panels' numbers (a missing one as a quiet dash with no unit), a check mark beside the
- *  better of each pair (the mean total time only once a leader can be named), and the leader's stamp
- *  with a quiet note on the other panel. */
+ *  better of each pair (checksOf), and each panel's stamp: the leader named, or the race tied, close
+ *  or too early (leaderOf, holdLead). */
 function drawNumbers() {
   for (const pan of ui.pans) {
-    const n = pan.numbers;
-    pan.shown = { mean_total: seconds(n.mean_total), mean_wait: seconds(n.mean_wait), max_wait: seconds(n.max_wait) };
-    Object.assign(pan.shown, { arrived: String(n.arrived), left: String(n.left) });
+    pan.shown = shownNumbers(pan.numbers);
     for (const box of pan.root.querySelectorAll(".v")) {
-      box.querySelector(".val").textContent = pan.shown[box.dataset.v];
-      box.classList.toggle("none", pan.shown[box.dataset.v] === NO_NUMBER);
+      const text = pan.shown[box.dataset.v];
+      box.querySelector(".val").textContent = text;
+      box.classList.toggle("none", text === NO_NUMBER);
     }
-    pan.root.querySelector(".of").textContent = " / " + n.total;
+    pan.root.querySelector(".of").textContent = " / " + pan.numbers.total;
   }
   const two = ui.pans.length === 2;
-  let lead = { lead: null, by: null };
+  let lead = { lead: null, by: null, final: false };
+  let checks = {};
   if (two) {
-    lead = holdLead(ui.lead, leaderOf(ui.pans[0].numbers, ui.pans[1].numbers));
+    const now = leaderOf(ui.pans[0].numbers, ui.pans[1].numbers, ui.t >= ui.end);
+    lead = holdLead(ui.lead, now);
+    checks = checksOf(ui.pans[0].shown, ui.pans[1].shown, lead);
   }
   ui.lead = lead.lead;
-  for (const [key, sign] of BETTER) {
-    let best = null;
-    const known = two && (key !== "mean_total" || lead.lead !== null);
-    if (known && ui.pans[0].shown[key] !== NO_NUMBER && ui.pans[1].shown[key] !== NO_NUMBER) {
-      const diff = (Number(ui.pans[1].shown[key]) - Number(ui.pans[0].shown[key])) * sign;
-      if (diff > 0) {
-        best = 1;
-      } else if (diff < 0) {
-        best = 0;
-      }
+  ui.pans.forEach((pan, i) => {
+    for (const [key] of BETTER) {
+      pan.root.querySelector("[data-v=" + key + "]").classList.toggle("best", checks[key] === i);
     }
-    ui.pans.forEach((pan, i) => pan.root.querySelector("[data-v=" + key + "]").classList.toggle("best", best === i));
-  }
-  ui.pans.forEach((pan, i) => drawStamp(pan, i, two, lead));
+    drawStamp(pan, i, two, lead);
+  });
 }
 
-/** Writes one panel's stamp: "ahead by" on the leader, "behind by" on the other, else tied or too
- *  early. pan: the panel. i: its place. two: the race has two panels. lead: what holdLead gave. */
+/** Writes one panel's stamp (stampText); the leader's is the orange hand-written one.
+ *  pan: the panel. i: its place. two: the race has two panels. lead: what holdLead gave. */
 function drawStamp(pan, i, two, lead) {
   const stamp = pan.root.querySelector(".stamp");
-  let text = two ? tr("early") : "";
-  if (lead.lead === -1) {
-    text = tr("even");
-  } else if (lead.lead !== null) {
-    text = tr(lead.lead === i ? "ahead" : "behind", lead.by.toFixed(1));
-  }
-  stamp.textContent = text;
-  stamp.className = "stamp q" + (lead.lead === i ? " lead hand" : "");
-  pan.root.classList.toggle("lead", lead.lead === i);
+  const named = lead.lead === i;
+  stamp.textContent = stampText(lead, i, two);
+  stamp.className = named ? "stamp lead hand" : "stamp q";
+  pan.root.classList.toggle("lead", named);
 }
 
 // ---------------------------------------------------------------------------
@@ -759,6 +933,12 @@ function requestRows() {
     }
   });
   return [...rows.values()].sort((a, b) => a.t - b.t);
+}
+
+/** Returns the place in ui.reqs of the first request with an id, or null. id: a request id, or null. */
+function rowOf(id) {
+  const k = ui.reqs.findIndex((row) => row.id === id);
+  return k < 0 ? null : k;
 }
 
 /** Writes the decision list at the clock's time: the newest LIST_ROWS requests, then how many earlier
@@ -795,7 +975,8 @@ function placeWhy() {
   if (ui.follow) {
     ui.follow = false;
     const bottom = ui.why.offsetTop + ui.why.offsetHeight;
-    list.scrollTop = Math.min(Math.max(list.scrollTop, bottom - list.clientHeight), row.offsetTop);
+    const lowest = Math.max(list.scrollTop, bottom - list.clientHeight);
+    list.scrollTop = Math.min(lowest, row.offsetTop);
   }
 }
 
@@ -804,13 +985,16 @@ function placeWhy() {
  *  row: a row of ui.reqs. k: its place there. */
 function rowHtml(row, k) {
   const p = row.recs.find((rec) => rec !== null);
-  let html = '<button type="button" class="dr' + (k === ui.row ? " on" : "") + '" data-k="' + k + '"';
-  html += ' data-id="' + esc(row.id) + '"><span class="n">' + esc(row.id) + '</span><span class="n">';
-  html += clock(row.t) + '</span><span class="n">' + p.src + ARROW + p.dst + "</span>";
+  const on = k === ui.row ? " on" : "";
+  let html = '<button type="button" class="dr' + on + '" data-k="' + k + '" data-id="' + esc(row.id) + '">';
+  html += '<span class="n">' + esc(row.id) + "</span>";
+  html += '<span class="n">' + clock(row.t) + "</span>";
+  html += '<span class="n">' + p.src + ARROW + p.dst + "</span>";
   row.recs.forEach((rec, i) => {
     let cell = NO_NUMBER;
     if (rec !== null) {
-      cell = '<b class="tag n m' + METHODS.indexOf(ui.pans[i].run.method) + '">' + esc(rec.elevator) + "</b> ";
+      const mark = "m" + METHODS.indexOf(ui.pans[i].run.method);
+      cell = '<b class="tag n ' + mark + '">' + esc(rec.elevator) + "</b> ";
       cell += '<span class="q">' + tr("p_" + passengerState(rec, ui.t)) + "</span>";
     }
     html += '<span class="m">' + cell + "</span>";
@@ -838,8 +1022,11 @@ function drawWhy() {
     return;
   }
   const row = ui.reqs[ui.row];
-  const at = ui.pans.findIndex((pan) => pan.run.method === OURS);
-  const p = row.recs[at < 0 ? ui.pans.length - 1 : at];
+  let at = ui.pans.findIndex((pan) => pan.run.method === OURS);
+  if (at < 0) {
+    at = ui.pans.length - 1;
+  }
+  const p = row.recs[at];
   ui.why.querySelector("#why-id").textContent = row.id;
   let html = '<li class="q">' + tr(p === null ? "noReq" : "noWhy") + "</li>";
   if (p !== null && p.explain) {
@@ -864,11 +1051,13 @@ function whyLines(explain) {
     const on = c.elevator_id === explain.chosen;
     html += "<li" + (on ? ' class="on"' : "") + '><b class="n">' + esc(c.elevator_id) + "</b>";
     if (!c.has_room || c.cost_s === null) {
-      html += '<span class="q wide">' + (c.has_room ? NO_NUMBER : tr("noRoom")) + "</span>";
+      const empty = c.has_room ? NO_NUMBER : tr("noRoom");
+      html += '<span class="q wide">' + empty + "</span>";
     } else {
+      const own = (c.own_s * PERCENT / top).toFixed(1);
+      const added = (Math.max(c.added_s, 0) * PERCENT / top).toFixed(1);
       html += whyFormula(c);
-      html += '<span class="wb"><i style="--w:' + (c.own_s * PERCENT / top).toFixed(1) + '%"></i>';
-      html += '<i class="h" style="--w:' + (Math.max(c.added_s, 0) * PERCENT / top).toFixed(1) + '%"></i></span>';
+      html += '<span class="wb"><i style="--w:' + own + '%"></i><i class="h" style="--w:' + added + '%"></i></span>';
     }
     html += (on ? CHECK : "<span></span>") + "</li>";
   }
@@ -886,8 +1075,63 @@ function whyFormula(c) {
     sign = " " + MINUS + " ";
   }
   const sum = (own + added) / TENTHS;
-  const text = (own / TENTHS).toFixed(1) + sign + (Math.abs(added) / TENTHS).toFixed(1) + " = " + sum.toFixed(1);
+  let text = (own / TENTHS).toFixed(1) + sign + (Math.abs(added) / TENTHS).toFixed(1);
+  text += " = " + sum.toFixed(1);
   return '<span class="n f">' + text + "</span>";
+}
+
+// ---------------------------------------------------------------------------
+// HELPERS: the tour (?tour=1), the script of the video
+// ---------------------------------------------------------------------------
+
+/** Plays the steps of the tour that are due: a step plays once its at_s seconds of real time have
+ *  passed since the tour's first frame. now: the frame's time, ms. */
+function playTour(now) {
+  const tour = ui.tour;
+  if (tour.start === null) {
+    tour.start = now;
+  }
+  const passed = (now - tour.start) / MS_PER_S;
+  while (tour.next < tour.steps.length && tour.steps[tour.next].at_s <= passed) {
+    const step = tour.steps[tour.next];
+    tour.next += 1;
+    playStep(step);
+  }
+}
+
+/** Does what one step of the tour says, in this order: pick a race, set the speed, move the clock,
+ *  play or pause, select a request (null: none), show a caption (null: none). step: the step, with any
+ *  of "scenario", "speed", "time_s", "play", "select", "caption" (sim/page.py). */
+function playStep(step) {
+  if (step.scenario !== undefined) {
+    pickScenario(step.scenario);
+  }
+  if (step.speed !== undefined) {
+    setSpeed(step.speed);
+  }
+  if (step.time_s !== undefined) {
+    jump(step.time_s);
+  }
+  if (step.play !== undefined) {
+    setPlay(step.play);
+  }
+  if (step.select !== undefined) {
+    select(rowOf(step.select));
+  }
+  if (step.caption !== undefined) {
+    ui.caption = step.caption;
+    drawCaption();
+  }
+}
+
+/** Writes the tour's caption in the page's language; the line is there only while a tour plays. */
+function drawCaption() {
+  $("cap").hidden = ui.tour === null;
+  let text = "";
+  if (ui.caption !== null) {
+    text = ui.caption[ui.lang === 0 ? "he" : "en"];
+  }
+  $("cap").textContent = text;
 }
 
 // ---------------------------------------------------------------------------
@@ -913,23 +1157,37 @@ function setSpeed(speed) {
 /** Toggles playing; at the end it plays again from the start. */
 function togglePlay() {
   if (!ui.play && ui.t >= ui.end) {
-    ui.t = 0;
+    jump(0);
   }
   setPlay(!ui.play);
 }
 
-/** Moves the clock to a time and redraws everything there. t: seconds; kept inside the run, and the
- *  scrubber's end (the input keeps 12 digits) is the run's true end. */
+/** Moves the clock to a time and redraws everything there, the leader too: the page forgets the one it
+ *  showed, so a moment shows the same whatever was shown before. t: seconds; kept inside the run, and
+ *  the scrubber's end (the input keeps 12 digits) is the run's true end. */
 function jump(t) {
   ui.t = Math.min(Math.max(t, 0), ui.end);
   if (ui.end - ui.t < SCRUB_SNAP_S) {
     ui.t = ui.end;
   }
+  ui.lead = null;
   ui.pans.forEach(resetPanel);
 }
 
-/** Connects the controls: language, scenario, play, speeds, scrubber, the list, and a new measure after
- *  a resize. */
+/** Plays or pauses on the space key, except in the race picker (where space opens the list). On keyup
+ *  too the default is stopped: a focused button would take the space as a click. event: the key event. */
+function onSpace(event) {
+  if (event.code !== "Space" || event.target.tagName === "SELECT") {
+    return;
+  }
+  event.preventDefault();
+  if (event.type === "keydown" && !event.repeat) {
+    togglePlay();
+  }
+}
+
+/** Connects the controls: language, scenario, play, speeds, scrubber, the list, space for play, and a
+ *  new measure after a resize. */
 function bindControls() {
   for (const button of document.querySelectorAll(".lang button")) {
     button.addEventListener("click", () => setLang(button.value === "he" ? 0 : 1));
@@ -940,35 +1198,45 @@ function bindControls() {
   $("pick").addEventListener("change", () => pickScenario($("pick").value));
   $("list").addEventListener("click", (event) => {
     const row = event.target.closest("[data-k]");
-    if (row !== null) {
-      select(Number(row.dataset.k) === ui.row ? null : Number(row.dataset.k));
+    if (row === null) {
+      return;
     }
+    const k = Number(row.dataset.k);
+    select(k === ui.row ? null : k);
   });
   $("why-x").addEventListener("click", () => select(null));
   $("play").addEventListener("click", togglePlay);
   $("scrub").addEventListener("input", () => jump(Number($("scrub").value)));
+  document.addEventListener("keydown", onSpace);
+  document.addEventListener("keyup", onSpace);
   window.addEventListener("resize", measure);
 }
 
 /** Starts the page: reads the data block, fills the picker, draws the first race (the data's "first",
- *  else the first one), starts the loop. The address may say ?lang=en, ?s=SCENARIO (which race) and
- *  ?r=REQUEST (a request to select). */
+ *  else the first one), starts the loop. The address may say ?lang=en, ?s=SCENARIO (which race),
+ *  ?r=REQUEST (a request to select) and ?tour=1 (play the data's tour, for the video). */
 function boot() {
   const block = JSON.parse($("data").textContent);
   const query = new URLSearchParams(location.search);
   ui.lang = query.get("lang") === "en" ? 1 : 0;
-  Object.assign(TEXTS, block === null ? {} : block.texts);
+  if (block !== null) {
+    Object.assign(TEXTS, block.texts);
+  }
   if (block === null || block.format !== DATA_FORMAT || block.scenarios.length === 0) {
     $("race").textContent = tr("noData");
     return;
   }
   ui.data = block;
   ui.why = $("why");
-  block.scenarios.forEach((scenario) => $("pick").add(new Option(scenario.name, scenario.name)));
+  if (query.get("tour") === "1" && Array.isArray(block.tour)) {
+    ui.tour = { steps: block.tour, next: 0, start: null };
+  }
+  for (const scenario of block.scenarios) {
+    $("pick").add(new Option(scenario.name, scenario.name));
+  }
   bindControls();
   pickScenario(query.get("s") || block.first);
-  const asked = ui.reqs.findIndex((row) => row.id === query.get("r"));
-  select(asked < 0 ? null : asked);
+  select(rowOf(query.get("r")));
   document.fonts.ready.then(measure);
   requestAnimationFrame((now) => {
     ui.now = now;
@@ -977,7 +1245,21 @@ function boot() {
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = { makeLeg, legAt, positionAt, prepare, passengerState, liveNumbers, leaderOf, holdLead, whyLines, TEXTS };
+  module.exports = {
+    makeLeg,
+    legAt,
+    positionAt,
+    prepare,
+    passengerState,
+    liveNumbers,
+    shownNumbers,
+    leaderOf,
+    holdLead,
+    stampText,
+    checksOf,
+    whyLines,
+    TEXTS,
+  };
 } else {
   boot();
 }

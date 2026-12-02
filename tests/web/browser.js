@@ -1,13 +1,15 @@
 /* Opens the race page in headless Chromium (Playwright) and reports what it shows; used by
-   tests/test_page.py (TC-WEB-11 to TC-WEB-14, TC-WEB-21 to TC-WEB-26, TC-WEB-31, TC-WEB-32). Every check
-   reads what a person would see: texts, pressed buttons, the clock, the scrubber, the decision list,
-   the waiting marks, element boxes. It prints one JSON object.
+   tests/test_page.py (TC-WEB-11 to TC-WEB-14, TC-WEB-21 to TC-WEB-26, TC-WEB-31 to TC-WEB-34). Every
+   check reads what a person would see: texts, pressed buttons, the clock, the scrubber, the decision
+   list, the waiting marks, the elevator boxes and their marks, element boxes. It prints one JSON object.
 
    Run: node tests/web/browser.js ASK.json, where ASK.json is
      {"page": PATH, "bare": PATH, "decisions": [SCENARIO, ...], "why": {"scenario", "ids", "none"},
-      "landing": [SCENARIO, ...], "shots": DIR}
-   The page holds the races web_tower6, web_small4, perf_20x6, big_30x6 and check_7_floors and a
-   comparison table; the bare page only the first two races (both made by tests/test_page.py).
+      "landing": [SCENARIO, ...], "tour": [Hebrew caption, ...], "rescrub": {"scenario", "times"},
+      "shots": DIR}
+   The page holds the races web_tower6, web_small4, perf_20x6, quad_20x4, big_30x6 and check_7_floors,
+   a comparison table and a tour; the bare page only the first two races (both made by
+   tests/test_page.py).
    With {"stills": true, "page": PATH, "query": "?s=...&r=...", "at_s": SECONDS, "shots": DIR} it only
    makes the two stills page-he.jpg and page-en.jpg (1440x900 at scale 2, JPEG quality 88). */
 "use strict";
@@ -19,7 +21,10 @@ const { chromium } = require("playwright");
 
 const VIEW = { width: 1280, height: 720 };  // the size the page must read well at (panel must-fix)
 const WIDE = { width: 1440, height: 900 };  // the size of the stills
+const NARROW = { width: 1100, height: 700 };  // the narrowest window that shows the panels side by side (web/README.md)
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 };  // a phone held upright
+const TOUR_WAIT_MS = 10000;                 // the longest a caption of the tour may take to show, ms
+const TOUR_REST_MS = 300;                   // real time after the last caption, so its step is drawn, ms
 const PERF_MS = 10000;                      // real time of the frame-time check, ms
 const X1_MS = 2000;                         // real time of the x1 check, ms
 const X100_MS = 1000;                       // real time of the x100 check, ms
@@ -32,8 +37,9 @@ const STILL_SCALE = 2;                      // device pixels per CSS pixel of a 
 const STILL_QUALITY = 88;                   // JPEG quality of a still
 const LANDING_SAMPLES = 20;                 // times of each race at which the waiting marks are read
 const HIDDEN_SAMPLES = 8;                   // times of each race at which hidden groups are looked for (other sizes)
-const LAYOUTS = [  // the races and times of the layout check: a crowd, a left-behind passenger, 30 floors
+const LAYOUTS = [  // the races and times of the layout check: a crowd, a left-behind passenger, 30 floors, 4 elevators
   ["?s=web_tower6&r=R30", 163.5], ["?s=check_7_floors&r=R3", 120], ["?s=big_30x6&r=R30", 120],
+  ["?s=quad_20x4&r=R30", 120],
 ];
 const BOXES = [  // the texts and controls that must not overlap or leave the screen
   ".head h1", ".pickbox", "#alloc", "#rec", ".lang", ".ph > *", ".sh > .bub", ".st", ".lvl > span",
@@ -86,6 +92,8 @@ async function look(page) {
       allocator: document.getElementById("alloc").textContent,
       rec: document.getElementById("rec").textContent,
       speed: document.querySelector('.speeds [aria-pressed="true"]').value,
+      key: document.getElementById("elkey").textContent,
+      cap_hidden: document.getElementById("cap").hidden,
       min_font_px: smallest,
     };
   });
@@ -96,10 +104,11 @@ async function playState(page) {
   return STATES[await page.getAttribute("#play", "aria-label")];
 }
 
-/** Pauses the page when it plays. page: the Playwright page. */
+/** Pauses the page when it plays: a set-up step, not a check, so it clicks the button from inside the
+ *  page, which works even where the layout under test hides it. page: the Playwright page. */
 async function pause(page) {
   if ((await playState(page)) === "playing") {
-    await page.click("#play");
+    await page.$eval("#play", (button) => button.click());
   }
 }
 
@@ -138,7 +147,7 @@ async function pickerAndLanguage(page, url, context, report) {
   for (const [key, name] of [["small", "web_small4"], ["big", "big_30x6"]]) {
     await page.selectOption("#pick", name);
     const seen = await look(page);
-    report.picker[key] = { floors_label: seen.floors_label, shafts: seen.shafts, levels: seen.levels, speed: seen.speed };
+    report.picker[key] = { floors_label: seen.floors_label, shafts: seen.shafts, levels: seen.levels, speed: seen.speed, key: seen.key };
   }
   await page.selectOption("#pick", "web_tower6");
   await page.click('.lang button[value="en"]');
@@ -174,6 +183,12 @@ async function controls(page, report) {
   before = await scrubbed(page);
   await page.waitForTimeout(PAUSE_MS);
   out.paused_moved = (await scrubbed(page)) - before;
+  out.space = [];
+  await page.evaluate(() => document.activeElement.blur());  // a focused button would take the space as a click
+  await page.keyboard.press("Space");
+  out.space.push(await playState(page));
+  await page.keyboard.press("Space");
+  out.space.push(await playState(page));
   await jumpTo(page, SCRUB_TO_S);
   out.scrub_clock = await page.textContent("#now");
   out.scrub_want = "05:00";
@@ -190,6 +205,7 @@ async function controls(page, report) {
   out.end_clock = await scrubbed(page);
   out.end_max = Number(await page.getAttribute("#scrub", "max"));
   out.end_words = await page.$$eval(".st", (all) => all.map((st) => st.textContent));
+  out.end_stamps = await page.$$eval(".stamp", (all) => all.map((stamp) => stamp.textContent));
   report.controls = out;
 }
 
@@ -313,10 +329,37 @@ async function comparison(page, context, ask, report) {
     verdict: document.getElementById("verdict").textContent.replace(/[⁦-⁩]/g, ""),
   }));
   const bare = await context.newPage();
-  await bare.goto(pathToFileURL(ask.bare).href);
+  await bare.goto(pathToFileURL(ask.bare).href + "?tour=1");
   report.cmp_bare = { verdict: await bare.textContent("#verdict"), lines: await bare.$$eval("#cmp li", (all) => all.length) };
   report.bare_allocator = await bare.textContent("#alloc");
+  report.tour_bare = { cap_hidden: await bare.$eval("#cap", (cap) => cap.hidden) };
   await bare.close();
+}
+
+/** Opens the page with ?tour=1 and notes each caption of the tour as it shows (it stops at the first
+ *  that does not show in time, so a broken tour fails its own test only), then what the steps did. */
+async function tour(context, url, ask, report) {
+  const page = await context.newPage();
+  await page.goto(url + "?tour=1");
+  const captions = [];
+  for (const caption of ask.tour) {
+    const shown = await page.waitForFunction((text) => document.getElementById("cap").textContent === text, caption, { timeout: TOUR_WAIT_MS }).then(() => true, () => false);
+    if (!shown) {
+      break;
+    }
+    captions.push(await page.textContent("#cap"));
+  }
+  await page.waitForTimeout(TOUR_REST_MS);
+  report.tour = {
+    captions: captions,
+    pick: await page.inputValue("#pick"),
+    pressed: await page.$eval('.speeds [aria-pressed="true"]', (button) => button.value),
+    row: await page.$$eval("#list .dr.on", (rows) => (rows.length > 0 ? rows[0].dataset.id : null)),
+    why_open: await page.$eval("#why", (box) => !box.hidden),
+    play: await playState(page),
+    time_s: await scrubbed(page),
+  };
+  await page.close();
 }
 
 /** Returns what reads wrong in one language: in English a visible text with a Hebrew letter (but the
@@ -345,20 +388,47 @@ async function bidiOffenders(page, english) {
   }, [english, ID.source]);
 }
 
-/** Checks the two languages, with a passenger left behind in the list: offenders of each, and the
- *  direction of a retry id in the decision list. */
+/** Returns the tooltips (title attributes) of the page that hold a Latin word that is not an id, and
+ *  whether the legend's sample elevator and a real elevator box both put the id on the side where the
+ *  page's reading starts (right in Hebrew, left in English), as [sample, box]. page: the page. */
+async function titlesAndMirror(page) {
+  return page.evaluate((idSource) => {
+    const id = new RegExp(idSource);
+    const titles = [...document.querySelectorAll("[title]")].map((el) => el.title);
+    const latin = titles.filter((title) => /[A-Za-z]{2}/.test(title) && !id.test(title.trim()));
+    const rtl = document.documentElement.dir === "rtl";
+    const idFirst = (idEl, countEl) => {
+      const a = idEl.getBoundingClientRect();
+      const b = countEl.getBoundingClientRect();
+      return rtl ? a.left > b.left : a.left < b.left;
+    };
+    const key = document.getElementById("elkey");
+    const box = [...document.querySelectorAll(".el")].find((el) => el.querySelector(".eid").getClientRects().length > 0);
+    let mirror = null;  // a race of 5 or more elevators shows no id in its boxes
+    if (box !== undefined) {
+      mirror = [idFirst(key.children[0], key.children[1]), idFirst(box.querySelector(".eid"), box.querySelector(".cnt"))];
+    }
+    return { latin: rtl ? latin : [], mirror: mirror };
+  }, ID.source);
+}
+
+/** Checks the two languages, with a passenger left behind in the list: offenders of each, the direction
+ *  of a retry id in the decision list, the tooltips of the Hebrew page and the legend's sample box. */
 async function languages(page, report) {
   await page.selectOption("#pick", "web_tower6");
   await pause(page);
-  report.bidi = { he: [], en: [], checked: 0 };
+  report.bidi = { he: [], en: [], checked: 0, titles: [] };
   for (const at of [LAYOUTS[0][1], Number(await page.getAttribute("#scrub", "max"))]) {
     await jumpTo(page, at);
     const hebrew = await bidiOffenders(page, false);
+    const hebrewLooks = await titlesAndMirror(page);
     await page.click('.lang button[value="en"]');
     await drawn(page);
     const english = await bidiOffenders(page, true);
+    const englishLooks = await titlesAndMirror(page);
     await page.click('.lang button[value="he"]');
     await drawn(page);
+    report.bidi.titles.push(...hebrewLooks.latin);
     report.bidi.he.push(...hebrew.bad);
     report.bidi.en.push(...english.bad);
     report.bidi.checked += hebrew.checked;
@@ -368,13 +438,22 @@ async function languages(page, report) {
     return [span.textContent, style.direction, style.unicodeBidi];
   });
   Object.assign(report.bidi, { retry_id: retry[0], id_style: retry.slice(1) });
+  await page.selectOption("#pick", "check_7_floors");
+  await drawn(page);
+  report.mirror = { he: (await titlesAndMirror(page)).mirror };
+  await page.click('.lang button[value="en"]');
+  await drawn(page);
+  report.mirror.en = (await titlesAndMirror(page)).mirror;
+  await page.click('.lang button[value="he"]');
+  await drawn(page);
 }
 
 /** Returns what overlaps, leaves the screen or is cut (sideways or up and down), on a page as it is now;
  *  rows of the decision list count only where they show inside the list's box. page: the page.
- *  size: the layout viewport. */
-async function boxes(page, size) {
-  return page.evaluate(([boxSelector, wholeSelector, view, glyph]) => {
+ *  size: the layout viewport. stacked: the page is the phone's stacked layout, which scrolls down, so
+ *  only leaving the screen sideways counts. */
+async function boxes(page, size, stacked) {
+  return page.evaluate(([boxSelector, wholeSelector, view, glyph, tall]) => {
     const list = document.getElementById("list").getBoundingClientRect();
     const found = [];
     for (const el of document.querySelectorAll(boxSelector)) {
@@ -391,7 +470,8 @@ async function boxes(page, size) {
     const out = { overlaps: [], outside: [], cut: [], checked: found.length };
     found.forEach((a, i) => {
       const r = a.r;
-      if (r.left < -0.5 || r.right > view.width + 0.5 || r.top < -0.5 || r.bottom > view.height + 0.5) {
+      const below = !tall && (r.top < -0.5 || r.bottom > view.height + 0.5);
+      if (r.left < -0.5 || r.right > view.width + 0.5 || below) {
         out.outside.push([a.name, a.el.textContent.slice(0, 40), [r.left, r.top, r.right, r.bottom]]);
       }
       for (const b of found.slice(i + 1)) {
@@ -413,12 +493,12 @@ async function boxes(page, size) {
     out.scroll_h = document.documentElement.scrollHeight;
     out.left_rows = [...document.querySelectorAll(".dr .q")].filter((q) => q.textContent === TEXTS.p_left[0]).length;
     return out;
-  }, [BOXES, WHOLE, size, GLYPH_PX]);
+  }, [BOXES, WHOLE, size, GLYPH_PX, stacked]);
 }
 
 /** Opens the page in a context (a size, a phone) in a language, in the races of LAYOUTS with a request
- *  selected, and merges what boxes() finds. */
-async function layout(browser, url, options, english) {
+ *  selected, and merges what boxes() finds. stacked: the phone's layout, which scrolls down. */
+async function layout(browser, url, options, english, stacked) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
   const merged = { overlaps: [], outside: [], cut: [], checked: 0, scroll_w: 0, scroll_h: 0, left_rows: 0 };
@@ -427,13 +507,15 @@ async function layout(browser, url, options, english) {
     await pause(page);
     await jumpTo(page, at);
     const size = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
-    const seen = await boxes(page, size);
+    const seen = await boxes(page, size, stacked);
     for (const key of ["overlaps", "outside", "cut"]) {
       merged[key].push(...seen[key]);
     }
     merged.checked += seen.checked;
     merged.scroll_w = Math.max(merged.scroll_w, seen.scroll_w - size.width);
-    merged.scroll_h = Math.max(merged.scroll_h, seen.scroll_h - size.height);
+    if (!stacked) {
+      merged.scroll_h = Math.max(merged.scroll_h, seen.scroll_h - size.height);
+    }
     merged.left_rows = Math.max(merged.left_rows, seen.left_rows);
   }
   await context.close();
@@ -441,8 +523,10 @@ async function layout(browser, url, options, english) {
 }
 
 /** Returns, for each panel, what its landing shows (per floor the groups as [elevator, passengers], the
- *  passengers of the "+n" chip, the passengers left behind), each elevator's rider count, and how many
- *  groups lie outside their floor's row (out of sight). Runs inside the page. */
+ *  passengers of the "+n" chip, the passengers left behind), each elevator's rider count, how many
+ *  groups lie outside their floor's row (out of sight), and per elevator its box's classes, the way its
+ *  direction arrow points and the floor whose row holds its next-stop mark (null when none shows).
+ *  Runs inside the page. */
 function readLanding() {
   const countOf = (grp) => {
     const tally = grp.querySelector(".tally");
@@ -474,7 +558,24 @@ function readLanding() {
       floors[row.dataset.floor] = seen;
     }
     const riders = [...pan.querySelectorAll(".sh .cnt")].map((cnt) => Number(cnt.textContent.split("/")[0]));
-    return { floors: floors, riders: riders, hidden: hidden };
+    const rows = [...pan.querySelectorAll(".row")];
+    const shafts = [...pan.querySelectorAll(".sh")].map((sh) => {
+      const mark = sh.querySelector(".nx");
+      let next = null;
+      if (mark.getClientRects().length > 0) {
+        const box = mark.getBoundingClientRect();
+        const middle = (box.top + box.bottom) / 2;
+        const row = rows.find((r) => r.getBoundingClientRect().top <= middle && middle <= r.getBoundingClientRect().bottom);
+        next = row === undefined ? "nowhere" : Number(row.dataset.floor);
+      }
+      const arrow = sh.querySelector(".dir");
+      let way = null;
+      if (arrow.getClientRects().length > 0) {
+        way = arrow.classList.contains("up") ? "up" : "down";
+      }
+      return { look: sh.querySelector(".el").className, way: way, next: next };
+    });
+    return { floors: floors, riders: riders, hidden: hidden, shafts: shafts };
   });
 }
 
@@ -570,19 +671,39 @@ async function frames(page, context, report) {
   };
 }
 
-/** Opens the page on a phone: it shows the whole sheet, 1280 px wide and scaled to the screen, with
+/** Opens the page on a phone: the panels stand one under the other, at the phone's own width, with
  *  nothing to scroll sideways. */
 async function phone(browser, url, report) {
   const context = await browser.newContext(PHONE);
   const page = await context.newPage();
   await page.goto(url);
-  report.phone = await page.evaluate(() => ({
-    layout_width: window.innerWidth,
-    scroll_width: document.documentElement.scrollWidth,
-    scale: window.visualViewport.scale,
-    sheet_right: document.querySelector(".sheet").getBoundingClientRect().right,
-  }));
+  report.phone = await page.evaluate(() => {
+    const pans = [...document.querySelectorAll(".pan")].map((pan) => pan.getBoundingClientRect());
+    return {
+      layout_width: window.innerWidth,
+      scroll_width: document.documentElement.scrollWidth,
+      stacked: pans.length === 2 && pans[1].top >= pans[0].bottom - 1,
+    };
+  });
   await context.close();
+}
+
+/** Scrubs to each asked time twice, once from the start and once from the end of the race, and notes
+ *  both panels' stamps each time: a scrubbed moment must show the same, whatever was shown before. */
+async function rescrub(page, ask, report) {
+  await page.selectOption("#pick", ask.rescrub.scenario);
+  await pause(page);
+  const end = Number(await page.getAttribute("#scrub", "max"));
+  report.rescrub = [];
+  for (const t of ask.rescrub.times) {
+    const seen = [];
+    for (const from of [0, end]) {
+      await jumpTo(page, from);
+      await jumpTo(page, t);
+      seen.push(await page.$$eval(".stamp", (all) => all.map((stamp) => stamp.textContent)));
+    }
+    report.rescrub.push(seen);
+  }
 }
 
 /** Runs every check and prints the report (or only makes the stills, when asked). */
@@ -625,19 +746,26 @@ async function main() {
   await decisions(page, ask, report);
   await whys(context, page, url, ask, report);
   await comparison(page, context, ask, report);
+  await tour(context, url, ask, report);
   await languages(page, report);
+  await rescrub(page, ask, report);
   await churn(page, report);
   await frames(page, context, report);
   await phone(browser, url, report);
   report.layout = {
-    desk_he: await layout(browser, url, { viewport: VIEW }, false),
-    desk_en: await layout(browser, url, { viewport: VIEW }, true),
-    phone_he: await layout(browser, url, PHONE, false),
+    desk_he: await layout(browser, url, { viewport: VIEW }, false, false),
+    desk_en: await layout(browser, url, { viewport: VIEW }, true, false),
+    narrow_he: await layout(browser, url, { viewport: NARROW }, false, false),
+    narrow_en: await layout(browser, url, { viewport: NARROW }, true, false),
+    phone_he: await layout(browser, url, PHONE, false, true),
   };
-  report.landing = await landings(browser, url, { viewport: VIEW }, ask.landing, true);
+  report.landing = {
+    desk: await landings(browser, url, { viewport: VIEW }, ask.landing, true),
+    narrow: await landings(browser, url, { viewport: NARROW }, ask.landing, true),
+    phone: await landings(browser, url, PHONE, ask.landing, true),
+  };
   report.hidden = {
     wide: await landings(browser, url, { viewport: WIDE }, ask.landing, false),
-    phone: await landings(browser, url, PHONE, ask.landing, false),
   };
   await stills(browser, url, "?s=check_7_floors&r=R12", 70, ask.shots);
   await browser.close();

@@ -13,12 +13,23 @@ What is done, what is next, and what was decided on the way. Newest entry first.
 | M1 Thin slice | built, reviewed, integrated (entry 4) |
 | M3, first step: three looks as stills | done: look A, the section drawing, picked by the panel (`docs/looks/`) |
 | M2a One set of rules | built, reviewed, integrated (entry 5) |
-| M2b Best method and stress | built, reviewed, integrated with M3 (entry 6) |
-| M3 The race page | in work (from look A) |
+| M2b Best method and stress | built, reviewed, integrated with M3 and M4 (entry 6) |
+| M3 The race page | built, reviewed twice, integrated (entry 8) |
+| Stand-out: a chip-like CPU (RISC-V, doubles in software) | built, passing (entry 8) |
 | M4 Board-ready, first part | built and reviewed (entry 7); the run on a real board waits for Maor |
-| Hand-in skeleton, M5, stand-outs | not started |
+| M5 Wrap-up (README, conclusion, by-hand sheet, final docs, video, slides) | next |
 
 Open for Maor at the end (never claimed before he did them): a real double-click of `Run Demo.bat` on his PC; his read of the Hebrew files; the by-hand sheet; the board; the 3 clicks for the live link; the defence questions with Noam.
+
+## 2 Dec 2026, entry 8: M3, the race page, and the chip-like CPU
+
+**The race page.** One offline HTML file (`out/demo.html`, made by `python -m sim demo`; the recorded copy `docs/demo/index.html`) that replays the two methods on the same requests side by side, in look A, "the section drawing". Each method has a cross-section of the building: elevators move by the motion formula of BUILD_SPEC 3 (the same as `sim/motion.py`, checked at 100 times per elevator), doors open and close, waiting passengers stand on their floor tagged with the elevator they were given, left-behind passengers are marked. Live numbers per panel with the leader. Speeds x1, x10, x100, pause, a scrubber, the space key, Hebrew and English, a phone layout. The side column: the decision list (each request, the elevator each method chose, its state in each run), "Why this elevator?" (every candidate's own time + added time = cost, from `explain`), and the comparison of the 40 scenarios. `?tour=1` plays a scripted tour for the video.
+
+**How it was built.** Two builders, two reviewers (the look against the chosen mock; the truth of every number against `recording.json`), a fixer, a recheck, and a second fix round: the first round had fitted the page into 1,300 lines by cutting the tour player, the motion cues and the phone layout, so the budget was raised (D55) and they came back.
+
+**Checks:** 34 page tests (Python, Node and a headless browser): positions equal `motion.py`; every waiting group equals the data at 1280x720, 1100x700 and 390x844 in both languages; every request's row names the elevator of `output.csv` for both methods; no console error and no outside request; the recorded copy equals a fresh run. A 6-elevator, 300-passenger race plays at x10 with a mean frame of 16.7 ms (the screen's own rate); the page's work is 0.6 ms per frame.
+
+**The chip-like CPU (stand-out 3).** `tools/riscv_check.py` builds the C core and the stand-in for a 32-bit RISC-V CPU with no floating-point unit (every `double` in software), runs them under an emulator, and compares every reply with the PC build: 375 replies in 4 stored streams, equal byte for byte except the allocator's own size in `info` (D56). Its own CI workflow, `riscv`. A portability check: it does not show that the board works.
 
 ## 2 Dec 2026, entry 7: M4, first part: the board is ready to be written
 
