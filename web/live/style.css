@@ -178,6 +178,8 @@ dialog table { width: 100%; border-collapse: collapse; font-variant-numeric: tab
 dialog th, dialog td { padding: 10px 8px; border-bottom: 1px solid var(--line); text-align: start; }
 dialog th { color: var(--muted); font-weight: 600; font-size: 13px; }
 dialog tr.best td { color: #bfe8ff; font-weight: 700; }
+dialog tr.limit td { color: var(--muted); font-style: italic; }
+dialog p.note { font-size: 13px; margin-top: 10px; }
 dialog .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 12px; }
 dialog .row label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 dialog input[type=number], dialog select, dialog .file {

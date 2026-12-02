@@ -6,7 +6,7 @@
 // elevator. Any classmate's config.json (and requests.csv) in the class format can be dropped in.
 // Open web/live/index.html through a web server (GitHub Pages, or `python -m http.server` in web/).
 
-import { World, DEFAULT_WEIGHT_KG } from "./sim.js";
+import { World, DEFAULT_WEIGHT_KG, Leg } from "./sim.js";
 import { parseConfig, importConfig, importRequests, ContractError } from "./contract.js";
 import { WasmAllocator } from "./allocator.js";
 import { Scene } from "./scene.js";
@@ -17,7 +17,7 @@ import { makeTraffic } from "./traffic.js";
 // CONSTANTS
 // ---------------------------------------------------------------------------
 
-const METHODS = ["least_added_time", "nearest_elevator"];  // the methods the allocator knows, best first
+const METHODS = ["least_added_time_parking", "least_added_time", "nearest_elevator"];  // the methods, best first
 const SPEEDS = [1, 10, 100];            // the teacher's three speeds (ASSIGNMENT: ×1, ×10, ×100)
 const MAX_FRAME_S = 0.25;               // a frame never moves the clock more than this many real seconds
 const FEED_MAX = 40;                    // lines kept in the "what's happening" list
@@ -247,6 +247,10 @@ function onWorldEvent(kind, data)
         {
             state.picked = data.again;
         }
+    }
+    else if (kind === "park")
+    {
+        addFeed(data.id, "feedPark", [data.id, data.floor]);
     }
     else if (kind === "service")
     {
@@ -488,18 +492,45 @@ function openCompare()
             rows.push({ method, error: error.message });
         }
     }
+    const limit = physicalLimit(c);
     const ok = rows.filter((r) => !r.error);
-    const best = ok.length ? ok.reduce((a, b) => (b.meanTotal < a.meanTotal ? b : a)).method : null;
+    const lowest = ok.length ? Math.min(...ok.map((r) => r.meanTotal)) : null;
+    const isBest = (r) => !r.error && lowest !== null && r.meanTotal <= lowest + 0.05;   // a tie is shown as a tie
     const fmt = (v) => (v === null || v === undefined ? "–" : `${v.toFixed(1)} ${T.seconds}`);
     $("dlg").innerHTML = `
       <h2>${T.compareTitle}</h2>
       <p>${T.compareNote}</p>
       <table><tr><th>${T.colMethod}</th><th>${T.colWait}</th><th>${T.colTotal}</th><th>${T.colP95}</th><th>${T.colMax}</th></tr>
-      ${rows.map((r) => `<tr class="${r.method === best ? "best" : ""}"><td>${T.methods[r.method]}${r.method === best ? ` ✓` : ""}</td>${r.error ? `<td colspan="4">${r.error}</td>` : `<td>${fmt(r.meanWait)}</td><td>${fmt(r.meanTotal)}</td><td>${fmt(r.p95)}</td><td>${fmt(r.max)}</td>`}</tr>`).join("")}
+      ${rows.map((r) => `<tr class="${isBest(r) ? "best" : ""}"><td>${T.methods[r.method]}${isBest(r) ? ` ✓` : ""}</td>${r.error ? `<td colspan="4">${r.error}</td>` : `<td>${fmt(r.meanWait)}</td><td>${fmt(r.meanTotal)}</td><td>${fmt(r.p95)}</td><td>${fmt(r.max)}</td>`}</tr>`).join("")}
+      <tr class="limit"><td>${T.colLimit}</td><td>0.0 ${T.seconds}</td><td>${fmt(limit)}</td><td>–</td><td>–</td></tr>
       </table>
+      <p class="note">${T.limitNote}</p>
       <div class="buttons"><button type="button" class="primary" id="cClose">${T.close}</button></div>`;
     $("cClose").addEventListener("click", () => $("dlg").close());
     $("dlg").showModal();
+}
+
+/**
+ * Returns the physical limit of the mean total time, seconds: every passenger finds the fastest elevator
+ * that serves both floors already waiting with open doors: boarding, doors closing, the ride, doors opening.
+ */
+function physicalLimit(c)
+{
+    let sum = 0;
+    for (const r of c.requests)
+    {
+        let best = Infinity;
+        for (const e of c.config.elevators)
+        {
+            if (e.floorSet.has(r.src) && e.floorSet.has(r.dst))
+            {
+                const ride = new Leg(0, r.src, 0, r.dst, e.vMax, e.accel).tEnd;
+                best = Math.min(best, e.boardingMean + e.doorClose + ride + e.doorOpen);
+            }
+        }
+        sum += best;
+    }
+    return c.requests.length ? sum / c.requests.length : null;
 }
 
 /** Returns the numbers of a run: mean wait, mean total, 95th percentile and longest total, seconds. */
@@ -693,7 +724,7 @@ function renderWhy()
     {
         html += `<p>${T.whyNearest(x.chosen, pickupIn)}</p>`;
     }
-    else if (x.method === "least_added_time")
+    else if (x.method.startsWith("least_added_time"))
     {
         html += `<p>${T.whyLat(x.chosen, own, added, pickupIn)}</p>`;
     }
