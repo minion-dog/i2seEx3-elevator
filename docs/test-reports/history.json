@@ -370,5 +370,76 @@
         "note": "2 of 2 planted bugs caught"
       }
     ]
+  },
+  {
+    "when": "2026-12-02 17:41 UTC",
+    "commit": "ceed057",
+    "mode": "all",
+    "ok": true,
+    "suites": [
+      {
+        "name": "python tests",
+        "ok": true,
+        "passed": 1038,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 520.5900201999993,
+        "note": "stress run 9.7 s; page frame 16.7 ms"
+      },
+      {
+        "name": "lint (ruff)",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.04772401999980502,
+        "note": ""
+      },
+      {
+        "name": "types (mypy)",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 5.803753205000248,
+        "note": ""
+      },
+      {
+        "name": "docs: word count",
+        "ok": true,
+        "passed": 1,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.0022939259997656336,
+        "note": "3296 of 3300 prose words in 6 spec files"
+      },
+      {
+        "name": "docs: right-to-left",
+        "ok": true,
+        "passed": 11,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.00537776999954076,
+        "note": "0 problems in 11 documents"
+      },
+      {
+        "name": "code-line budgets",
+        "ok": true,
+        "passed": 6,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 0.11794098599966674,
+        "note": "sim/ 3249/3500, allocator/core + host 3819/4200, allocator/twin/ 1057/1100, web/ 1692/1700, allocator/esp32/ 199/200, tools/ 2867/2900"
+      },
+      {
+        "name": "planted bugs",
+        "ok": true,
+        "passed": 27,
+        "failed": 0,
+        "skipped": 0,
+        "seconds": 33.4901578329991,
+        "note": "27 of 27 planted bugs caught"
+      }
+    ]
   }
 ]
