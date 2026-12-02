@@ -620,9 +620,8 @@ def test_tc_lat_12_the_work_per_request_stays_under_its_budget() -> None:
     found = helpers.over_work_budget(twin.work, twin.open_trips)
     assert found == [], "\n".join(found[:20])
     assert (counters["contradictions"], counters["play_overruns"]) == (0, 0)
-    explains = twin.explains
     without_room = 0
-    for rows in explains:
+    for rows in twin.explains:
         for row in rows:
             assert row["has_room"] == (row["new_left"] == 0), row
             without_room += not row["has_room"]
@@ -844,7 +843,7 @@ def test_tc_lat_16_added_times_are_summed_in_order_of_number() -> None:
         if helpers.float_bits(in_list_order) != helpers.float_bits(in_number_order):
             differ.append((number, e))
     print(len(rows), "candidates with room of number_order.txt summed by the twin")
-    assert len(rows) >= len(lines) // 3
+    assert len(rows) == helpers.NUMBER_ORDER_ROWS
     assert differ == [helpers.NUMBER_ORDER_CASE], differ
 
 

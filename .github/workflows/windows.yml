@@ -80,11 +80,18 @@ jobs:
         run: |
           cd /d C:\Windows\System32
           call "%EX3_DIR%\Run Demo.bat" < NUL
+      # The demo runs the 9 scenarios of its set with both methods (sim/__main__.py DEMO_SET): it writes
+      # out\<scenario>\<method>\, lists the 18 runs under "runs" in out\run-info.json, and builds out\demo.html.
       - name: Check that the demo ran and says which allocator answered
         shell: pwsh
         run: |
-          $info = Get-Content -Raw "$env:EX3_DIR\out\run-info.json" | ConvertFrom-Json
+          $out = "$env:EX3_DIR\out"
+          $info = Get-Content -Raw "$out\run-info.json" | ConvertFrom-Json
           Write-Host "allocator: $($info.allocator.kind), why: $($info.allocator.why)"
           if (-not $info.allocator.kind) { throw "run-info.json names no allocator" }
-          if (-not (Test-Path "$env:EX3_DIR\out\contract_example\nearest_elevator\output.csv")) { throw "no output.csv" }
+          if (-not (Test-Path "$out\byhand_4_floors\least_added_time\output.csv")) { throw "no output.csv of byhand_4_floors with least_added_time" }
+          $runs = @($info.runs).Count
+          Write-Host "runs in run-info.json: $runs"
+          if ($runs -ne 18) { throw "run-info.json lists $runs runs, not 18 (9 scenarios, 2 methods)" }
+          if (-not (Test-Path "$out\demo.html")) { throw "no demo.html" }
           if ("${{ matrix.mode }}" -eq "zig" -and $info.allocator.why -notmatch "zig") { throw "zig mode did not build the stand-in with Zig" }

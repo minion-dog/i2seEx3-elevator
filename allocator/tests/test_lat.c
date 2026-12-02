@@ -5,7 +5,7 @@
  * against the simulator (P3, P5, the stress run of P9) are in tests/test_standin.py and tests/test_lat.py.
  *
  * Run: python -m pytest tests/test_c_core.py -k tc_alc_9
- * Test ids: TC-ALC-901 to TC-ALC-912. The program also prints sizeof(Allocator) and the largest explain page.
+ * Test ids: TC-ALC-901 to TC-ALC-913. The program also prints sizeof(Allocator) and the largest explain page.
  *
  * The building is the contract's example, boarding std 0: E1 (floors -2 to 20, starts at 0, doors open in
  * 2.0 s and close in 2.5 s, 1.2 s per passenger, 0.8 floors per second, 0.3 floors per second squared,
@@ -42,6 +42,11 @@
 #define TYPE_BYTES 48                   /* room for the head of a reply, up to its type */
 #define WORK_EVENTS 15                  /* TC-LAT-11: E1 plays 7 events, E2 8 */
 #define WORK_VISITS 3                   /* TC-LAT-11: the new passenger in each copy, then E1's one trip */
+#define ADDED_TOP 20                    /* TC-ALC-913: the top floor; E1 starts at 0, E2 at the top */
+#define ADDED_R2_TIME_S 5.0             /* TC-ALC-913: R2, from 5 to 6, comes while E1 carries R1 up past 5 */
+#define ADDED_E1_OWN_S 21.97            /* TC-ALC-913, the twin's numbers with 2 decimals: R2's own time on E1 */
+#define ADDED_E1_ADDED_S 16.47          /* the time E1's two stops for R2 add to R1 */
+#define ADDED_E2_OWN_S 32.77            /* R2's own time on E2, which comes down from 20 */
 
 #define EXAMPLE_ELEVATORS \
     "[{\"id\":\"E1\",\"floors\":{\"min\":-2,\"max\":20}," \
@@ -616,6 +621,32 @@ static void test_tc_alc_911_a_look_ahead_copies_only_the_elevators_own_trips(voi
     CHECK_INT(alloc.counters.visits, 2);   /* the new passenger in E2's copy, then R9 when E2 is assigned */
 }
 
+/*
+ * TC-ALC-913 (BUILD_SPEC 8.2: cost = own + added): the time added to the passengers already inside decides
+ * the winner. Two copies of the example's E1 over floors 0 to 20, E1 at 0 and E2 at 20. R1 at 1.00 from 0
+ * to 20 rides E1. R2 at 5.00 from 5 to 6: E1, on its way up, would carry R2 sooner (own 21.97 s against
+ * E2's 32.77 s), but its two stops add 16.47 s to R1, so E1 costs 38.44 s and E2, with nobody inside,
+ * 32.77 s: E2 wins. A cost without the added part (own alone) would give R2 to E1.
+ */
+static void test_tc_alc_913_the_time_added_to_the_riders_decides_the_winner(void)
+{
+    const Candidate *e1 = &alloc.explanation.candidates[E1];
+    const Candidate *e2 = &alloc.explanation.candidates[E2];
+
+    start_copies(2, 0, ADDED_TOP, ADDED_TOP, false);
+    CHECK(strstr(request("R1", 1.0, 0, ADDED_TOP), "\"elevator_id\":\"E1\"") != NULL);
+    CHECK(strstr(request("R2", ADDED_R2_TIME_S, 5, 6), "\"elevator_id\":\"E2\"") != NULL);
+    CHECK_INT(alloc.explanation.chosen, E2);
+    CHECK(e1->has_room && e1->has_cost && e2->has_room && e2->has_cost);
+    CHECK(fabs(e1->own_s - ADDED_E1_OWN_S) < TWO_DECIMALS);
+    CHECK(fabs(e1->added_s - ADDED_E1_ADDED_S) < TWO_DECIMALS);
+    CHECK(fabs(e2->own_s - ADDED_E2_OWN_S) < TWO_DECIMALS);
+    CHECK_NUMBER(e2->added_s, 0.0);
+    CHECK_NUMBER(e1->cost_s, e1->own_s + e1->added_s);
+    CHECK_NUMBER(e2->cost_s, e2->own_s + e2->added_s);
+    CHECK(e1->own_s < e2->own_s && e2->cost_s < e1->cost_s);   /* own alone would choose E1 */
+}
+
 /* TC-ALC-912: sizeof(Allocator) with the explanation inside is printed and stays within its budget (D18). */
 static void test_tc_alc_912_the_allocator_with_its_explanation_fits_its_budget(void)
 {
@@ -643,6 +674,7 @@ static const TestFunction TESTS[] = {
     test_tc_alc_910_the_work_of_one_request_by_hand,
     test_tc_alc_911_a_look_ahead_copies_only_the_elevators_own_trips,
     test_tc_alc_912_the_allocator_with_its_explanation_fits_its_budget,
+    test_tc_alc_913_the_time_added_to_the_riders_decides_the_winner,
 };
 
 /* Runs every test and prints the totals. Returns 0 when every check passed. */

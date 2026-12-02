@@ -51,7 +51,7 @@ Least added time is at or below Nearest elevator on 4 of 4 kinds of traffic, in 
 | The Windows demo check still looked for the M1 demo folder | It looks for the M2b files and the page |
 | A failing test could write its log into the project's `out/` | Every end-to-end test writes into a temporary folder |
 
-**Planted bugs.** The builders planted 24, at least 2 in each of motion, the engine, the elevator rules, the contract adapter and the C cost code: 24 of 24 caught. A fresh agent that never saw the tests planted 10 more over 9 files, 3 of them in C: 10 of 10 caught; 7 were located by the first failing test, and the other 3 by their own module's tests (checked one by one).
+**Planted bugs.** The builders planted 27 (2 of them from M0), at least 2 in each of motion, the engine, the elevator rules, the contract adapter and the C cost code: 27 of 27 caught, each by the test it names. A fresh agent that never saw the tests planted 10 more over 9 files, 3 of them in C: 10 of 10 caught; 7 were located by the first failing test, and the other 3 by their own module's tests (checked one by one).
 
 **Checks, as run by the integrator on the exact tree of the commit:** CHECKS_PLACEHOLDER
 

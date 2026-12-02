@@ -219,8 +219,8 @@ BUGS: tuple[PlantedBug, ...] = (
         file="allocator/core/methods.c",
         original="c->cost_s = c->own_s + added;",
         planted="c->cost_s = c->own_s;",
-        test_file="tests/test_parity.py",
-        test_name="test_tc_x_3_recorded_sessions_get_the_same_replies_from_c_and_twin",
+        test_file="tests/test_c_core.py",
+        test_name="test_tc_alc_9_least_added_time_and_explain_tests_pass",
     ),
     PlantedBug(
         bug_id="PB-19",
@@ -277,6 +277,38 @@ BUGS: tuple[PlantedBug, ...] = (
         planted="or (best_full == full and distance <= best_distance)",
         test_file="tests/test_twin.py",
         test_name="test_tc_twn_6_nearest_elevator_by_the_latest_reports",
+    ),
+    # The order of the sum of added times, and the tie band of the pickups (closing points of M2b).
+    PlantedBug(
+        bug_id="PB-25",
+        what="C cost code: the added time is summed in the order of the trip list, not in order of number",
+        file="allocator/core/methods.c",
+        original="        last = a->trips[k].number;",
+        planted=(
+            "        for (k = 0; k < n; k++) { if (a->trips[k].elevator == e && (a->scratch[k].flags & "
+            "TRIP_DROPPED) != 0 && (a->before_flags[k] & TRIP_DROPPED) != 0) { added = added + "
+            "(a->scratch[k].dropoff_s - a->before_s[k]); } } break;"
+        ),
+        test_file="tests/test_c_core.py",
+        test_name="test_tc_alc_10_added_times_are_summed_in_order_of_number",
+    ),
+    PlantedBug(
+        bug_id="PB-26",
+        what="twin: a pickup within TIE_BAND_S of the earliest no longer counts as a tie",
+        file="allocator/twin/methods.py",
+        original="        if when < math.inf and when <= earliest + TIE_BAND_S:",
+        planted="        if when < math.inf and when <= earliest:",
+        test_file="tests/test_lat.py",
+        test_name="test_tc_lat_4_ties_go_by_cost_then_pickup_then_config_order",
+    ),
+    PlantedBug(
+        bug_id="PB-27",
+        what="C cost code: a pickup within TIE_BAND_S of the earliest no longer counts as a tie",
+        file="allocator/core/methods.c",
+        original="if (when < MACHINE_INFINITY && when <= earliest + TIE_BAND_S)",
+        planted="if (when < MACHINE_INFINITY && when <= earliest)",
+        test_file="tests/test_c_core.py",
+        test_name="test_tc_alc_9_least_added_time_and_explain_tests_pass",
     ),
 )
 

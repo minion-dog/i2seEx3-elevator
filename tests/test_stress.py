@@ -6,26 +6,21 @@ PC has a C compiler, else the Python twin (helpers.real_allocator). Least added 
 - TC-STR-1, nobody lost: 1,000 requests on tower_small_elevators, sized so that at least 20% of the
   passengers meet a full elevator: every passenger has exactly one DROPOFF, at their destination, across
   the chain of ids; after every response the model holds no open trip that the simulator has finished;
-  the open trips stay inside the limit of D18; the events per request stay under their budget. The run
-  time is printed.
+  the open trips stay inside the limit of D18. The run time is printed.
 - TC-STR-2, check P8: passengers of 120 kg on tower_overload: nobody lost, and check P1 holds.
 - TC-STR-3, check P9: on the stress scenarios of the demo set (tower_overload, tower_outage) the work of
-  every request stays under the budget that tests/test_lat.py names, and under the open-trip budget.
-- TC-STR-4, check P9 on the run of TC-STR-1: the visits per request stay under the open-trip budget.
+  every request stays under the work budget.
+- TC-STR-4, check P9 on the run of TC-STR-1: the work of every request stays under the work budget.
 
 "Arrived", for the check "the model never holds more open trips than the simulator has passengers who
 have not arrived": a passenger has arrived when the elevator leaves the floor of their drop-off (or of
 the stop that left them behind). The allocator's model ends a trip only with that departure report
 (BUILD_SPEC 7, D26), so at the DROPOFF itself the model still holds it, by design.
 
-The work budget of check P9 per request. The fixed budget of tests/test_lat.py (WORK_VISITS_BUDGET) was
-sized on a 300-request run; the honest work grows with the open trips. Least added time plays each
-candidate twice (the copy of each of its trips, twice, and the new passenger once) and the chosen
-elevator's plan is built once more when the passenger is assigned (its trips and the new one again), so
-one request copies at most 3 x (open trips) + (candidates) + 1 trip records. The open-trip budget is
-VISITS_PER_OPEN_TRIP x (open trips when the request came) + VISITS_PER_REQUEST. A look-ahead that copies
-every open trip of the building (the planted "scan every trip") copies about 2 x candidates x (open
-trips), which passes it as soon as a few trips are open.
+The work budget of check P9 (events and visits per request, each tied to the trips open when the
+request came) is one rule for every test: helpers.work_budget, where each of its numbers is explained
+(D53). The open trips when a request came are read from `predict` right after its response: its trips
+but the new one.
 
 Run: python -m pytest tests/test_stress.py -s     (-s shows the run time and the measured numbers)
 The run time of the 1,000-request run is also stored in the JUnit XML that tools/test_report.py reads,
@@ -41,7 +36,6 @@ from pathlib import Path
 
 import helpers
 import pytest
-from test_lat import WORK_EVENTS_BUDGET, WORK_VISITS_BUDGET
 from test_parity import truth_differences
 
 from allocator.twin import state
@@ -68,8 +62,6 @@ STRESS_SEED = 1  # the seed of the request list
 STRESS_GAP_S = 4.0
 FULL_SHARE = 0.20  # PLAN M2b: at least this share of the passengers meets a full elevator
 PREDICT_EVERY = 1  # TC-STR-1 compares the model with the simulator after every this-many responses
-VISITS_PER_OPEN_TRIP = 3  # check P9: trip copies per open trip (two plays per candidate, one assignment)
-VISITS_PER_REQUEST = 2 * state.LIMIT_ELEVATORS  # check P9: the new passenger, once per play, 16 at most
 HEAVY_KG = 120.0  # check P8: the weight of every passenger, kilograms
 STRESS_SCENARIOS = ("tower_overload", "tower_outage")  # the stress scenarios of the demo set (check P9)
 RUN_TIME_PROPERTY = "stress_run_s"  # the JUnit property that carries TC-STR-1's run time
@@ -193,17 +185,15 @@ def simulator_open(ends: dict[int, float], sent: int, now: float) -> int:
     return count
 
 
-def over_visit_budget(watch: Watch) -> list[str]:
-    """Returns, in plain words, every request that copied more trips than the open-trip budget allows:
-    VISITS_PER_OPEN_TRIP x (open trips when it came) + VISITS_PER_REQUEST. watch: a run with samples
-    after every response; the open trips when a request came are the sample's trips but its own."""
+def over_budget(watch: Watch) -> list[str]:
+    """Returns, in plain words, every request of a run whose work passed the budget of check P9
+    (helpers.over_work_budget). watch: a run with samples after every response; the trips open when a
+    request came are the trips of the sample right after its response, but its own."""
     assert PREDICT_EVERY == 1 and len(watch.samples) == len(watch.work)
-    found: list[str] = []
-    for (_events, visits), (sent, _now, numbers) in zip(watch.work, watch.samples, strict=True):
-        open_trips = len(numbers) - 1
-        if visits > VISITS_PER_OPEN_TRIP * open_trips + VISITS_PER_REQUEST:
-            found.append(f"request {sent}: {visits} visits with {open_trips} open trips")
-    return found
+    open_trips: list[int] = []
+    for _sent, _now, numbers in watch.samples:
+        open_trips.append(len(numbers) - 1)
+    return helpers.over_work_budget(watch.work, open_trips)
 
 
 def most_work(watch: Watch) -> tuple[int, int]:
@@ -246,9 +236,8 @@ def test_tc_str_1_a_thousand_requests_in_overload_and_nobody_is_lost(
     of ids (helpers.check_run_files, which also checks P4). After every response the model holds no trip
     that the simulator has finished, so never more open trips than the simulator has passengers who have
     not arrived (left the floor of their drop-off; this file's header says why). The open trips stay
-    inside LIMIT_OPEN_TRIPS (D18); the events per request stay under the budget of check P9 (the
-    visits: TC-STR-4); the counters that must be 0 are 0. Prints the run time and stores it as the
-    JUnit test-suite property stress_run_s."""
+    inside LIMIT_OPEN_TRIPS (D18) (the work per request: TC-STR-4); the counters that must be 0 are 0.
+    Prints the run time and stores it as the JUnit test-suite property stress_run_s."""
     config, requests, result, watch, seconds = thousand_run()
     result.save(tmp_path)
     facts = helpers.check_run_files(tmp_path, config, requests)
@@ -275,21 +264,21 @@ def test_tc_str_1_a_thousand_requests_in_overload_and_nobody_is_lost(
     assert model_extras(ends, watch) == []
     assert len(watch.samples) >= len(result.passengers) // PREDICT_EVERY
     assert 0 < peak <= state.LIMIT_OPEN_TRIPS
-    assert 0 < events <= WORK_EVENTS_BUDGET, events
+    assert events > 0 and visits > 0
     assert watch.counters["contradictions"] == 0 and watch.counters["play_overruns"] == 0
 
 
 @pytest.mark.slow
-def test_tc_str_4_the_visits_per_request_of_the_thousand_requests_stay_under_the_budget() -> None:
-    """TC-STR-4: check P9 on the 1,000-request run of TC-STR-1: every request copies at most
-    VISITS_PER_OPEN_TRIP x (its open trips) + VISITS_PER_REQUEST trips into the scratch (the open-trip
-    budget of this file's header; the fixed WORK_VISITS_BUDGET was sized on a lighter run and does not
-    hold here: at most 228 visits at 82 open trips)."""
+def test_tc_str_4_the_work_per_request_of_the_thousand_requests_stays_under_the_budget() -> None:
+    """TC-STR-4: check P9 on the 1,000-request run of TC-STR-1: every request plays at most the machine
+    events and copies at most the trips that helpers.work_budget allows for the trips open when it came
+    (measured on 2 Dec 2026: at most 464 events and 228 visits, at 87 open trips at the most; a fixed
+    budget of 200 visits did not hold here)."""
     _config, _requests, _result, watch, _seconds = thousand_run()
-    _events, visits = most_work(watch)
-    print(f"\nTC-STR-4: most visits of one request {visits}")
-    assert visits > 0
-    found = over_visit_budget(watch)
+    events, visits = most_work(watch)
+    print(f"\nTC-STR-4: most events of one request {events}, most visits {visits}")
+    assert events > 0 and visits > 0
+    found = over_budget(watch)
     assert found == [], "\n".join(found[:20])
 
 
@@ -320,18 +309,16 @@ def test_tc_str_2_passengers_of_120_kg_on_tower_overload(tmp_path: Path, method:
 @pytest.mark.parametrize("name", STRESS_SCENARIOS)  # about 1 s with C or the twin: in --quick
 def test_tc_str_3_the_work_per_request_stays_under_its_budget_on_the_stress_scenarios(name: str) -> None:
     """TC-STR-3: check P9 on the stress scenarios of the demo set, with Least added time through the real
-    allocator: every request plays at most WORK_EVENTS_BUDGET machine events and copies at most
-    WORK_VISITS_BUDGET trips (the budget tests/test_lat.py names and its planted "scan every trip" bug
-    trips), and at most the open-trip budget of this file's header; the counters show real work, and the
-    ones that must be 0 are 0."""
+    allocator: every request plays at most the machine events and copies at most the trips that
+    helpers.work_budget allows for the trips open when it came (the rule of TC-LAT-12, which the planted
+    "scan every trip" breaks); the counters show real work, and the ones that must be 0 are 0."""
     loaded = scenario.load_scenario(scenario.SCENARIOS_DIR / f"{name}.scenario.json")
     settings = scenario.run_settings(loaded, LAT)
     result, watch = run_real(loaded.config, loaded.requests, settings, sample=True)
     events, visits = most_work(watch)
     print(f"\nTC-STR-3 {name}: {len(watch.work)} requests, most events {events}, most visits {visits}")
     assert len(watch.work) == len(result.passengers) >= len(loaded.requests)
-    assert 0 < events <= WORK_EVENTS_BUDGET, events
-    assert 0 < visits <= WORK_VISITS_BUDGET, visits
-    found = over_visit_budget(watch)
+    assert events > 0 and visits > 0
+    found = over_budget(watch)
     assert found == [], "\n".join(found[:20])
     assert watch.counters["contradictions"] == 0 and watch.counters["play_overruns"] == 0
