@@ -121,10 +121,10 @@ static bool reply_is_error(void)
            && strcmp(reply + length - end, ERROR_END) == 0;
 }
 
-/* Tells whether the allocator's state equals the copy in `before`; the config draft is not state. */
+/* Tells whether the allocator's state equals the copy in `before`; the work space (machine, draft) is not state. */
 static bool state_unchanged(void)
 {
-    return memcmp(&before, &alloc, offsetof(Allocator, draft)) == 0;
+    return memcmp(&before, &alloc, offsetof(Allocator, machine)) == 0;
 }
 
 /*
@@ -330,7 +330,7 @@ static void test_tc_alc_404_info(void)
     sprintf(expected,
             "{\"type\":\"info\",\"body\":{\"core\":%d,\"build\":\"%s\",\"method\":\"nearest_elevator\","
             "\"limits\":{\"elevators\":16,\"floors\":128,\"open_trips\":512,\"line_bytes\":16384,"
-            "\"reply_bytes\":4096,\"id_bytes\":31,\"predict_page\":64},"
+            "\"reply_bytes\":4096,\"id_bytes\":31,\"predict_page\":8},"
             "\"counters\":{\"contradictions\":0,\"early_replays\":0,\"play_overruns\":0,\"events\":0,\"visits\":0},"
             "\"memory\":{\"allocator_bytes\":%lu,\"free_heap\":null,\"min_free_stack\":null},"
             "\"timing\":{\"last_request_us\":null,\"worst_request_us\":null}}}",
@@ -343,11 +343,10 @@ static void test_tc_alc_404_info(void)
     CHECK_TEXT(send(" { \"body\" : { } , \"type\" : \"info\" } \r"), expected);
 }
 
-/* TC-ALC-405: predict and explain answer with an error that says "not supported yet"; least_added_time too. */
+/* TC-ALC-405: explain answers with an error that says "not supported yet"; least_added_time too (M2b). */
 static void test_tc_alc_405_parts_not_built_yet(void)
 {
     start_building();
-    CHECK(refused_saying("{\"type\":\"predict\",\"body\":{\"from\":0}}", "not supported yet"));
     CHECK(refused_saying("{\"type\":\"explain\",\"body\":{}}", "not supported yet"));
     CHECK(refused_saying("{\"type\":\"method\",\"body\":{\"name\":\"least_added_time\"}}", "not supported yet"));
     CHECK(refused_saying("{\"type\":\"method\",\"body\":{\"name\":\"fastest\"}}", "unknown method"));
@@ -1046,6 +1045,7 @@ static void test_tc_alc_422_bad_lines_never_change_the_state(void)
         "{\"type\":\"service\",\"body\":{\"elevator_id\":\"E2\",\"time_s\":3.0,\"in_service\":true}}",
         "{\"type\":\"state\",\"body\":{\"elevator_id\":\"E2\",\"time_s\":3.5,\"floor\":19,\"queue\":[20]}}",
         "{\"type\":\"request\",\"body\":{\"request_id\":\"C\",\"time_s\":4.0,\"src\":12,\"dst\":0}}",
+        "{\"type\":\"predict\",\"body\":{\"from\":0}}",
         "{\"type\":\"info\",\"body\":{}}",
         NULL};
     static const char *const BAD[] = {
@@ -1057,7 +1057,8 @@ static void test_tc_alc_422_bad_lines_never_change_the_state(void)
         "{\"type\":\"request\",\"body\":{\"request_id\":\"Z\",\"time_s\":99.0,\"src\":3,\"dst\":3}}",
         "{\"type\":\"request\",\"body\":{\"request_id\":\"Z\",\"time_s\":99.0,\"src\":3,\"dst\":4}",
         "{\"type\":\"method\",\"body\":{\"name\":\"least_added_time\"}}",
-        "{\"type\":\"predict\",\"body\":{\"from\":0}}",
+        "{\"type\":\"predict\",\"body\":{\"from\":-1}}",
+        "{\"type\":\"predict\",\"body\":{\"from\":0,\"x\":1}}",
         "{\"type\":\"config\",\"body\":{\"seed\":1,\"building\":{\"name\":\"x\",\"floors\":[0,1],\"elevators\":[]}}}",
         "{\"type\":\"config\",\"body\":{\"seed\":1,\"building\":{\"name\":\"x\",\"floors\":[0,1],\"elevators\":[{}]}}}",
         "garbage",
@@ -1082,7 +1083,7 @@ static void test_tc_alc_422_bad_lines_never_change_the_state(void)
         CHECK(refused(swap(CONFIG, "\"max_persons\":20", "\"max_persons\":-20")));  /* a config that fails late */
         exchange(&other, GOOD[g], strlen(GOOD[g]), other_reply);
         CHECK_TEXT(send(GOOD[g]), other_reply);
-        CHECK(memcmp(&alloc, &other, offsetof(Allocator, draft)) == 0);
+        CHECK(memcmp(&alloc, &other, offsetof(Allocator, machine)) == 0);
     }
     CHECK(strstr(other_reply, "\"type\":\"info\"") != NULL);
     CHECK_INT(other.requests, 3);
@@ -1201,32 +1202,44 @@ static void test_tc_alc_425_a_reply_that_does_not_fit_changes_nothing(void)
 /* ENTRY                                                                     */
 /* ------------------------------------------------------------------------- */
 
+/*
+ * The tests run through this table, not by direct calls: called directly, clang and zig inline every
+ * test into main, whose stack frame then passes the 512-byte limit of -Wframe-larger-than (BUILD_SPEC 8.4).
+ */
+static void (*const TESTS[])(void) = {
+    test_tc_alc_401_config_then_request,
+    test_tc_alc_402_method_service_state,
+    test_tc_alc_403_state_without_optional_keys,
+    test_tc_alc_404_info,
+    test_tc_alc_405_parts_not_built_yet,
+    test_tc_alc_406_nearest_elevator_through_messages,
+    test_tc_alc_407_config_resets_and_bad_config_keeps,
+    test_tc_alc_408_v1_one_json_object_per_line,
+    test_tc_alc_409_v2_type_and_body,
+    test_tc_alc_410_v3_keys_of_every_body,
+    test_tc_alc_411_v4_whole_numbers,
+    test_tc_alc_412_v5_numbers_in_their_ranges,
+    test_tc_alc_413_v6_true_false_null,
+    test_tc_alc_414_v7_ids,
+    test_tc_alc_415_v8_longest_line,
+    test_tc_alc_416_v9_config_first_and_unknown_elevator,
+    test_tc_alc_417_v10_time_never_goes_back,
+    test_tc_alc_418_v11_contract_rules,
+    test_tc_alc_419_v12_one_more_than_each_limit,
+    test_tc_alc_420_largest_replies,
+    test_tc_alc_421_writer_never_passes_the_buffer,
+    test_tc_alc_422_bad_lines_never_change_the_state,
+    test_tc_alc_423_dropped_strings_take_escapes,
+    test_tc_alc_424_strings_must_be_utf8,
+    test_tc_alc_425_a_reply_that_does_not_fit_changes_nothing,
+};
+
 int main(void)
 {
-    test_tc_alc_401_config_then_request();
-    test_tc_alc_402_method_service_state();
-    test_tc_alc_403_state_without_optional_keys();
-    test_tc_alc_404_info();
-    test_tc_alc_405_parts_not_built_yet();
-    test_tc_alc_406_nearest_elevator_through_messages();
-    test_tc_alc_407_config_resets_and_bad_config_keeps();
-    test_tc_alc_408_v1_one_json_object_per_line();
-    test_tc_alc_409_v2_type_and_body();
-    test_tc_alc_410_v3_keys_of_every_body();
-    test_tc_alc_411_v4_whole_numbers();
-    test_tc_alc_412_v5_numbers_in_their_ranges();
-    test_tc_alc_413_v6_true_false_null();
-    test_tc_alc_414_v7_ids();
-    test_tc_alc_415_v8_longest_line();
-    test_tc_alc_416_v9_config_first_and_unknown_elevator();
-    test_tc_alc_417_v10_time_never_goes_back();
-    test_tc_alc_418_v11_contract_rules();
-    test_tc_alc_419_v12_one_more_than_each_limit();
-    test_tc_alc_420_largest_replies();
-    test_tc_alc_421_writer_never_passes_the_buffer();
-    test_tc_alc_422_bad_lines_never_change_the_state();
-    test_tc_alc_423_dropped_strings_take_escapes();
-    test_tc_alc_424_strings_must_be_utf8();
-    test_tc_alc_425_a_reply_that_does_not_fit_changes_nothing();
+    size_t index;
+    for (index = 0; index < sizeof(TESTS) / sizeof(TESTS[0]); index++)
+    {
+        TESTS[index]();
+    }
     return ctest_result();
 }

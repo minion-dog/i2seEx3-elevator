@@ -12,7 +12,9 @@ Run: python -m pytest tests/test_e2e.py            (-s also shows the round-trip
 import json
 import os
 import platform
+import random
 import re
+import shutil
 import socket
 import statistics
 import subprocess
@@ -27,9 +29,8 @@ import helpers
 import pytest
 
 from sim import contract_io, engine, link, recording
-from sim.__main__ import DEMO_NAME, DEMO_REQUESTS, RUN_INFO_FILE, RUN_LOG_FILE
+from sim.__main__ import DEMO_NAME, DEMO_REQUESTS, RUN_INFO_FILE, RUN_LOG_FILE, STREAMS_DIR, main
 from sim.model import Request, SimConfig
-from tools import c_build
 
 # ---------------------------------------------------------------------------
 # CONSTANTS
@@ -53,6 +54,19 @@ SPEED_ATTEMPTS = 3  # a busy test machine can stall once; the best of this many 
 SHORT_WAIT_S = 0.3  # the reply timeout in the test with a silent allocator, seconds
 COMMAND_WAIT_S = 600.0  # the longest one `python -m sim` may take; a first C build can be slow
 BAD_ID = "R\\1"  # a backslash: the allocator refuses this id (BUILD_SPEC 8.3 V7); the engine sends it
+STORED_SESSIONS = {  # the stored sessions of the demo's proof, and the building each was recorded on
+    "example": REPO_ROOT / "contract" / "example.config.json",
+    "small_elevators": REPO_ROOT / "scenarios" / "tower_small_elevators.config.json",
+    "ties_e1_alone": STREAMS_DIR / "e1_alone_std0.config.json",
+}
+MOST_STORED_LINES = 600  # the stored sessions stay small: the demo replays them all before it starts
+SAME_RUN_REQUESTS = 30  # requests of the run that goes through the twin and through the stand-in
+SAME_RUN_SEED = 5  # its seed
+NO_COMPILER = "none"  # EX3_CC set to this: c_build finds no compiler (BUILD_SPEC 13, the demo ladder)
+WRONG_REPLY = (
+    '"\\",\\"riding\\":false"',
+    '"\\",\\"riding\\":true"',
+)  # a patch of protocol.c: one wrong value
 
 # ---------------------------------------------------------------------------
 # HELPERS
@@ -356,6 +370,11 @@ def test_tc_e2e_9_demo_command_runs_and_names_its_allocator(tmp_path: Path) -> N
     assert info["allocator"]["kind"] == "c_standin"
     assert info["allocator"]["info"]["build"] == "pc"
     assert info["compiler"] in info["allocator"]["why"] and info["compiler"] != ""
+    assert (
+        info["allocator"]["why"].startswith("the C code, built ")
+        and "stored answers equal" in info["allocator"]["why"]
+    )
+    assert info["allocator"]["why"] in done.stdout  # the console says it too
     assert info["build_s"] >= 0.0 and info["seconds"] > 0.0
     assert info["runs"] == [{"scenario": DEMO_NAME, "method": NEAREST, "folder": f"{DEMO_NAME}/{NEAREST}"}]
     saved = json.loads((folder / recording.RECORDING_FILE).read_text(encoding="utf-8"))
@@ -390,8 +409,7 @@ def test_tc_e2e_10_run_command_gives_the_contract_example(tmp_path: Path) -> Non
 
 def test_tc_e2e_11_run_command_talks_to_an_allocator_at_a_tcp_address(tmp_path: Path) -> None:
     """TC-E2E-11: `--allocator tcp://HOST:PORT` reaches a stand-in that somebody else started."""
-    sources = [link.STANDIN_SOURCE, *sorted(link.CORE_DIR.glob("*.c"))]
-    binary = c_build.build(sources, "standin", include_dirs=[link.CORE_DIR], libs=c_build.SOCKET_LIBS).output
+    binary = link.build_standin().output
     server = subprocess.Popen([str(binary), "--port", "0"], stdout=subprocess.PIPE)
     try:
         assert server.stdout is not None
@@ -441,14 +459,24 @@ def test_tc_e2e_12_a_failed_command_prints_three_plain_lines(tmp_path: Path) -> 
 
 
 def test_tc_e2e_13_wrong_words_on_the_command_line_fail_plainly(tmp_path: Path) -> None:
-    """TC-E2E-13: a missing argument or an unknown command: three plain lines too, never a traceback."""
+    """TC-E2E-13: a missing argument or an unknown command: three plain lines too, never a traceback.
+    With EX3_OUT set, the details go to that folder: a test run never overwrites out/run-log.txt, the
+    file the starters tell Maor to send after a real failure."""
+    real_log = REPO_ROOT / "out" / "run-log.txt"
+    before = real_log.read_bytes() if real_log.exists() else None
     for arguments, words in ((["run", "--allocator", "standin"], "--config"), (["fly"], "fly"), ([], "demo")):
-        done = sim_command([*arguments, "--out", str(tmp_path)] if arguments[:1] == ["run"] else arguments)
+        folder = tmp_path / f"case_{len(arguments)}"
+        arguments = [*arguments, "--out", str(folder)] if arguments[:1] == ["run"] else arguments
+        done = sim_command_with(arguments, {"EX3_OUT": str(folder)})
         assert done.returncode == 1, done.stdout + done.stderr
         assert "Traceback" not in done.stdout + done.stderr
         lines = done.stdout.splitlines()
         assert len(lines) == 3 and words in lines[0], done.stdout
         assert lines[1].startswith("What to do: ") and lines[2].startswith("Details: ")
+        assert lines[2] == f"Details: {folder / 'run-log.txt'}"
+        assert (folder / "run-log.txt").is_file()
+    after = real_log.read_bytes() if real_log.exists() else None
+    assert after == before
 
 
 def test_tc_e2e_14_a_run_that_stops_keeps_its_files(tmp_path: Path) -> None:
@@ -464,3 +492,218 @@ def test_tc_e2e_14_a_run_that_stops_keeps_its_files(tmp_path: Path) -> None:
     last = (out / link.SESSION_FILE).read_text(encoding="utf-8").splitlines()[-1]
     assert json.loads(json.loads(last)["text"])["type"] == "error"
     assert re.search(r"stopped|refused|error", done.stdout.splitlines()[0])
+
+
+# ---------------------------------------------------------------------------
+# HELPERS: milestone M2a, the twin and the demo ladder
+# ---------------------------------------------------------------------------
+
+
+def sim_command_with(arguments: list[str], extra: dict[str, str]) -> "subprocess.CompletedProcess[str]":
+    """Runs `python -m sim` like sim_command, with some environment settings added.
+
+    arguments: the words after `python -m sim`. extra: the settings, for example {"EX3_CC": "none"}.
+    """
+    environment = dict(os.environ)
+    environment["PYTHONUTF8"] = "1"
+    environment.update(extra)
+    return subprocess.run(
+        [sys.executable, "-m", "sim", *arguments],
+        cwd=REPO_ROOT,
+        env=environment,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=COMMAND_WAIT_S,
+        check=False,
+    )
+
+
+def stored_session_files() -> list[Path]:
+    """Returns the stored sessions of the demo's proof, sorted by name."""
+    return sorted(STREAMS_DIR.glob("*.jsonl"))
+
+
+def record_with_twin(name: str, log: Path) -> None:
+    """Records one stored session again: its building and requests through the twin, with a forecast after
+    every answer, exactly as the README of tests/vectors/streams says (there with `python -m sim run`).
+
+    name: the session's name. log: the wire log to write.
+    """
+    from allocator.twin.protocol import TwinAllocator  # a test fixture may hold the twin; the simulator never
+
+    config = contract_io.load_config(STORED_SESSIONS[name])
+    requests = contract_io.read_requests(STREAMS_DIR / f"{name}.requests.csv", config)
+    twin = TwinAllocator()
+    allocator = link.WireAllocator(link.CallableTransport(twin.handle_line), wire_log=log)
+    try:
+        engine.run(config, requests, engine.RunSettings(method=NEAREST, ask_predict=True), allocator)
+    finally:
+        allocator.close()
+
+
+def seeded_requests(seed: int, count: int) -> list[Request]:
+    """Returns a seeded request list for the example building: half from floor 0, times 0.5 to 6 s apart.
+
+    seed: the seed. count: how many requests.
+    """
+    rng = random.Random(seed)
+    requests: list[Request] = []
+    ticks = 0
+    for index in range(count):
+        ticks += rng.randint(50, 600)
+        src = 0 if rng.random() < 0.5 else rng.randint(-2, 20)
+        dst = rng.choice([floor for floor in range(-2, 21) if floor != src])
+        requests.append(Request(f"R{index + 1}", ticks / 100, src, dst))
+    return requests
+
+
+# ---------------------------------------------------------------------------
+# TESTS: milestone M2a, the twin and the demo ladder
+# ---------------------------------------------------------------------------
+
+
+def test_tc_e2e_15_demo_without_a_compiler_is_answered_by_the_twin(tmp_path: Path) -> None:
+    """TC-E2E-15: with no C compiler (EX3_CC=none) `python -m sim demo --no-browser` still exits 0; the twin
+    answered as its own process, and run-info.json and the console say so in one plain sentence."""
+    done = sim_command_with(["demo", "--no-browser", "--out", str(tmp_path)], {"EX3_CC": NO_COMPILER})
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert "Traceback" not in done.stdout + done.stderr
+    info = json.loads((tmp_path / RUN_INFO_FILE).read_text(encoding="utf-8"))
+    assert info["allocator"]["kind"] == "twin"
+    assert info["allocator"]["why"] == "the Python twin, because this PC has no C compiler"
+    assert info["allocator"]["info"]["build"] == "twin"
+    assert info["compiler"] is None and info["build_s"] is None
+    assert info["allocator"]["why"] in done.stdout
+    folder = tmp_path / DEMO_NAME / NEAREST
+    config = contract_io.load_config(REPO_ROOT / "contract" / "example.config.json")
+    assert helpers.check_run_files(folder, config, list(DEMO_REQUESTS)).dropoffs == len(DEMO_REQUESTS)
+    saved = json.loads((folder / recording.RECORDING_FILE).read_text(encoding="utf-8"))
+    assert saved["allocator"]["kind"] == "twin" and saved["allocator"]["why"] == info["allocator"]["why"]
+
+
+def test_tc_e2e_16_a_stand_in_with_one_wrong_reply_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """TC-E2E-16: a stand-in built here from a patched copy of the core (every trip of `predict` says
+    "riding": true) builds and starts, but fails the proof on the stored sessions: the twin answers,
+    and run-info.json names the session and the line."""
+    core = tmp_path / "core"
+    shutil.copytree(link.CORE_DIR, core)
+    text = (core / "protocol.c").read_text(encoding="utf-8")
+    assert text.count(WRONG_REPLY[0]) == 1
+    (core / "protocol.c").write_text(text.replace(WRONG_REPLY[0], WRONG_REPLY[1]), encoding="utf-8")
+    monkeypatch.setattr(link, "CORE_DIR", core)
+    out = tmp_path / "out"
+    assert main(["demo", "--no-browser", "--out", str(out)]) == 0
+    printed = capsys.readouterr().out
+    info = json.loads((out / RUN_INFO_FILE).read_text(encoding="utf-8"))
+    why = info["allocator"]["why"]
+    assert info["allocator"]["kind"] == "twin", why
+    assert why.startswith("the Python twin, because the C code built on this PC gave a different answer"), why
+    assert re.search(r"on line \d+ of the stored session \w+", why), why
+    assert why in printed
+    assert info["compiler"] is not None  # it was built; it just did not prove itself
+    detail = info["ladder"]
+    assert "riding" in detail and detail.startswith("the C code: line "), detail
+
+
+def test_tc_e2e_17_the_twin_and_the_stand_in_write_the_same_files(tmp_path: Path) -> None:
+    """TC-E2E-17: one scenario (boarding std as in the example, 30 seeded requests) through `run
+    --allocator twin` and `run --allocator standin`: output.csv, stops.csv and retries.csv are byte
+    for byte the same, and recording.json differs only in which allocator answered."""
+    scenario = write_scenario(
+        tmp_path, seeded_requests(SAME_RUN_SEED, SAME_RUN_REQUESTS), boarding_std_s=None
+    )
+    folders: dict[str, Path] = {}
+    for which in ("twin", "standin"):
+        folders[which] = tmp_path / which
+        done = sim_command(["run", *scenario, "--allocator", which, "--out", str(folders[which])])
+        assert done.returncode == 0, done.stdout + done.stderr
+    info = json.loads((folders["twin"] / RUN_INFO_FILE).read_text(encoding="utf-8"))
+    assert info["allocator"]["kind"] == "twin" and info["allocator"]["info"]["build"] == "twin"
+    assert info["allocator"]["why"] == "the Python twin, as asked on the command line"
+    for name in (recording.OUTPUT_FILE, recording.STOPS_FILE, recording.RETRIES_FILE):
+        assert (folders["twin"] / name).read_bytes() == (folders["standin"] / name).read_bytes(), name
+    saved = [
+        json.loads((folders[which] / recording.RECORDING_FILE).read_text(encoding="utf-8"))
+        for which in folders
+    ]
+    assert saved[0]["allocator"]["kind"] == "twin" and saved[1]["allocator"]["kind"] == "c_standin"
+    for item in saved:
+        del item["allocator"]
+    assert saved[0] == saved[1]
+    rows = helpers.read_csv(folders["twin"] / recording.OUTPUT_FILE)
+    assert (
+        len({row["elevator_id"] for row in rows}) == 2
+    )  # both elevators worked: the answers were not trivial
+
+
+@pytest.mark.parametrize("which", ["twin", "standin"])
+def test_tc_e2e_18_replay_passes_on_the_stored_sessions(which: str) -> None:
+    """TC-E2E-18: `python -m sim replay --session FILE --allocator twin|standin` gives every stored reply
+    of every stored session: exit code 0 and one verdict line."""
+    for path in stored_session_files():
+        done = sim_command(["replay", "--session", str(path), "--allocator", which])
+        assert done.returncode == 0, done.stdout + done.stderr
+        lines = done.stdout.splitlines()
+        assert len(lines) == 1 and done.stderr == "", done.stdout + done.stderr
+        pairs = link.read_session(path)
+        assert lines[0].startswith(f"Replay of {path.name}: all {len(pairs)} replies equal"), lines[0]
+
+
+def test_tc_e2e_19_replay_fails_on_one_changed_number(tmp_path: Path) -> None:
+    """TC-E2E-19: a stored session with one number changed in one reply: exit code 1, a verdict line that
+    names the line, and the first difference; also through a twin that somebody else started (tcp://)."""
+    source = STREAMS_DIR / "example.jsonl"
+    rows = source.read_text(encoding="utf-8").splitlines()
+    target = next(index for index, row in enumerate(rows) if '\\"pickup_s\\":' in row and index % 2 == 1)
+    found = re.search(r'\\"pickup_s\\":([0-9.]+)', rows[target])
+    assert found is not None
+    rows[target] = rows[target].replace(found.group(0), found.group(0) + "1", 1)
+    changed = tmp_path / "changed.jsonl"
+    changed.write_text("\n".join(rows) + "\n", encoding="utf-8")
+    line = target // 2 + 1
+    server = subprocess.Popen([*link.TWIN_COMMAND, "--port", "0"], cwd=REPO_ROOT, stdout=subprocess.PIPE)
+    try:
+        assert server.stdout is not None
+        first_line = server.stdout.readline().split()
+        assert first_line[:1] == [b"PORT"], first_line
+        address = f"tcp://127.0.0.1:{int(first_line[1])}"
+        for allocator in ("twin", address):
+            done = sim_command(["replay", "--session", str(changed), "--allocator", allocator])
+            assert done.returncode == 1, done.stdout + done.stderr
+            assert "Traceback" not in done.stdout + done.stderr
+            lines = done.stdout.splitlines()
+            assert len(lines) == 2, done.stdout
+            assert lines[0] == f"Replay of changed.jsonl: line {line} of {len(rows) // 2} differs", lines[0]
+            assert lines[1].startswith("First difference: ") and "pickup_s" in lines[1], lines[1]
+            assert "bits" in lines[1], lines[1]
+        assert server.wait(timeout=link.WAIT_FOR_ANSWER_S) == 0  # the command closed its connection
+    finally:
+        if server.poll() is None:
+            server.kill()
+            server.wait()
+        if server.stdout is not None:
+            server.stdout.close()
+
+
+def test_tc_e2e_20_the_stored_sessions_are_what_the_twin_records_and_c_answers(tmp_path: Path) -> None:
+    """TC-E2E-20: each stored session of tests/vectors/streams is byte for byte what the twin records today
+    from its inputs (README there), holds `predict` lines, and the C stand-in gives every stored reply."""
+    files = stored_session_files()
+    assert [path.stem for path in files] == sorted(STORED_SESSIONS)
+    total = 0
+    for path in files:
+        log = tmp_path / path.name
+        record_with_twin(path.stem, log)
+        assert log.read_bytes() == path.read_bytes(), f"{path.name} is not what the twin records today"
+        pairs = link.read_session(path)
+        total += len(pairs)
+        kinds = [json.loads(sent)["type"] for sent, _ in pairs]
+        assert kinds.count("predict") >= kinds.count("request") > 0, path.name
+        with link.launch_standin(link.STDIO) as standin:
+            result = link.replay_session(standin.transport, pairs)
+        assert result.line is None, f"{path.name} line {result.line}: {result.difference}; C {result.got!r}"
+    assert total <= MOST_STORED_LINES
+    small = [json.loads(sent) for sent, _ in link.read_session(STREAMS_DIR / "small_elevators.jsonl")]
+    assert any("~" in item["body"].get("request_id", "") for item in small)  # somebody was left behind

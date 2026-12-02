@@ -73,7 +73,7 @@ def travel_time(distance_floors: float, v_max: float, accel: float) -> float:
 ## Commands
 
 - For Maor, on Windows (double-click): `Run Demo.bat` (needs nothing installed but Python), `Setup.bat` once for the tests, then `Run Tests.bat`.
-- Linux twins: `./run_demo.sh`, `./setup.sh`, `./run_tests.sh` (`--quick` skips the planted bugs, `--no-save` only prints; `EX3_SANITIZE=1` builds the C code with the sanitizers).
+- Linux twins: `./run_demo.sh`, `./setup.sh`, `./run_tests.sh` (`--quick` skips the slow tests and the planted bugs, `--no-save` only prints; `EX3_SANITIZE=1` builds the C code with the sanitizers; `EX3_OUT=DIR` is where a run writes when `--out` names no folder).
 - The simulator's command line: `python -m sim demo [--no-browser]`, `python -m sim run --config FILE --requests FILE --method nearest_elevator --allocator standin|tcp://HOST:PORT --out DIR`.
 - One tool at a time: `python tools/word_count.py`, `python tools/rtl_check.py`, `python tools/planted_bugs.py`, `python tools/tool_check.py`.
 - The two reference checks, from the repo root:

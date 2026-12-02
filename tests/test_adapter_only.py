@@ -2,7 +2,8 @@
 
 The key names are read from the class schema (contract/elevator-contract.schema.json). A name that
 appears inside a string in a Python file under sim/ may appear only in sim/contract_io.py; inside a
-string in a C file under allocator/ (not its tests, which are test data) only in allocator/core/protocol.c.
+string in a C file under allocator/ (not its tests, which are test data) only in allocator/core/protocol.c;
+inside a string in a Python file under allocator/ (the twin) only in allocator/twin/protocol.py.
 Docstrings and comments are prose, not code, and are not read. The scanners are tried on planted text
 first, so that a scan that finds nothing is known to be able to find something.
 
@@ -25,6 +26,9 @@ SIM_DIR = REPO_ROOT / "sim"
 ALLOCATOR_DIR = REPO_ROOT / "allocator"
 PYTHON_ADAPTER = "sim/contract_io.py"  # the only Python file that knows the class format (BUILD_SPEC 2)
 C_ADAPTER = "allocator/core/protocol.c"  # the only C file that knows the class format (BUILD_SPEC 2)
+TWIN_ADAPTER = (
+    "allocator/twin/protocol.py"  # the twin's one file that names keys, through contract_io (BUILD_SPEC 2)
+)
 C_TEST_DIR = "allocator/tests"  # C tests: their strings are test data, which may name the keys
 C_SUFFIXES = (".c", ".h")
 # Contract key names that are also plain English words or names of our own formats, so they appear in
@@ -215,3 +219,13 @@ def test_tc_con_28_only_protocol_c_names_contract_keys_in_c() -> None:
     hits = scan(files, c_strings, keys)
     assert outside_adapter(hits, C_ADAPTER) == []
     assert "max_speed_floors_per_s" in hits[C_ADAPTER]  # the scan sees the adapter's own keys
+
+
+def test_tc_con_29_only_the_twin_protocol_names_contract_keys_in_the_twin() -> None:
+    """TC-CON-29: D4 for the twin (BUILD_SPEC 2): under allocator/, a contract key is in a string of a Python
+    file only in allocator/twin/protocol.py, which reads every body through sim/contract_io.py."""
+    keys = contract_keys() - GENERIC_KEYS
+    files = sorted(ALLOCATOR_DIR.rglob("*.py"))
+    assert REPO_ROOT / TWIN_ADAPTER in files and len(files) >= 5
+    hits = scan(files, python_strings, keys)
+    assert outside_adapter(hits, TWIN_ADAPTER) == []

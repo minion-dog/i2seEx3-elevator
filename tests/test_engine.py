@@ -390,20 +390,20 @@ def test_tc_eng_12_elevator_events_of_one_instant_go_in_config_order() -> None:
     assert (trip(recording, "R1").elevator, trip(recording, "R2").elevator) == ("E2", "E1")
 
 
-def test_tc_eng_46_elevator_events_a_hair_apart_are_one_instant_and_the_clock_never_goes_back() -> None:
-    """TC-ENG-46: E2's doors are open 0.0000000004 s before E1's: one instant, so E1 goes first, and E2
-    is then handled at the clock's time, not at its own earlier time."""
+def test_tc_eng_46_elevator_events_a_hair_apart_go_by_time_each_at_its_own_time() -> None:
+    """TC-ENG-46: E2's doors are open 0.0000000004 s before E1's: the earlier event goes first, though E1
+    comes first in the config, and each elevator is handled at its own time, so no elevator's clock is
+    shifted by another's (decided during the build; config order only for exactly equal times)."""
     allocator = helpers.Script(["E2", "E1"])
     hair = 1.0000000004
     requests = [helpers.ask("R1", 1.00, 0, 5), helpers.ask("R2", hair, 0, 5)]
     recording = play(requests, allocator, twin_elevators())
     # E2 (asked at 1.0) has its doors open at 3.0; E1 (asked a hair later) at 3.0000000004.
-    # E1 is first in the config, so it is handled first, at its own time; E2 follows at that same time.
+    assert trip(recording, "R1").pickup_s == 1.0 + OPEN_S
     assert trip(recording, "R2").pickup_s == hair + OPEN_S
-    assert trip(recording, "R1").pickup_s == hair + OPEN_S
     departures, _ = split_reports(allocator, 2)
-    assert [report.elevator_id for report in departures[:2]] == ["E1", "E2"]
-    assert departures[0].time_s == departures[1].time_s
+    assert [report.elevator_id for report in departures[:2]] == ["E2", "E1"]
+    assert departures[1].time_s - departures[0].time_s == pytest.approx(hair - 1.0, abs=1e-12)
     times = [what.time_s for _, what in allocator.calls if isinstance(what, (StateReport, Request))]
     assert all(later >= earlier for earlier, later in zip(times, times[1:], strict=False))
 
@@ -1046,3 +1046,33 @@ def test_tc_eng_54_predict_is_asked_right_after_explain_only_when_switched_on() 
     kinds = talking.kinds()
     after = [kinds[index + 1 : index + 3] for index, kind in enumerate(kinds) if kind == "request"]
     assert after == [["explain", "predict"], ["explain", "predict"]]
+
+
+def test_tc_eng_55_an_elevator_event_is_never_shifted_by_another_elevator_s_event() -> None:
+    """TC-ENG-55: two equal elevators, E1 for floors 0 and 5, E2 for 0 and 6, std 0, with the twin.
+    RA at 1.00 (0 to 6) goes to E2, RB 0.5e-9 s later (0 to 5) to E1, RC at 6.6999999992 (0 to 6) to E2.
+    E2's doors open at its own 3.00 and finish closing at its own 6.70, though E1's events of a hair later
+    are in the same instant and E1 comes first in the config. So RC (within EPS of 6.70) meets an E2 that
+    has left, as the twin's model expects: every forecast equals the run, and no copy leaves early."""
+    raw = helpers.example_raw()
+    first = raw["building"]["elevators"][0]
+    first["boarding_time_s"]["std"] = 0.0
+    second = copy.deepcopy(first)
+    second["id"] = "E2"
+    first["floors"] = [0, 5]
+    second["floors"] = [0, 6]
+    raw["building"]["floors"] = {"min": 0, "max": 6}
+    raw["building"]["elevators"] = [first, second]
+    config = contract_io.parse_config(raw)
+    requests = [helpers.ask("RA", 1.0, 0, 6), helpers.ask("RB", 1.0000000005, 0, 5)]
+    requests.append(helpers.ask("RC", 6.6999999992, 0, 6))
+    world, twin = helpers.run_twin(config, requests, ask_predict=True)
+    assert [p.elevator_id for p in world.trips[:3]] == ["E2", "E1", "E2"]
+    e2_stops = [stop for stop in world.recording.stops if stop.elevator == "E2"]
+    assert (e2_stops[0].open_s, e2_stops[0].closed_s) == (3.0, 3.0 + BOARD_S + CLOSE_S)
+    assert e2_stops[1].floor == 6  # E2 had left floor 0 when RC came: RC waits for the next pass
+    for p in world.trips[:3]:
+        row = helpers.forecast_of(world.predicts[2], p.number)
+        assert row["pickup_s"] == pytest.approx(p.pickup_s, abs=1e-6), p.request_id
+        assert row["dropoff_s"] == pytest.approx(p.dropoff_s, abs=1e-6), p.request_id
+    assert twin.a.counters.early_replays == 0 and twin.a.counters.contradictions == 0

@@ -1,12 +1,17 @@
 /*
  * methods.c: how the allocator chooses an elevator for a request (BUILD_SPEC 8.2).
  *
- * In M1 there is one method, Nearest elevator: it reads only the latest report of every elevator.
- * M2b adds Least added time and `explain` here. alloc.h says what each public function does.
- * There is nothing to run here; allocator/tests/test_nearest.c tests this file.
+ * Today there is one method, Nearest elevator: it reads only the latest report of every elevator.
+ * M2b adds Least added time and `explain` here. After every answer the tracked model of model.c takes
+ * the passenger (BUILD_SPEC 7), whichever method chose the elevator. This is allocator/twin/methods.py
+ * again: the same functions in the same order. alloc.h says what each public function does.
+ * There is nothing to run here; allocator/tests/test_nearest.c and test_model.c test this file.
  */
 
+#include <string.h>
+
 #include "alloc.h"
+#include "model.h"
 
 /* ------------------------------------------------------------------------- */
 /* CONSTANTS                                                                 */
@@ -98,7 +103,9 @@ int alloc_set_method(Allocator *a, AllocMethod method)
 /* Answers one request (details in alloc.h). */
 int alloc_on_request(Allocator *a, const Request *rq, int *elevator_out)
 {
+    TripRecord p;
     int chosen;
+    int e;
 
     if (!a->configured)
     {
@@ -112,6 +119,10 @@ int alloc_on_request(Allocator *a, const Request *rq, int *elevator_out)
     {
         return ALLOC_ERR_SAME_FLOOR;
     }
+    if (a->trip_count >= LIMIT_OPEN_TRIPS)  /* rule V12: one open trip more than the limit */
+    {
+        return ALLOC_ERR_OPEN_TRIPS;
+    }
     chosen = nearest_elevator(a, rq->src, rq->dst);
     if (chosen == NO_ELEVATOR)
     {
@@ -119,6 +130,16 @@ int alloc_on_request(Allocator *a, const Request *rq, int *elevator_out)
     }
     a->time_s = rq->time_s;
     a->requests++;
+    for (e = 0; e < a->config.elevator_count; e++)  /* catch_up runs on every message, before anything else */
+    {
+        catch_up(a, e, rq->time_s);
+    }
+    memset(&p, 0, sizeof(p));
+    p.number = (unsigned int)a->requests;
+    p.t_req = rq->time_s;
+    p.src = (unsigned char)(rq->src - a->config.floors.lowest);    /* a candidate serves both: inside the building */
+    p.dst = (unsigned char)(rq->dst - a->config.floors.lowest);
+    assign(a, chosen, &p, rq->time_s);
     *elevator_out = chosen;
     return ALLOC_OK;
 }

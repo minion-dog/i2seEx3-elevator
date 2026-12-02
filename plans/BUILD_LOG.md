@@ -12,10 +12,38 @@ What is done, what is next, and what was decided on the way. Newest entry first.
 | Hebrew spec synced to plan v1.3; stored prototype answers; firmware size check | pushed (`8889d18`), green |
 | M1 Thin slice | built, reviewed, integrated (entry 4) |
 | M3, first step: three looks as stills | done: look A, the section drawing, picked by the panel (`docs/looks/`) |
-| M2a One set of rules | next |
-| M2a, M2b, hand-in skeleton, the rest of M3, M4, M5, stand-outs | not started |
+| M2a One set of rules | built, reviewed, integrated (entry 5) |
+| M2b Best method and stress | in work: the simulator side (scenario file, generator, metrics) and the method (Least added time, `explain`) |
+| Hand-in skeleton, the rest of M3, M4, M5, stand-outs | not started |
 
 Open for Maor at the end (never claimed before he did them): a real double-click of `Run Demo.bat` on his PC; his read of the Hebrew files; the by-hand sheet; the board; the 3 clicks for the live link; the defence questions with Noam.
+
+## 2 Dec 2026, entry 5: M2a is built, reviewed and integrated
+
+**What M2a is.** One set of rules on both sides of the wire. The allocator's Python twin (`allocator/twin/`) answers the same lines as the C core, bit for bit. Both keep the tracked model of BUILD_SPEC §7: who rides, who waits, the leg, the doors, and a throwaway copy of the elevator (`look_ahead`) that plays the same state machine as the simulator. `predict` gives every open trip's pickup and drop-off. The C state machine (`allocator/core/machine.c`) is a line-for-line port of `sim/elevator_machine.py`. When no C compiler proves itself, the demo ladder runs the twin.
+
+**How it was built.** Five builders (the twin's shell; the twin's model; the C machine; the C model; the join), three reviewers (the model; the port; the tests: 21 findings, 4 high), one fix agent per lane, and a fresh recheck. The integrator settled the points left open (decisions D44 to D49) and one more fix agent closed the last three code points.
+
+**What was found, and what was done:**
+
+| Finding | Done |
+|---|---|
+| With a door time of 0, the copy of a stop begun from idle opened its doors before the passenger was assigned | The copy replays such a stop from idle, as the engine does (`from_idle`, D48) |
+| The allocator assumed 80 kg, or a heavier measured weight only | The latest measured weight, lighter or heavier, for every elevator (D47) |
+| Elevator events of one instant in config order put a later elevator up to EPS after its own time | Events go by their own times; only exactly equal times by config order (D46) |
+| A full `predict` page did not fit the board's 4,096-byte reply; the PC used 16,384 | One buffer of 4,096 on both; pages of 8 trips; a worst-case page measures 3,728 bytes (D45). `explain` will be paged the same way (D49) |
+| The copy could write one record past its scratch area | Room for the extra passenger (`MACHINE_TRIPS`) |
+| A reordered division in C (`1000 * (1/9)`) survived every test | New tests where the last bit decides who fits (TC-ALC-619, TC-NET-44) |
+| The P1 check counted an early replay when another elevator left 1e-14 s after a `predict` | The check asks `predict` only after the last event of an instant; the case is stored |
+| The P2 check passed at 120 kg only by the chosen seeds | Forecasts made before the first weight measurement are counted and skipped (D47); 30 seeds pass |
+| The code-line budgets were over: C 3,497 of 3,000, the twin 863 of 600 | Raised to 4,200, 1,100 and the simulator to 3,200 (D44) |
+| The firmware built the core without the strict warnings | `allocator/esp32/strict_core.py` adds the PC's strict flags to the core's files; the CI checks that all six got them |
+| `--quick` still ran the slow tests | It leaves them out and says how many |
+| The first CI run on Windows failed twice: clang put every C test of the model into `main`, whose stack frame grew to 744 bytes; and a new test asked MinGW's gcc to build in a folder with Hebrew letters, which it cannot | The C test programs call their tests through a table, so no compiler inlines them into `main` (its frame is now 24 bytes); the test asks that no compiler fails for a missing math function and that one builds. The Linux CI now runs the C tests with clang too |
+
+**Checks, as run by the integrator on the exact tree of the commit:** `python tools/test_report.py --no-save` GREEN (652 tests pass, 2 of 2 planted bugs caught); the same with `EX3_SANITIZE=1` and `--quick` GREEN (594 pass, 58 slow tests left out; the last fix agent's full sanitizer run passed every test of M2a); ruff and mypy clean; contract files unchanged; 0 right-to-left problems; code lines sim/ 2,069 of 3,200, C core and host 3,496 of 4,200, the twin 863 of 1,100 (D44); `./run_demo.sh` exits 0 with the C stand-in, which proved itself on the stored answers; `sizeof(Allocator)` is 50,392 bytes on the PC (budget 73,728). The simulator side of M2b was left out of this commit: it was still being built.
+
+**Not done in M2a, on purpose:** `explain` and the work counters `events` and `visits` (M2b, check P9).
 
 ## 2 Dec 2026, entry 4: M1 is built, reviewed and integrated
 
@@ -39,6 +67,8 @@ Open for Maor at the end (never claimed before he did them): a real double-click
 | Two test runs building the same C program at once could run a half-written file | `tools/c_build.py` writes a private file and renames it |
 
 **Checks, as run by the integrator before the push:** `python tools/test_report.py --no-save` GREEN (450 tests pass, 1 expected failure); the same with `EX3_SANITIZE=1` GREEN; ruff and mypy clean; contract hashes equal; 0 right-to-left problems; code lines sim/ 1,837 of 2,400, C core and host 2,105 of 3,000 (D39); `./run_demo.sh` exits 0 and writes `run-info.json`. The firmware links for ESP32, S3 and C3 with 107,664 bytes of static memory on the classic ESP32 (run `46764925718`, budget 118,000).
+
+**Workflows from here on (to resume after a cut-off):** M2a run `wf_1a316835-d54`, script in the session's scratchpad folder `wf/ex3-m2a.js`. Drafted and not started: M2b traffic (`wf/ex3-m2b-traffic.js`), M3 page (`wf/ex3-m3-page.js`, with the panel's must-fix list for look A in `briefs/m3_args.json`), M4 board (`wf/ex3-m4-board.js`).
 
 **Not done in M1, on purpose:** the demo ladder's twin fallback and its known-answer self-check (they need the twin, M2a); the page (M3); the second method (M2b).
 
