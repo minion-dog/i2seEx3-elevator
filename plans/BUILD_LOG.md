@@ -13,10 +13,47 @@ What is done, what is next, and what was decided on the way. Newest entry first.
 | M1 Thin slice | built, reviewed, integrated (entry 4) |
 | M3, first step: three looks as stills | done: look A, the section drawing, picked by the panel (`docs/looks/`) |
 | M2a One set of rules | built, reviewed, integrated (entry 5) |
-| M2b Best method and stress | in work: the simulator side (scenario file, generator, metrics) and the method (Least added time, `explain`) |
-| Hand-in skeleton, the rest of M3, M4, M5, stand-outs | not started |
+| M2b Best method and stress | built, reviewed, integrated with M3 (entry 6) |
+| M3 The race page | in work (from look A) |
+| Hand-in skeleton, M4, M5, stand-outs | not started |
 
 Open for Maor at the end (never claimed before he did them): a real double-click of `Run Demo.bat` on his PC; his read of the Hebrew files; the by-hand sheet; the board; the 3 clicks for the live link; the defence questions with Noam.
+
+## 2 Dec 2026, entry 6: M2b is built and reviewed
+
+**What M2b is.** The pair's own method, Least added time, in the twin and in C, giving the same replies bit for bit: for each candidate elevator the copy is played twice, without and with the new passenger, and the cost is the new passenger's own time plus the time added to everyone already assigned. `explain` gives every candidate's numbers, in pages of 8 (D49). Our scenario file with its schema, the request generator (morning, lunch, afternoon, mixed; the lobby is the main entry floor, D50), the metrics, the demo set of 9 scenarios, the fixed comparison set of 40 scenarios, and the command line: `run --scenario`, `compare`, `generate`, `demo`.
+
+**How it was built.** Three workflows: the simulator side (one builder, one reviewer, one fixer); the method (twin, then C, two reviewers, two fixers, a recheck); the join (command line, stress and safety checks, planted bugs, then 10 bugs planted blind by a fresh agent, one reviewer, one fixer). Two small agents between them: the lobby rule and the closing points.
+
+**The comparison, as it came out** (both methods through the wire, the C stand-in, the comparison set fixed before the method existed; mean total time over 5 seeds, seconds):
+
+| Building | Traffic | Nearest elevator | Least added time |
+|---|---|---|---|
+| ariel_tower | morning_up | 117.6 | 73.7 |
+| ariel_tower | lunch | 101.9 | 50.9 |
+| ariel_tower | afternoon_down | 130.4 | 76.7 |
+| ariel_tower | mixed | 115.4 | 90.8 |
+| tower_20_floors | morning_up | 89.2 | 42.4 |
+| tower_20_floors | lunch | 70.7 | 37.8 |
+| tower_20_floors | afternoon_down | 99.8 | 43.5 |
+| tower_20_floors | mixed | 63.1 | 37.6 |
+
+Least added time is at or below Nearest elevator on 4 of 4 kinds of traffic, in every row, and nobody was left behind with it on the comparison set (Nearest elevator: 116 passengers over the 40 scenarios). The twin gives the same `comparison.json`, byte for byte.
+
+**What was found, and what was done:**
+
+| Finding | Done |
+|---|---|
+| The work budget P9 was a fixed number that correct code passes under heavy load | Tied to the open trips (D53); the "scan every trip" bug still trips it |
+| `play_overruns` also counts a rule a copy cannot follow after a contradiction | Spec and decision row D52; it is 0 whenever `contradictions` is 0 |
+| Parking floors outweighed the lobby 2 to 1 in morning traffic | The lobby takes 70% of the entry trips (D50 amended), before any method was compared |
+| A loader that ignored the seed, or a verdict counted on "any" row, would pass | The 40 comparison lists are pinned by a SHA-256 (D51); new tests for the verdict and the seeds |
+| The Windows demo check still looked for the M1 demo folder | It looks for the M2b files and the page |
+| A failing test could write its log into the project's `out/` | Every end-to-end test writes into a temporary folder |
+
+**Planted bugs.** The builders planted 24, at least 2 in each of motion, the engine, the elevator rules, the contract adapter and the C cost code: 24 of 24 caught. A fresh agent that never saw the tests planted 10 more over 9 files, 3 of them in C: 10 of 10 caught; 7 were located by the first failing test, and the other 3 by their own module's tests (checked one by one).
+
+**Checks, as run by the integrator on the exact tree of the commit:** CHECKS_PLACEHOLDER
 
 ## 2 Dec 2026, entry 5: M2a is built, reviewed and integrated
 

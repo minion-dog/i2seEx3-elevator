@@ -37,7 +37,7 @@ class Budget:
 
 
 BUDGETS: tuple[Budget, ...] = (
-    Budget("sim/", ("sim",), (".py",), 3200),
+    Budget("sim/", ("sim",), (".py",), 3500),
     Budget("allocator/core + host", ("allocator/core", "allocator/host"), (".c", ".h"), 4200),
     Budget("allocator/twin/", ("allocator/twin",), (".py",), 1100),
     Budget("web/", ("web",), (".js", ".css"), 1300),

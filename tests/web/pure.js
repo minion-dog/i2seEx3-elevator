@@ -6,7 +6,8 @@
          -> {"E1": [[position in floors, kind], ...], ...}
      {"do": "replay", "recordings": [PATH, PATH], "times": [seconds, ...]}
          -> {"runs": [{"states": [[state per passenger] per time], "numbers": [liveNumbers per time]}],
-             "leaders": [leaderOf(first run, second run) per time]} */
+             "leaders": [leaderOf(first run, second run) per time]}
+     {"do": "texts"} -> the page's dictionary TEXTS: {key: [Hebrew, English]} */
 "use strict";
 
 const fs = require("fs");
@@ -48,5 +49,10 @@ function replay(ask) {
 }
 
 const ask = readJson(process.argv[2]);
-const answer = ask.do === "positions" ? positions(ask) : replay(ask);
+let answer = app.TEXTS;
+if (ask.do === "positions") {
+  answer = positions(ask);
+} else if (ask.do === "replay") {
+  answer = replay(ask);
+}
 process.stdout.write(JSON.stringify(answer));

@@ -455,7 +455,7 @@ Memory budget of the whole `Allocator` object: at most 72 KB (trips 512 x 32 byt
 - `kind` of a track segment: `idle`, `opening`, `open`, `closing` (with `floor`) or `move` (with `x0`, `v0`, `target`). The page computes positions from `move` segments with the formulas of section 3. A test compares the page's positions with `motion.py`.
 - `out/run-info.json`: which Python ran, which allocator answered and why, the compiler and build time, seconds from start to page. The page prints one line from it.
 - `metrics` of one run, inside `recording.json` (filled by `sim/metrics.py` from M2b on; `{}` before): `{"arrived": 200, "mean_total_s": 58.9, "median_total_s": 51.2, "p90_total_s": 101.7, "max_total_s": 160.3, "mean_wait_s": 22.4, "max_wait_s": 71.3, "left_behind": 1, "retries": 1, "stops": 310, "end_time_s": 850.0}`. Total time and waiting time count from the passenger's first request (PLAN section 7). `left_behind` counts passengers, `retries` counts new requests.
-- `out/comparison.json` (format 1), written by `compare` and read by the page. One row per building and profile. Each number is the mean over the seeds, except `max_total_s` (the worst single passenger of all seeds) and `left_behind` (the sum over the seeds):
+- `out/comparison.json` (format 1), written by `compare` and read by the page. One row per building and profile. Each number is the mean over the seeds, except `max_total_s` (the worst single passenger of all seeds), `worst_mean_total_s` (the worst seed's mean, so a bad seed is not averaged away) and `left_behind` and `retries` (sums over the seeds). Each row also has `p90_total_s` and `best_not_worse` (the best method's `mean_total_s` is at or below every other method's); the verdict is `{"best", "profiles", "best_not_worse_on"}`. A cell is `null` unless every seed of its row gave a number (D51). The code's list of columns is `COLUMNS` in `sim/metrics.py`; the example below shows the first four:
 
 ```json
 {"format": 1, "methods": ["nearest_elevator", "least_added_time"],
@@ -479,7 +479,7 @@ Memory budget of the whole `Allocator` object: at most 72 KB (trips 512 x 32 byt
 | P6 | C equals twin: the same lines to both; every reply equal: type, ids and whole numbers equal, every float equal bit for bit after parsing. Streams: std 0, 0.3 and 1.0, small elevators in overload, an elevator out of service, the tie cases, the bad lines, a seeded mutation of all of them | M2a on |
 | P7 | Same seed, same bytes: two separate processes with `PYTHONHASHSEED` 1 and 2 write identical `requests.csv`, `output.csv`, `stops.csv` | M2b |
 | P8 | Heavy passengers: weight 120 kg in the scenario: nobody lost, P1 holds | M2b |
-| P9 | Work budget: `events` and `visits` per request stay under a named budget on the stress scenarios; a planted "scan every trip" bug trips it | M2b |
+| P9 | Work budget: `events` and `visits` per request stay under a budget tied to the open trips when the request came (the copy of each candidate's own trips is work that cannot be avoided; the rule and its numbers are in `tests/helpers.py`, D53) on the stress scenarios, also on the 1,000-request run; a planted "scan every trip" bug trips it | M2b |
 
 ## 12. Test ids
 
@@ -497,6 +497,10 @@ Memory budget of the whole `Allocator` object: at most 72 KB (trips 512 x 32 byt
 | TC-GEN | generator and scenario file | `tests/test_generator.py`, `test_scenario.py` |
 | TC-MET | metrics | `tests/test_metrics.py` |
 | TC-E2E | end to end | `tests/test_e2e.py` |
+| TC-CLI | the command line | `tests/test_cli.py` |
+| TC-LAT | Least added time and `explain` in the twin (P3, P5, P9) | `tests/test_lat.py` |
+| TC-STR | stress: 1,000 requests, heavy passengers, work budget | `tests/test_stress.py` |
+| TC-CHK | the other checks of PLAN M2b (P7, out of service, limits, `compare`) | `tests/test_m2b_checks.py` |
 | TC-WEB | the page | `tests/test_page.py` |
 | TC-BRD | board script and chip checks | `tests/test_board.py` |
 | TC-BAT | the starters and the file tree | `tests/test_starters.py` |
@@ -539,7 +543,7 @@ The demo ladder (decision D30). The aim: a first picture within about 30 seconds
 
 | Folder | Budget |
 |---|---|
-| `sim/` | 3,200 (raised from 2,400 after M2a, D44: the engine's checks used about 2,070; M2b adds the scenario file, the generator and the metrics) |
+| `sim/` | 3,500 (raised from 2,400 to 3,200 after M2a, D44, and to 3,500 after M2b, D53: the command line of M2b took about 450 lines, and the page maker of M3 needs about 150) |
 | `allocator/core/` + `allocator/host/` | 4,200 (raised from 1,900 to 3,000 on 2 Dec, D39, and to 4,200 after M2a, D44: the machine port and the tracked model used about 1,400 lines; room is left for Least added time and `explain`) |
 | `allocator/twin/` | 1,100 (raised from 600 after M2a, D44: the twin mirrors the C model line for line, so it grows with it) |
 | `web/` (JavaScript and CSS) | 1,300 |

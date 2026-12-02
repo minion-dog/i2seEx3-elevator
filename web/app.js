@@ -57,16 +57,16 @@ const TEXTS = {                   // every text of the page: [Hebrew, English]
   lobby: ["לובי", "lobby"],
   st_up: ["עולה", "up"],
   st_down: ["יורדת", "down"],
-  st_opening: ["נפתחת", "opening"],
+  st_opening: ["נפתחת", "opens"],
   st_open: ["דלתות פתוחות", "doors open"],
-  st_closing: ["נסגרת", "closing"],
+  st_closing: ["נסגרת", "closes"],
   st_idle: ["פנויה", "idle"],
-  st_out: ["מושבתת", "out of service"],
+  st_out: ["לא פעילה", "out of use"],
   keyWait: ["ממתין, לעלות או לרדת", "waiting, up or down"],
   keyTag: ["המעלית שהוקצתה לו", "the elevator it was given"],
   keyLeft: ["נשאר בחוץ: המעלית הייתה מלאה", "left behind: the elevator was full"],
   keySkip: ["קומה שהמעלית לא עוצרת בה", "a floor the elevator does not stop at"],
-  keyEl: ["מעלית E1, ובה 9 נוסעים מתוך 13", "elevator E1 with 9 of 13 riding"],
+  keyEl: ["מעלית {}, ובה {} נוסעים מתוך {}", "elevator {} with {} of {} riding"],
   speed: ["מהירות", "speed"],
   play: ["נגן", "play"],
   pause: ["השהה", "pause"],
@@ -319,7 +319,7 @@ function setLang(lang) {
   document.documentElement.dir = lang === 0 ? "rtl" : "ltr";
   document.title = tr("title");
   for (const el of document.querySelectorAll("[data-t]")) {
-    el.textContent = tr(el.dataset.t);
+    el.textContent = tr(el.dataset.t, ...(el.dataset.v ? el.dataset.v.split(" ") : []));
   }
   for (const button of document.querySelectorAll(".lang button")) {
     button.setAttribute("aria-pressed", String(button.value === code));

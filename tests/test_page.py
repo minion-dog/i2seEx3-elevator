@@ -31,6 +31,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import webbrowser
 from pathlib import Path
 from typing import Any
 
@@ -548,7 +549,7 @@ def test_tc_web_7_the_simulator_imports_nothing_from_web() -> None:
             if isinstance(node, ast.ImportFrom):
                 names = [node.module or ""] + [f"{node.module}.{alias.name}" for alias in node.names]
             for name in names:
-                assert not name.startswith("web"), f"{path.name} imports {name}"
+                assert name != "web" and not name.startswith("web."), f"{path.name} imports {name}"
                 if path.name == "engine.py":
                     assert name not in ("sim.page", "page"), "the engine imports the page maker"
 
@@ -661,7 +662,7 @@ def test_tc_web_18_the_demo_ends_with_the_page_open(tmp_path: Path, monkeypatch:
         opened.append(url)
         return True
 
-    monkeypatch.setattr(cli.webbrowser, "open", fake_open)
+    monkeypatch.setattr(webbrowser, "open", fake_open)
     monkeypatch.setenv("EX3_CC", "none")
     out = tmp_path / "out"
     out.mkdir()
@@ -801,9 +802,15 @@ def test_tc_web_20_every_text_has_both_languages(tmp_path: Path) -> None:
         assert isinstance(english, str) and english.strip() and not HEBREW.search(english), (key, english)
     markup = (REPO_ROOT / "web" / "template.html").read_text(encoding="utf-8")
     script = (REPO_ROOT / "web" / "app.js").read_text(encoding="utf-8")
-    asked = set(re.findall(r'data-t="(\w+)"', markup)) | set(re.findall(r'\btr\("(\w+)"', script))
+    markup = markup.split("-->", 1)[1]  # the header comment names the attribute, not a key
+    found = set(re.findall(r'data-t="(\w+)"', markup)) | set(re.findall(r'\btr\("(\w+)"', script))
+    asked = {key for key in found if not key.endswith("_")}  # a prefix such as "st_" is filled in below
     asked |= {f"p_{state}" for state in ("waiting", "left", "gone", "riding", "arrived")}
     asked |= {f"p_{profile}" for profile in ("morning_up", "lunch", "afternoon_down", "mixed")}
+    asked |= {f"st_{state}" for state in ("up", "down", "opening", "open", "closing", "idle", "out")}
+    asked |= {f"k_{kind}" for kind in ("c_standin", "twin", "tcp")}
+    asked |= {f"{part}_{method}" for part in ("m", "s") for method in METHODS}
+    assert {key for key in found if key.endswith("_")} == {"k_", "p_", "st_"}
     assert asked - set(texts) == set()
 
 
@@ -1023,7 +1030,8 @@ def test_tc_web_23_the_comparison_shows_the_table_it_was_given(browser_report: d
             assert _same_shown(line["cells"][k][1], row["worst_mean_total_s"][method]), (row, line)
     assert shown["buildings"] == list(dict.fromkeys(row["building"] for row in table["rows"]))
     verdict = table["verdict"]
-    assert numbers_in(shown["verdict"]) == [verdict["best_not_worse_on"], verdict["profiles"]]
+    want = [str(verdict["best_not_worse_on"]), str(verdict["profiles"])]
+    assert re.findall(r"\d+", shown["verdict"]) == want
     assert browser_report["cmp_bare"] == texts["noCmp"][0]
 
 
