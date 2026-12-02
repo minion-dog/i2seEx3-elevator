@@ -58,6 +58,7 @@ MARK = re.compile(r"^<!-- byhand: (\w+) -->$")  # the line before each checked t
 BACKTICKED = re.compile(r"`([^`]+)`")
 CALL = re.compile(r"^(\w+)\(")  # a method named with its parameters, like `assign(p, t)`
 CLASS_NAME = re.compile(r"^[A-Z][A-Za-z0-9]+$")  # a Python class name
+DESIGN_SECTIONS = ("המודולים", "תכנון מפורט: צד Python", "תכנון מפורט: צד C")  # the design's tables of names
 PY_ROOTS = ("sim", "allocator/twin")  # where the Python classes of the design live
 C_ROOTS = ("allocator/core", "allocator/host")  # where the C functions of the design live
 # Words the hand-in must not use: the glossary's "Not" words and hype (the owner's taste, PLAN section 7).
@@ -404,6 +405,8 @@ def test_tc_doc_25_every_class_and_method_of_the_design_is_in_the_code() -> None
     method of the Python table, every C function of the C table, and every class and method of the class
     diagram is defined in the code."""
     text = DESIGN.read_text(encoding="utf-8")
+    for heading in DESIGN_SECTIONS:  # a renamed heading must not make this test pass on nothing
+        assert len(design_rows(text, heading)) > 0, heading
     missing: list[str] = []
     for row in design_rows(text, "המודולים"):
         files = [path for path in BACKTICKED.findall(row[0]) if path.endswith(".py") or path.endswith("/")]

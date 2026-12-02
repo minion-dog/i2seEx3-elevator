@@ -150,6 +150,7 @@ def test_tc_brd_85_a_missing_compiler_or_emulator_has_its_own_exit_code(
     common = {riscv_check.EXIT_EQUAL, riscv_check.EXIT_DIFFERENT, riscv_check.EXIT_BUILD_FAILED}
     assert riscv_check.EXIT_NO_ZIG != riscv_check.EXIT_NO_QEMU
     assert {riscv_check.EXIT_NO_ZIG, riscv_check.EXIT_NO_QEMU}.isdisjoint(common)
+    monkeypatch.setattr(riscv_check, "ZIG_MODULE", "json")  # a module every Python has: Zig counts as found
     monkeypatch.setattr(riscv_check, "QEMU", "no-such-emulator-ex3")
     assert riscv_check.main() == riscv_check.EXIT_NO_QEMU
     assert "emulator" in capsys.readouterr().out

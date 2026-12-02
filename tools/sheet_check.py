@@ -8,7 +8,7 @@ For each item: every named file must exist and every named test (FILE::TEST-ID) 
 default the named tests are then run (one pytest per item) and the item is "pass" only when they pass
 and none was skipped. With --no-run the tool only checks that the evidence exists ("found").
 
-Run: python tools/sheet_check.py                 (runs the named tests; about a minute)
+Run: python tools/sheet_check.py                 (runs the named tests; a few seconds)
      python tools/sheet_check.py --no-run        (checks only that the files and tests exist)
      python tools/sheet_check.py --board-report FILE   (another place for the board report, for tests)
 Exit code 0 when every item but 11 is covered (and 11 too once the board report exists), 1 otherwise.

@@ -1,0 +1,65 @@
+[
+  {
+    "at_s": 0.0,
+    "beat": 1,
+    "scenario": "video_4_floors",
+    "speed": 1,
+    "time_s": 0.0,
+    "play": true,
+    "caption": {
+      "he": "מאור ונועם. תרגיל 3 במבוא להנדסת תוכנה, אוניברסיטת אריאל.",
+      "en": "Maor and Noam. Ex3 in Introduction to Software Engineering, Ariel University."
+    }
+  },
+  {
+    "at_s": 7.0,
+    "beat": 2,
+    "time_s": 29.5,
+    "play": true,
+    "caption": {
+      "he": "המשימה: מערכת מעליות חכמה. סימולטור, שיטת שיבוץ ב־C שרצה גם על ESP32, וממשק גרפי.",
+      "en": "The task: a smart elevator system. A simulator, an allocation method in C that also runs on an ESP32, and a GUI."
+    }
+  },
+  {
+    "at_s": 20.0,
+    "beat": 3,
+    "play": false,
+    "select": "R6",
+    "caption": {
+      "he": "אותן קריאות, שתי שיטות זו לצד זו. השיטה שלנו בוחרת את המעלית שמוסיפה הכי פחות זמן לכולם.",
+      "en": "The same requests, two methods side by side. Ours picks the elevator that adds the least time to everyone."
+    }
+  },
+  {
+    "at_s": 28.0,
+    "beat": 4,
+    "speed": 10,
+    "play": true,
+    "select": null,
+    "caption": {
+      "he": "להרצה: לחיצה כפולה על Run Demo.bat. צריך רק Python מותקן במחשב.",
+      "en": "To run it: double-click Run Demo.bat. Only Python needs to be installed."
+    }
+  },
+  {
+    "at_s": 35.0,
+    "beat": 5,
+    "caption": {
+      "he": "התוצאה על 40 תרחישים: ב־4 מתוך 4 סוגי תנועה השיטה שלנו מהירה יותר, ואף אחד לא נשאר בחוץ.",
+      "en": "The result over 40 scenarios: on 4 of 4 kinds of traffic our method is faster, and nobody is left behind."
+    }
+  },
+  {
+    "at_s": 42.0,
+    "beat": 5,
+    "caption": {
+      "he": "למשל בוקר במגדל המשרדים: 73.7 שניות בממוצע אצלנו, ו־117.6 בשיטה הפשוטה.",
+      "en": "For example, Office tower in the morning: 73.7 seconds on average with ours, 117.6 with the simple method."
+    }
+  },
+  {
+    "at_s": 50.0,
+    "end": true
+  }
+]

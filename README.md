@@ -73,7 +73,7 @@ Least added time is lower in every row and left nobody behind (Nearest elevator:
 | 9 | Testing strategy | `docs/05_TESTING.md`, TC-TOOL-31 |
 | 10 | Output format | `sim/recording.py`, TC-REC-1, TC-REC-2 |
 | 11 | ESP over BLE or Wi-Fi | `allocator/esp32/`, TC-BRD-11. OPEN: builds for ESP32, S3 and C3 in CI, but no real board has run it (`board-report.txt` closes it) |
-| 12 | Conclusion | `docs/06_CONCLUSION.md`, `tools/make_conclusion.py`, TC-DOC-22 |
+| 12 | Conclusion | `docs/06_CONCLUSION.md`, `tools/make_conclusion.py`, TC-DOC-22, TC-DOC-23 |
 
 ## Documents
 
