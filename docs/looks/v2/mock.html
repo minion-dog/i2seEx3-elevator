@@ -63,6 +63,7 @@ svg{display:block;width:100%;height:100%;direction:ltr}
 .look-aegis .stat{border-radius:14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.07)}
 .look-aegis .seg span.on{background:linear-gradient(180deg,#ffa25e,#ff7a2a)}
 .look-aegis .brand i{background:linear-gradient(145deg,#ffa25e,#ff6a1f 60%,#b58cff)}
+body.look-aegis.night{background:radial-gradient(1000px 600px at 80% -10%,rgba(60,40,110,.35),transparent 60%),#070a12}
 body.look-aegis{background:radial-gradient(1200px 700px at 80% -10%,#3a1a66 0%,transparent 60%),radial-gradient(900px 600px at 0% 110%,rgba(255,138,61,.12),transparent 60%),radial-gradient(700px 500px at 60% 60%,rgba(143,211,255,.06),transparent 60%),#0d0820}
 </style>
 </head>
@@ -118,19 +119,19 @@ const LOOKS={
  d:{name:'aegis',bg:'#0d0820',ink:'#f3eefe',muted:'#a99fcb',panel:'linear-gradient(155deg,rgba(255,255,255,.10),rgba(255,255,255,.025) 45%,rgba(150,205,255,.06))',field:'rgba(255,255,255,.055)',line:'rgba(255,255,255,.12)',accent:'#ff8a3d',onaccent:'#1a1008',chip:'rgba(255,138,61,.14)',chipink:'#ffc59c',wait:'#ffcf5a',done:'#8fd3ff',
     sky:['#0e0824','#241146','#3a1658'],wall:'#1a1236',wallEdge:'rgba(170,150,255,.22)',room:['rgba(60,40,110,.55)','rgba(52,34,98,.55)'],roomLight:'rgba(255,170,100,.06)',slab:'rgba(190,170,255,.18)',shaft:'rgba(150,205,255,.05)',shaftEdge:'rgba(150,205,255,.28)',cab:'rgba(255,255,255,.14)',cabEdge:'#ff8a3d',door:'rgba(214,200,255,.55)',people:['#ff8a3d','#b58cff','#ffb36b','#ff6b9a','#8fd3ff','#ffd27a'],prop:'rgba(255,255,255,.09)',propHi:'rgba(255,160,90,.6)',label:'#c9bcff',glass:true,poly:true,round:true,city:'#140b2c'},
  e:{name:'aegis',bg:'#0d0820',ink:'#f3eefe',muted:'#a99fcb',panel:'linear-gradient(155deg,rgba(255,255,255,.10),rgba(255,255,255,.025) 45%,rgba(150,205,255,.06))',field:'rgba(255,255,255,.055)',line:'rgba(255,255,255,.12)',accent:'#ff8a3d',onaccent:'#1a1008',chip:'rgba(255,138,61,.14)',chipink:'#ffc59c',wait:'#ffcf5a',done:'#8fd3ff',
-    sky:['#070414','#160b30','#2b1450'],wall:'#120a24',wallEdge:'#24183f',room:['#1a1230','#170f2b'],roomLight:'rgba(0,0,0,0)',slab:'#2a1f45',shaft:'rgba(150,205,255,.04)',shaftEdge:'rgba(150,205,255,.30)',cab:'#fff1de',cabEdge:'#ff8a3d',door:'#cdbfe8',people:['#ff8a3d','#b58cff','#ffb36b','#ff6b9a','#8fd3ff','#ffd27a'],prop:'rgba(20,14,50,.38)',propHi:'#8fd3ff',label:'#c9bcff',glass:false,night:true,round:true,city:'#120a26'},
+    sky:['#03060e','#08111f','#102036'],wall:'#120a24',wallEdge:'#24183f',room:['#1a1230','#170f2b'],roomLight:'rgba(0,0,0,0)',slab:'#2a1f45',shaft:'rgba(150,205,255,.04)',shaftEdge:'rgba(150,205,255,.30)',cab:'#fff1de',cabEdge:'#ff8a3d',door:'#cdbfe8',people:['#ff8a3d','#b58cff','#ffb36b','#ff6b9a','#8fd3ff','#ffd27a'],prop:'rgba(40,18,10,.30)',propHi:'#ff9a4d',label:'#c9bcff',glass:false,night:true,round:true,city:'#0a1322'},
  c:{name:'daylight',bg:'#eef2f6',ink:'#14202e',muted:'#5d6b7c',panel:'rgba(255,255,255,.86)',field:'#eef2f6',line:'#dbe2ea',accent:'#1f6feb',onaccent:'#fff',chip:'#e6efff',chipink:'#1f4fa8',wait:'#f5a524',done:'#17a673',
     sky:['#9cc9f0','#cfe6fa','#f4f9ff'],wall:'#f7f5f1',wallEdge:'#c9c2b6',room:['#fbfaf7','#f5f2ec'],roomLight:'rgba(255,240,210,.25)',slab:'#d9d2c6',shaft:'rgba(160,190,220,.22)',shaftEdge:'#9fb3c8',cab:'#ffffff',cabEdge:'#1f6feb',door:'#c7d3df',people:['#1f6feb','#f5a524','#17a673','#e5484d','#8e4ec6','#0091ff'],prop:'#d8cfc0',propHi:'#a8b8a0',label:'#5d6b7c',shadow:true,city:'#c2d6e6'}
 };
 const L=LOOKS[new URLSearchParams(location.search).get('look')||'a'];
-document.body.classList.add('look-'+L.name);
+document.body.classList.add('look-'+L.name);if(L.night)document.body.classList.add('night');
 for(const[k,v] of Object.entries(L)) if(typeof v==='string') document.documentElement.style.setProperty('--'+k,v);
 const S='http://www.w3.org/2000/svg';
 const svg=document.getElementById('b');
 function el(t,a,p){const e=document.createElementNS(S,t);for(const k in a)e.setAttribute(k,a[k]);(p||svg).appendChild(e);return e}
 // sky
 const g=el('linearGradient',{id:'sky',x1:0,y1:0,x2:0,y2:1},el('defs',{}));
-{const w=el('linearGradient',{id:'warm',x1:0,y1:0,x2:0,y2:1},svg.querySelector('defs'));el('stop',{offset:0,'stop-color':'#eef2ff','stop-opacity':.62},w);el('stop',{offset:1,'stop-color':'#9aa6d6','stop-opacity':.42},w)}
+{const w=el('linearGradient',{id:'warm',x1:0,y1:0,x2:0,y2:1},svg.querySelector('defs'));el('stop',{offset:0,'stop-color':'#f2b27a','stop-opacity':.82},w);el('stop',{offset:1,'stop-color':'#a8572f','stop-opacity':.78},w)}
 L.sky.forEach((c,i)=>el('stop',{offset:i/(L.sky.length-1),'stop-color':c},g));
 el('rect',{x:0,y:0,width:1040,height:740,fill:'url(#sky)'});
 if(L.poly){const P=[];for(let r=0;r<7;r++)for(let c=0;c<13;c++)P.push([c*90-20+((r*37+c*53)%40),r*120-30+((r*29+c*71)%50)]);for(let r=0;r<6;r++)for(let c=0;c<12;c++){const a=P[r*13+c],b=P[r*13+c+1],q=P[(r+1)*13+c],e=P[(r+1)*13+c+1];const sh=(r*7+c*11)%9;[[a,b,q],[b,e,q]].forEach((t,k)=>el('polygon',{points:t.map(v=>v.join(',')).join(' '),fill:`rgb(${30+sh*4+k*6},${16+sh*2},${62+sh*6+k*8})`,stroke:'rgba(255,255,255,.035)'}))}for(let i=0;i<26;i++)el('circle',{cx:(i*173)%1040,cy:(i*97)%640,r:i%4?1:1.8,fill:'#9fd6ff',opacity:.35})}
@@ -138,15 +139,15 @@ if(L.stars) for(let i=0;i<70;i++) el('circle',{cx:(i*137)%1040,cy:(i*61)%260,r:(
 if(!L.stars&&!L.poly&&!L.night){el('circle',{cx:900,cy:90,r:46,fill:L.name==='toy tower'?'#ffd166':'#fff7d6',opacity:.9});
   for(let i=0;i<4;i++){const cx=120+i*230,cy=70+(i%2)*40;[0,26,52].forEach(d=>el('ellipse',{cx:cx+d,cy:cy+(d==26?-10:0),rx:34,ry:20,fill:'#fff',opacity:.85}))}}
 // city silhouette
-if(L.night){el('circle',{cx:960,cy:80,r:30,fill:'#fff3dc',opacity:.92});el('circle',{cx:960,cy:80,r:70,fill:'#dfe6ff',opacity:.06});for(let i=0;i<40;i++)el('circle',{cx:(i*137)%1040,cy:(i*61)%240,r:i%5?0.7:1.3,fill:'#fff',opacity:.45});}
+if(L.night){el('circle',{cx:960,cy:80,r:30,fill:'#fff3dc',opacity:.92});el('circle',{cx:960,cy:80,r:70,fill:'#e8eeff',opacity:.06});for(let i=0;i<40;i++)el('circle',{cx:(i*137)%1040,cy:(i*61)%240,r:i%5?0.7:1.3,fill:'#fff',opacity:.45});}
 for(let i=0;i<16;i++){const w=50+(i*37)%40,h=120+(i*53)%160,x0=i*68-10,y0=740-h-40;el('rect',{x:x0,y:y0,width:w,height:h,fill:L.city,opacity:L.stars||L.night?1:.55,rx:L.outline?6:0});
-  if(L.night)for(let yy=y0+10;yy<700;yy+=14)for(let xx=x0+6;xx<x0+w-6;xx+=10)if((xx*7+yy*3)%11<4)el('rect',{x:xx,y:yy,width:5,height:6,fill:(xx+yy)%3?'#e6ecff':'#9fd6ff',opacity:.5})}
-el('rect',{x:0,y:700,width:1040,height:40,fill:L.poly||L.night?'#0a0618':L.stars?'#090817':(L.outline?'#7bc98f':'#b9c7b0')});
+  if(L.night)for(let yy=y0+10;yy<700;yy+=14)for(let xx=x0+6;xx<x0+w-6;xx+=10)if((xx*7+yy*3)%11<4)el('rect',{x:xx,y:yy,width:5,height:6,fill:(xx+yy)%4?'#ffd9a0':'#dfe8ff',opacity:.45})}
+el('rect',{x:0,y:700,width:1040,height:40,fill:L.night?'#050a14':L.poly?'#0a0618':L.stars?'#090817':(L.outline?'#7bc98f':'#b9c7b0')});
 // building
 const F=[-1,0,1,2,3,4,5,6,7,8,9,10,11,12]; // visible floors (top cut)
 const BX=150,BW=760,FH=46,BASE=700;
 const yOf=f=>BASE-(f+2)*FH; // floor -1 at bottom
-el('rect',{x:BX-14,y:yOf(12)-30,width:BW+28,height:BASE-yOf(12)+30,fill:L.poly||L.night?'#160d2e':L.wallEdge,stroke:L.poly||L.night?'rgba(150,205,255,.22)':'none',rx:L.outline?14:4});
+el('rect',{x:BX-14,y:yOf(12)-30,width:BW+28,height:BASE-yOf(12)+30,fill:L.night?'#111827':L.poly?'#160d2e':L.wallEdge,stroke:L.poly||L.night?'rgba(150,205,255,.22)':'none',rx:L.outline?14:4});
 if(L.shadow) el('rect',{x:BX+BW+14,y:yOf(12),width:26,height:BASE-yOf(12),fill:'rgba(20,32,46,.12)'});
 el('text',{x:BX+10,y:yOf(12)-10,'text-anchor':'start','font-size':14,fill:L.stars||L.night?'#d6c8ff':(L.outline?'#fff':'#5d6b7c'),'font-weight':600},).textContent='מגדל אריאל · 20 קומות';
 const shafts=[{x:430,id:'A'},{x:490,id:'B'},{x:550,id:'C'},{x:610,id:'D'}];
@@ -156,12 +157,12 @@ F.forEach((f,i)=>{
   el('rect',{x:BX,y:y,width:268,height:FH-4,fill:c,rx:L.outline?6:(L.round?9:0),stroke:L.outline?L.wallEdge:'none','stroke-width':L.outline?2.5:0});
   el('rect',{x:672,y:y,width:BX+BW-672,height:FH-4,fill:c,rx:L.outline?6:0,stroke:L.outline?L.wallEdge:'none','stroke-width':L.outline?2.5:0});
   if(L.night){[[BX,268],[672,BX+BW-672]].forEach(([rx,rw],k)=>{const lit=(f*7+k*3+i)%5!==0&&f>=0;
-    if(lit){el('rect',{x:rx,y:y,width:rw,height:FH-4,fill:'url(#warm)',rx:k?0:9});el('rect',{x:rx+20,y:y+1,width:rw-40,height:2,rx:1,fill:'#ffffff',opacity:.9});}
+    if(lit){el('rect',{x:rx,y:y,width:rw,height:FH-4,fill:'url(#warm)',rx:k?0:9});el('rect',{x:rx+20,y:y+1,width:rw-40,height:2,rx:1,fill:'#fff1d6',opacity:.8});}
     for(let m=rx+34;m<rx+rw;m+=34)el('rect',{x:m,y:y,width:1.5,height:FH-4,fill:lit?'rgba(90,40,20,.25)':'rgba(255,255,255,.04)'})});}
   el('rect',{x:BX,y:y,width:BW,height:FH-4,fill:L.roomLight});
   el('rect',{x:BX,y:y+FH-4,width:BW,height:4,fill:L.slab});
   // corridor/landing in front of shafts
-  el('rect',{x:418,y:y,width:254,height:FH-4,fill:L.night?'#1b1333':L.glass?'rgba(255,255,255,.03)':(L.outline?'#fff8ec':'#efece6'),stroke:L.outline?L.wallEdge:'none','stroke-width':L.outline?2.5:0,rx:L.outline?6:0});
+  el('rect',{x:418,y:y,width:254,height:FH-4,fill:L.night?'#151d2e':L.glass?'rgba(255,255,255,.03)':(L.outline?'#fff8ec':'#efece6'),stroke:L.outline?L.wallEdge:'none','stroke-width':L.outline?2.5:0,rx:L.outline?6:0});
   // props
   if(f===0){ // lobby
     el('rect',{x:200,y:y+16,width:120,height:22,rx:6,fill:L.propHi,opacity:.9});
