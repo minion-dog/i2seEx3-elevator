@@ -175,9 +175,168 @@ export function requestsCsv(requests)
     return lines.join("\n") + "\n";
 }
 
+/**
+ * Returns a class-format config from any of the shapes classmates use, and what was changed to get it.
+ * obj: the parsed JSON. Returns { config: our record, notes: [plain words] }; notes is empty for a file
+ * that already is in the class format. Throws ContractError when the shape is not recognised.
+ * The class format is checked strictly (parseConfig); another shape is mapped key by key, by the usual
+ * names (speed, open_time, capacity, min_floor...), and every guess is named in the notes.
+ */
+export function importConfig(obj)
+{
+    if (obj && typeof obj === "object" && "seed" in obj && obj.building && Array.isArray(obj.building.elevators))
+    {
+        return { config: parseConfig(obj), notes: [] };
+    }
+    if (!obj || typeof obj !== "object" || !Array.isArray(obj.elevators ?? obj.building?.elevators))
+    {
+        fail("this is not an elevator config: no list of elevators was found");
+    }
+    const notes = [];
+    const b = obj.building ?? {};
+    const sim = obj.simulation ?? {};
+    const items = obj.elevators ?? b.elevators;
+    const low = pick(b, ["min_floor", "lowest_floor", "floor_min"], null);
+    const high = pick(b, ["max_floor", "highest_floor", "floor_max", "floors"], null);
+    if (low === null || high === null)
+    {
+        fail("the building's lowest and highest floor were not found (min_floor, max_floor)");
+    }
+    const seed = Math.abs(Math.trunc(pick(obj, ["seed", "random_seed"], pick(sim, ["random_seed", "seed"], pick(obj.generator ?? {}, ["random_seed", "seed"], 42)))));
+    const elevators = items.map((e, i) =>
+    {
+        const id = String(pick(e, ["id", "elevator_id", "name"], i + 1));
+        const speed = pick(e, ["max_speed_floors_per_s", "max_speed_floors_per_sec", "speed", "max_speed"], 1.0);
+        const startTime = pick(e, ["start_time", "start_time_sec", "accel_time"], null);
+        let accel = pick(e, ["acceleration_floors_per_s2", "acceleration", "accel"], null);
+        if (accel === null)
+        {
+            accel = startTime ? speed / startTime : 0.5;
+        }
+        const eLow = pick(e, ["min_floor"], low);
+        const eHigh = pick(e, ["max_floor"], high);
+        return {
+            id: /^\d+$/.test(id) ? `E${Number(id) + 1}` : id,
+            floors: { min: eLow, max: eHigh },
+            initial_floor: Math.min(eHigh, Math.max(eLow, pick(e, ["initial_floor", "start_floor", "floor"], eLow))),
+            max_weight_kg: pick(e, ["max_weight_kg", "max_load_kg", "capacity_kg"], 1000),
+            max_persons: Math.trunc(pick(e, ["max_persons", "capacity_passengers", "max_capacity_passengers", "capacity"], 10)),
+            door_open_s: pick(e, ["door_open_s", "open_time", "door_open_time_sec", "door_open_time"], 2.0),
+            door_close_s: pick(e, ["door_close_s", "close_time", "door_close_time_sec", "door_close_time"], 2.0),
+            max_speed_floors_per_s: speed,
+            acceleration_floors_per_s2: Math.round(accel * 1000) / 1000,
+            boarding_time_s: { mean: 1.2, std: 0.3, min: 0.3 },
+        };
+    });
+    notes.push("converted from another format to the class format");
+    if (items.some((e) => pick(e, ["acceleration_floors_per_s2", "acceleration", "accel"], null) === null))
+    {
+        notes.push("acceleration = top speed ÷ start time");
+    }
+    notes.push("boarding time: mean 1.2 s, std 0.3 s, min 0.3 s (not in the file)");
+    if (items.some((e) => /^\d+$/.test(String(pick(e, ["id", "elevator_id", "name"], "")))))
+    {
+        notes.push("elevator numbers 0, 1, 2... became E1, E2, E3...");
+    }
+    const lobby = pick(b, ["lobby_floor", "lobby"], null);
+    const raw = {
+        seed,
+        building: {
+            name: String(pick(b, ["name"], pick(sim, ["name"], pick(obj, ["scenario_name", "name"], "Their building")))).slice(0, 60),
+            floors: { min: low, max: high },
+            elevators,
+        },
+    };
+    if (lobby !== null && lobby >= low && lobby <= high)
+    {
+        raw.building.metadata = { lobby_floor: lobby };
+    }
+    return { config: parseConfig(raw), notes };
+}
+
+/**
+ * Returns the requests of any requests CSV classmates use, and what was changed.
+ * csvText: the text. config: the building. fileName: for messages. Returns { requests, notes }.
+ * The class header is read strictly (parseRequests). Other headers are mapped by their usual names
+ * (time, src/from, dst/target/to); rows are sorted by time, given ids R1, R2..., and rows no elevator
+ * can serve are left out and counted in the notes.
+ */
+export function importRequests(csvText, config, fileName = "requests.csv")
+{
+    const text = csvText.replace(/^\uFEFF/, "");
+    const header = text.split(/\r?\n/, 1)[0].trim();
+    if (header === REQUESTS_HEADER)
+    {
+        return { requests: parseRequests(text, config, fileName), notes: [] };
+    }
+    const names = splitCsv(header).map((h) => h.trim().toLowerCase());
+    const col = (list) => names.findIndex((n) => list.includes(n));
+    const ti = col(["time_s", "time", "t", "timestamp", "time_sec"]);
+    const si = col(["src", "from", "source", "origin", "from_floor"]);
+    const di = col(["dst", "target", "to", "destination", "dest", "to_floor"]);
+    const ii = col(["request_id", "id"]);
+    if (ti < 0 || si < 0 || di < 0)
+    {
+        fail(`${fileName}: the first line must name a time, a source floor and a target floor; found "${header}"`);
+    }
+    const rows = [];
+    let dropped = 0;
+    const lines = text.split(/\r?\n/);
+    for (let i = 1; i < lines.length; i++)
+    {
+        if (lines[i].trim() === "")
+        {
+            continue;
+        }
+        const cells = splitCsv(lines[i]);
+        const r = { timeS: parseFloat(cells[ti]), src: parseInt(cells[si], 10), dst: parseInt(cells[di], 10), id: ii >= 0 ? cells[ii] : null };
+        if (!isFinite(r.timeS) || r.timeS < 0 || !Number.isInteger(r.src) || !Number.isInteger(r.dst))
+        {
+            fail(`${fileName} line ${i + 1}: a time and two whole floors were expected`);
+        }
+        if (r.src === r.dst || !config.elevators.some((e) => e.floorSet.has(r.src) && e.floorSet.has(r.dst)))
+        {
+            dropped++;
+            continue;
+        }
+        rows.push(r);
+    }
+    rows.sort((a, b) => a.timeS - b.timeS);
+    const seen = new Set();
+    const requests = rows.map((r, k) =>
+    {
+        let id = r.id && !seen.has(r.id) && r.id.length <= ID_BYTES - 4 ? r.id : `R${k + 1}`;
+        while (seen.has(id))
+        {
+            id = id + "_";
+        }
+        seen.add(id);
+        return { requestId: id, timeS: Math.round(r.timeS * 1000) / 1000, src: r.src, dst: r.dst };
+    });
+    const notes = [`requests read from "${header}"`];
+    if (dropped > 0)
+    {
+        notes.push(`${dropped} rows left out: same floor twice, or no elevator stops at both floors`);
+    }
+    return { requests, notes };
+}
+
 // ---------------------------------------------------------------------------
 // HELPERS
 // ---------------------------------------------------------------------------
+
+/** Returns the first of several keys an object has, or a fallback. */
+function pick(o, keys, fallback)
+{
+    for (const k of keys)
+    {
+        if (o && o[k] !== undefined && o[k] !== null)
+        {
+            return o[k];
+        }
+    }
+    return fallback;
+}
 
 /** Throws a ContractError with a message. */
 function fail(message)

@@ -1,0 +1,738 @@
+// scene.js: draws the building in cross-section at night and moves everything in it each frame.
+//
+// The look is decision D58: a dark building with warm lit rooms, a navy night sky, a moon, a city in two
+// layers, a street with cars, and light-blue elevators. Each scenario gets a theme (office, school,
+// hospital, house, hotel) that changes what stands in the rooms. Room lights follow the run: a floor
+// lights up as people arrive there and goes dark as they leave.
+// Not run on its own: web/live/app.js makes one Scene per run and calls draw(world) every frame.
+
+import { MOVING, OPENING, OPEN, CLOSING } from "./sim.js";
+
+// ---------------------------------------------------------------------------
+// CONSTANTS
+// ---------------------------------------------------------------------------
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const FH = 46;                  // the height of one floor, in drawing units
+const ROOM_W_WIDE = 300;        // the width of the rooms on each side of the core on a wide screen, units
+const ROOM_W_NARROW = 130;      // the same on a phone, so the building is big enough to tap
+const HALL_W = 150;             // the hallway in front of the shafts, where people wait, drawing units
+const SHAFT_W = 54;             // one shaft, drawing units
+const SHAFT_GAP = 8;            // between two shafts, drawing units
+const SIDE = 70;                // sky beside the building, drawing units
+const TOP = 120;                // sky above the roof, drawing units
+const STREET = 54;              // the street below the building, drawing units
+const PERSON_W = 13;            // the space one waiting person takes in a line, drawing units
+const WALK_S = 2.5;             // how long an arrived passenger is seen walking into the room, seconds
+const PEOPLE_COLORS = ["#ffb36b", "#b58cff", "#ff6b9a", "#8fd3ff", "#ffd27a", "#7be0b4", "#ff8f6b", "#c3a6ff"];
+const LIT_SHARE = 3;            // people on a floor at which every room of it is lit
+
+// ---------------------------------------------------------------------------
+// PUBLIC
+// ---------------------------------------------------------------------------
+
+export class Scene
+{
+    /**
+     * Builds the still part of the drawing for one building.
+     * svg: the <svg> element. config: the parsed config. theme: office, school, hospital, house or hotel.
+     * requests: the file's requests (to know which floors start full). onPick(trip): a person was clicked.
+     * onFloor(floor): a floor was clicked. onElevator(id): an elevator was clicked.
+     */
+    constructor(svg, config, theme, requests, handlers)
+    {
+        this.svg = svg;
+        this.config = config;
+        this.theme = theme;
+        this.handlers = handlers;
+        this.floors = config.floors;
+        this.minFloor = this.floors[0];
+        this.maxFloor = this.floors[this.floors.length - 1];
+        this.levels = this.maxFloor - this.minFloor + 1;
+        this.n = config.elevators.length;
+        this.coreW = this.n * SHAFT_W + (this.n - 1) * SHAFT_GAP;
+        this.base = TOP + this.levels * FH;
+        this.height = this.base + STREET;
+        this.selected = null;
+        this.occupancy = new Map();    // floor -> people on that floor now (for the lights)
+        this.startOccupancy(requests);
+        this.layout(handlers.aspect ?? 1.6);
+    }
+
+    /**
+     * Lays the drawing out for a stage of a given width / height, and draws the still parts again.
+     * aspect: the stage's width divided by its height; wider stages get more sky and city at the sides.
+     */
+    layout(aspect)
+    {
+        const svg = this.svg;
+        this.roomW = aspect > 0 ? ROOM_W_WIDE : ROOM_W_NARROW;
+        this.buildW = this.roomW + HALL_W + this.coreW + this.roomW + 24;
+        const side = Math.max(SIDE, (this.height * aspect - this.buildW) / 2);
+        this.bx = side;
+        this.hallX = this.bx + 12 + this.roomW;
+        this.coreX = this.hallX + HALL_W;
+        this.rightX = this.coreX + this.coreW;
+        this.width = this.buildW + 2 * side;
+        this.people = new Map();       // trip -> its drawing
+        svg.setAttribute("viewBox", `0 0 ${this.width} ${this.height}`);
+        svg.setAttribute("preserveAspectRatio", "xMidYMax meet");
+        svg.innerHTML = "";
+        this.defs();
+        this.layerStill = this.group(svg);
+        this.layerRooms = this.group(svg);
+        this.layerShafts = this.group(svg);
+        this.layerPeople = this.group(svg);
+        this.layerCabins = this.group(svg);
+        this.layerTop = this.group(svg);
+        this.drawSky();
+        this.drawBuilding();
+        this.drawStreet();
+        this.drawShafts();
+        for (const [f, lit] of this.rooms)
+        {
+            const on = (this.occupancy.get(f) ?? 0) > 0 ? 1 : 0;
+            lit.forEach((room) =>
+            {
+                room.glow.setAttribute("opacity", on);
+                room.things.setAttribute("opacity", 0.35 + 0.65 * on);
+            });
+        }
+    }
+
+    /** Returns the y of the floor slab under floor f (people stand on it). */
+    floorY(f)
+    {
+        return this.base - (f - this.minFloor) * FH;
+    }
+
+    /** Returns the x of the middle of elevator i's shaft. */
+    shaftX(i)
+    {
+        return this.coreX + i * (SHAFT_W + SHAFT_GAP) + SHAFT_W / 2;
+    }
+
+    /**
+     * Updates every moving part to the world's clock. world: the running World (web/live/sim.js).
+     * t: the time to draw, seconds (the world's clock).
+     */
+    draw(world, t)
+    {
+        this.drawCabins(world, t);
+        this.drawPeople(world, t);
+        this.drawLights(t);
+        this.animateStreet(t);
+    }
+
+    /** Notes a passenger event for the lights. kind: PICKUP or DROPOFF. trip: the passenger. */
+    noteEvent(kind, trip)
+    {
+        if (kind === "PICKUP")
+        {
+            this.addPeople(trip.src, -1);
+        }
+        else if (kind === "EXITED")
+        {
+            this.addPeople(trip.dst, 1);
+        }
+    }
+
+    /** Marks one passenger as picked (or null): the ring follows them. */
+    select(trip)
+    {
+        this.selected = trip;
+    }
+
+    // -----------------------------------------------------------------------
+    // HELPERS: the still drawing
+    // -----------------------------------------------------------------------
+
+    /** Makes an SVG element with attributes under a parent and returns it. */
+    el(tag, attrs, parent)
+    {
+        const e = document.createElementNS(SVG_NS, tag);
+        for (const k in attrs)
+        {
+            e.setAttribute(k, attrs[k]);
+        }
+        (parent ?? this.layerStill).appendChild(e);
+        return e;
+    }
+
+    /** Makes a group under a parent. */
+    group(parent, attrs = {})
+    {
+        return this.el("g", attrs, parent);
+    }
+
+    /** Writes the gradients the drawing uses. */
+    defs()
+    {
+        const d = this.el("defs", {}, this.svg);
+        const grad = (id, stops, vertical = true) =>
+        {
+            const g = this.el("linearGradient", { id, x1: 0, y1: 0, x2: vertical ? 0 : 1, y2: vertical ? 1 : 0 }, d);
+            stops.forEach(([o, c, a]) => this.el("stop", { offset: o, "stop-color": c, "stop-opacity": a ?? 1 }, g));
+        };
+        grad("sky", [[0, "#03060e"], [0.55, "#08111f"], [1, "#132a46"]]);
+        grad("warm", [[0, "#f2b27a", 0.85], [1, "#a8572f", 0.8]]);
+        grad("soft", [[0, "#fff0d8", 0.82], [1, "#c9a27c", 0.72]]);
+        grad("cool", [[0, "#e6f3ff", 0.75], [1, "#8fb0cf", 0.6]]);
+        grad("cab", [[0, "#fff6e8"], [1, "#e9dcc6"]]);
+    }
+
+    /** Draws the sky, the stars, the moon and the city behind. */
+    drawSky()
+    {
+        this.el("rect", { x: 0, y: 0, width: this.width, height: this.height, fill: "url(#sky)" });
+        this.el("ellipse", { cx: this.width / 2, cy: this.base, rx: this.width * 0.7, ry: 180, fill: "#2b4a7a", opacity: 0.2 });
+        for (let i = 0; i < 70; i++)
+        {
+            this.el("circle", { cx: (i * 137.5) % this.width, cy: (i * 61) % (this.base * 0.6), r: i % 5 ? 0.7 : 1.3, fill: "#fff", opacity: 0.4 });
+        }
+        const mx = this.width - SIDE - 20;
+        this.el("circle", { cx: mx, cy: 70, r: 44, fill: "#e8eeff", opacity: 0.08 });
+        this.el("circle", { cx: mx, cy: 70, r: 26, fill: "#fff3dc", opacity: 0.92 });
+        for (let i = 0; i * 46 < this.width; i++)
+        {
+            const w = 34 + (i * 23) % 30;
+            const h = 70 + (i * 41) % 150;
+            this.el("rect", { x: i * 46 - 12, y: this.base - h, width: w, height: h, fill: "#0f1b30" });
+        }
+        for (let i = 0; i * 66 < this.width; i++)
+        {
+            const w = 48 + (i * 37) % 40;
+            const h = 110 + (i * 53) % 210;
+            const x0 = i * 66 - 10;
+            const y0 = this.base - h;
+            this.el("rect", { x: x0, y: y0, width: w, height: h, fill: "#0a1322" });
+            for (let yy = y0 + 10; yy < this.base - 6; yy += 14)
+            {
+                for (let xx = x0 + 6; xx < x0 + w - 6; xx += 10)
+                {
+                    if ((xx * 7 + yy * 3) % 11 < 4)
+                    {
+                        this.el("rect", { x: xx, y: yy, width: 5, height: 6, fill: (xx + yy) % 4 ? "#ffd9a0" : "#dfe8ff", opacity: 0.45 });
+                    }
+                }
+            }
+        }
+    }
+
+    /** Draws the facade, the roof with its sign and antenna, every room and its things. */
+    drawBuilding()
+    {
+        const top = this.floorY(this.maxFloor) - FH;
+        const roofY = top - 14;
+        this.el("rect", { x: this.bx, y: roofY, width: this.buildW, height: this.base - roofY, fill: "#111827", stroke: "rgba(150,205,255,.22)" });
+        this.el("rect", { x: this.bx + 40, y: roofY - 26, width: 170, height: 26, fill: "#111827", stroke: "rgba(150,205,255,.18)" });
+        const sign = this.el("text", { x: this.bx + 125, y: roofY - 9, "text-anchor": "middle", "font-size": 11, "font-weight": 600, fill: "#9fdcff", "letter-spacing": "2px" });
+        sign.textContent = this.config.name.toUpperCase().slice(0, 22);
+        const ax = this.bx + this.buildW - 120;
+        this.el("rect", { x: ax - 50, y: roofY - 40, width: 100, height: 40, fill: "#111827", stroke: "rgba(150,205,255,.18)" });
+        this.el("line", { x1: ax, y1: roofY - 40, x2: ax, y2: roofY - 105, stroke: "#5b6b85", "stroke-width": 2 });
+        this.beacon = this.el("circle", { cx: ax, cy: roofY - 107, r: 3.5, fill: "#ff4d5e" });
+        this.beaconGlow = this.el("circle", { cx: ax, cy: roofY - 107, r: 12, fill: "#ff4d5e", opacity: 0.18 });
+        this.rooms = new Map();
+        for (const f of rangeOf(this.minFloor, this.maxFloor))
+        {
+            const y = this.floorY(f) - FH;
+            const isFloor = this.floors.includes(f);
+            const left = { x: this.bx + 12, w: this.roomW };
+            const right = { x: this.rightX + 8, w: this.bx + this.buildW - 12 - this.rightX - 8 };
+            this.el("rect", { x: this.hallX, y, width: HALL_W, height: FH - 4, fill: "#151d2e" });
+            this.el("rect", { x: this.hallX, y: y + 1, width: HALL_W, height: 2, fill: "#2a3550" });
+            const lit = [];
+            for (const [k, side] of [[0, left], [1, right]])
+            {
+                this.el("rect", { x: side.x, y, width: side.w, height: FH - 4, fill: "#170f2b", rx: k ? 0 : 8 });
+                const glow = this.el("rect", { x: side.x, y, width: side.w, height: FH - 4, fill: `url(#${roomTint(this.theme, f, k)})`, rx: k ? 0 : 8, opacity: 0 }, this.layerRooms);
+                const things = this.group(this.layerRooms, { opacity: 0.35 });
+                lit.push({ glow, things });
+                for (let m = side.x + 36; m < side.x + side.w; m += 36)
+                {
+                    this.el("rect", { x: m, y, width: 1.5, height: FH - 4, fill: "rgba(255,255,255,.04)" });
+                }
+                if (isFloor)
+                {
+                    this.drawProps(side, y, f, k, things);
+                }
+            }
+            this.el("rect", { x: this.bx + 12, y: y + FH - 4, width: this.buildW - 24, height: 4, fill: "#2a1f45" });
+            this.rooms.set(f, lit);
+            const label = this.group(this.layerTop, { cursor: isFloor ? "pointer" : "default" });
+            this.el("rect", { x: this.hallX + 6, y: y + 5, width: 28, height: 16, rx: 5, fill: "rgba(20,12,40,.75)", stroke: "rgba(150,205,255,.25)" }, label);
+            const tx = this.el("text", { x: this.hallX + 20, y: y + 17, "text-anchor": "middle", "font-size": 11, "font-weight": 600, fill: isFloor ? "#c7d6f0" : "#56627a" }, label);
+            tx.textContent = String(f);
+            if (isFloor)
+            {
+                const hit = this.el("rect", { x: this.hallX, y, width: HALL_W, height: FH - 4, fill: "transparent", cursor: "pointer" }, this.layerTop);
+                hit.addEventListener("click", () => this.handlers.onFloor(f));
+                label.addEventListener("click", () => this.handlers.onFloor(f));
+                hit.appendChild(document.createElementNS(SVG_NS, "title")).textContent = "+";
+            }
+        }
+    }
+
+    /** Draws the things that stand in one room, by theme. side: {x, w}. y: the room's top. f: floor. k: 0 left, 1 right. */
+    drawProps(side, y, f, k, g)
+    {
+        const floorLine = y + FH - 6;
+        const dark = "rgba(30,14,8,.42)";
+        const lobby = this.config.lobby ?? this.minFloorWithEntry();
+        if (f === lobby)
+        {
+            if (k === 0)
+            {
+                this.el("rect", { x: side.x + 40, y: floorLine - 18, width: 120, height: 18, rx: 5, fill: "#f2994a", opacity: 0.9 }, g);
+                const t = this.el("text", { x: side.x + 100, y: floorLine - 5, "text-anchor": "middle", "font-size": 10, "font-weight": 600, fill: "#2a1206" }, g);
+                t.textContent = { office: "RECEPTION", school: "OFFICE", hospital: "ER", house: "LOBBY", hotel: "RECEPTION" }[this.theme];
+            }
+            else
+            {
+                this.el("rect", { x: side.x + side.w - 150, y: y + 6, width: 120, height: FH - 14, rx: 3, fill: "#cfe6fa", opacity: 0.85 }, g);
+                this.el("line", { x1: side.x + side.w - 90, y1: y + 6, x2: side.x + side.w - 90, y2: y + FH - 8, stroke: "#7aa0c0" }, g);
+            }
+            return;
+        }
+        if (f < (this.config.lobby ?? this.minFloor) && f < 0)
+        {
+            const colors = ["#8a6cd8", "#c98b4f", "#c2507a", "#4f8ac9"];
+            for (let i = 0; i * 72 + 30 < side.w - 40; i++)
+            {
+                this.el("rect", { x: side.x + 20 + i * 72, y: floorLine - 12, width: 54, height: 12, rx: 5, fill: colors[(i + f + k) % 4], opacity: 0.85 }, g);
+            }
+            return;
+        }
+        const step = this.theme === "house" ? 150 : 96;
+        for (let i = 0; side.x + 24 + i * step + 70 < side.x + side.w; i++)
+        {
+            const x = side.x + 24 + i * step;
+            const v = (i + f + k) % 3;
+            if (this.theme === "office")
+            {
+                this.el("rect", { x, y: floorLine - 9, width: 56, height: 4, rx: 1, fill: dark }, g);
+                this.el("rect", { x: x + 8, y: floorLine - 5, width: 3, height: 5, fill: dark }, g);
+                this.el("rect", { x: x + 45, y: floorLine - 5, width: 3, height: 5, fill: dark }, g);
+                this.el("rect", { x: x + 18, y: floorLine - 22, width: 20, height: 13, rx: 2, fill: v ? "#ff9a4d" : "#8fd3ff", opacity: 0.85 }, g);
+                if (v === 2)
+                {
+                    this.el("circle", { cx: x + 78, cy: floorLine - 9, r: 8, fill: "#4f8a5a" }, g);
+                    this.el("rect", { x: x + 74, y: floorLine - 4, width: 8, height: 4, fill: "#6b4a2a" }, g);
+                }
+            }
+            else if (this.theme === "school")
+            {
+                if (i === 0)
+                {
+                    this.el("rect", { x, y: y + 8, width: 70, height: 20, rx: 2, fill: "#2f5a45", stroke: "#8a6a4a", "stroke-width": 2 }, g);
+                    this.el("path", { d: `M${x + 8} ${y + 20} q6 -6 12 0 t12 0`, stroke: "#e8f0e8", fill: "none", "stroke-width": 1.2 }, g);
+                }
+                else
+                {
+                    this.el("rect", { x, y: floorLine - 10, width: 30, height: 4, fill: dark }, g);
+                    this.el("rect", { x: x + 40, y: floorLine - 10, width: 30, height: 4, fill: dark }, g);
+                    this.el("rect", { x: x + 4, y: floorLine - 6, width: 3, height: 6, fill: dark }, g);
+                    this.el("rect", { x: x + 44, y: floorLine - 6, width: 3, height: 6, fill: dark }, g);
+                    this.el("circle", { cx: x + 15, cy: floorLine - 16, r: 4, fill: ["#ff6b6b", "#ffd166", "#6bc6ff"][v] }, g);
+                }
+            }
+            else if (this.theme === "hospital")
+            {
+                this.el("rect", { x, y: floorLine - 11, width: 58, height: 7, rx: 3, fill: "#e9f2f5", opacity: 0.85 }, g);
+                this.el("rect", { x, y: floorLine - 18, width: 6, height: 18, fill: "#9fb6c4" }, g);
+                this.el("rect", { x: x + 8, y: floorLine - 15, width: 14, height: 5, rx: 2, fill: "#ffffff" }, g);
+                this.el("rect", { x: x + 70, y: y + 10, width: 14, height: 14, rx: 2, fill: "#ffffff", opacity: 0.8 }, g);
+                this.el("rect", { x: x + 75, y: y + 12, width: 4, height: 10, fill: "#e5484d" }, g);
+                this.el("rect", { x: x + 72, y: y + 15, width: 10, height: 4, fill: "#e5484d" }, g);
+            }
+            else if (this.theme === "hotel")
+            {
+                this.el("rect", { x, y: floorLine - 10, width: 52, height: 10, rx: 3, fill: "#f3e7d3", opacity: 0.85 }, g);
+                this.el("rect", { x, y: floorLine - 18, width: 6, height: 18, rx: 2, fill: "#7a4f32" }, g);
+                this.el("rect", { x: x + 8, y: floorLine - 14, width: 12, height: 5, rx: 2, fill: "#ffffff" }, g);
+                this.el("rect", { x: x + 64, y: floorLine - 26, width: 10, height: 6, rx: 3, fill: "#ffe3a8" }, g);
+                this.el("line", { x1: x + 69, y1: floorLine - 20, x2: x + 69, y2: floorLine, stroke: "#7a5f45", "stroke-width": 2 }, g);
+            }
+            else
+            {
+                this.el("rect", { x, y: floorLine - 12, width: 60, height: 12, rx: 5, fill: ["#6b5fa8", "#a85f5f", "#5f8aa8"][v], opacity: 0.9 }, g);
+                this.el("rect", { x: x + 4, y: floorLine - 18, width: 52, height: 8, rx: 4, fill: ["#7d70c0", "#c07070", "#70a0c0"][v], opacity: 0.9 }, g);
+                this.el("rect", { x: x + 84, y: y + 10, width: 34, height: 20, rx: 2, fill: "#0b1424", stroke: "#2a3550" }, g);
+                this.el("rect", { x: x + 86, y: y + 12, width: 30, height: 16, fill: "#8fd3ff", opacity: 0.35 }, g);
+                this.el("line", { x1: x + 101, y1: y + 30, x2: x + 101, y2: floorLine, stroke: "#2a3550", "stroke-width": 2 }, g);
+            }
+        }
+    }
+
+    /** Returns the lowest floor that most requests start at, when the config names no lobby. */
+    minFloorWithEntry()
+    {
+        return this.floors.includes(0) ? 0 : this.minFloor;
+    }
+
+    /** Draws the street: road, lamps, trees and the cars that drive by. */
+    drawStreet()
+    {
+        const y = this.base;
+        this.el("rect", { x: 0, y, width: this.width, height: STREET, fill: "#0b0f18" });
+        for (let k = 0; k < this.width; k += 46)
+        {
+            this.el("rect", { x: k, y: y + 30, width: 22, height: 2, fill: "#3a4458" });
+        }
+        for (const lx of [36, this.width - 40])
+        {
+            this.el("line", { x1: lx, y1: y, x2: lx, y2: y - 48, stroke: "#3a4458", "stroke-width": 2 });
+            this.el("circle", { cx: lx, cy: y - 49, r: 3, fill: "#ffe3a8" });
+            this.el("ellipse", { cx: lx, cy: y - 2, rx: 26, ry: 5, fill: "#ffe3a8", opacity: 0.12 });
+        }
+        this.cars = [];
+        for (let i = 0; i < 4; i++)
+        {
+            const dir = i % 2 ? -1 : 1;
+            const g = this.group(this.layerStill);
+            const lane = y + (dir > 0 ? 38 : 20);
+            this.el("rect", { x: -16, y: lane - 6, width: 32, height: 11, rx: 4, fill: ["#1e2a40", "#3a2a40", "#203a3a", "#2a2a2a"][i] }, g);
+            this.el("circle", { cx: dir > 0 ? 16 : -16, cy: lane, r: 2.2, fill: dir > 0 ? "#fff4c8" : "#ff4d5e" }, g);
+            this.el("ellipse", { cx: dir > 0 ? 38 : -38, cy: lane, rx: 22, ry: 4, fill: dir > 0 ? "#fff4c8" : "#ff4d5e", opacity: 0.12 }, g);
+            this.cars.push({ g, dir, speed: 30 + i * 9, offset: i * 310 });
+        }
+    }
+
+    /** Draws the shafts, their letters, and one cabin per elevator. */
+    drawShafts()
+    {
+        const top = this.floorY(this.maxFloor) - FH;
+        this.cabins = [];
+        this.config.elevators.forEach((e, i) =>
+        {
+            const x = this.shaftX(i) - SHAFT_W / 2;
+            this.el("rect", { x, y: top, width: SHAFT_W, height: this.base - top, fill: "rgba(150,205,255,.04)", stroke: "rgba(150,205,255,.3)" }, this.layerShafts);
+            for (const f of rangeOf(this.minFloor, this.maxFloor))
+            {
+                if (!e.floorSet.has(f))
+                {
+                    const yy = this.floorY(f) - FH;
+                    this.el("rect", { x: x + 2, y: yy + 2, width: SHAFT_W - 4, height: FH - 6, fill: "rgba(10,14,24,.55)" }, this.layerShafts);
+                }
+            }
+            const letter = this.el("text", { x: x + SHAFT_W / 2, y: top - 8, "text-anchor": "middle", "font-size": 15, "font-weight": 700, fill: "#5cc8ff" }, this.layerShafts);
+            letter.textContent = e.id;
+            const cable = this.el("line", { x1: x + SHAFT_W / 2, y1: top, x2: x + SHAFT_W / 2, y2: top, stroke: "rgba(160,190,230,.35)", "stroke-width": 1 }, this.layerCabins);
+            const g = this.group(this.layerCabins, { cursor: "pointer" });
+            g.addEventListener("click", () => this.handlers.onElevator(e.id));
+            const glow = this.el("rect", { x: -8, y: -8, width: SHAFT_W - 6 + 16, height: FH - 8 + 16, rx: 12, fill: "#5cc8ff", opacity: 0.1 }, g);
+            const box = this.el("rect", { x: 0, y: 0, width: SHAFT_W - 6, height: FH - 8, rx: 5, fill: "url(#cab)", stroke: "#5cc8ff", "stroke-width": 2 }, g);
+            const inside = this.group(g);
+            const doorL = this.el("rect", { x: 1, y: 1, width: (SHAFT_W - 6) / 2 - 1, height: FH - 10, fill: "#cdbfe8", opacity: 0.92 }, g);
+            const doorR = this.el("rect", { x: (SHAFT_W - 6) / 2, y: 1, width: (SHAFT_W - 6) / 2 - 1, height: FH - 10, fill: "#cdbfe8", opacity: 0.92 }, g);
+            const tag = this.group(g);
+            this.el("rect", { x: (SHAFT_W - 6) / 2 - 20, y: -17, width: 40, height: 14, rx: 7, fill: "#5cc8ff" }, tag);
+            const tagText = this.el("text", { x: (SHAFT_W - 6) / 2, y: -6.5, "text-anchor": "middle", "font-size": 9.5, "font-weight": 700, fill: "#04121f" }, tag);
+            const broken = this.group(g, { visibility: "hidden" });
+            this.el("rect", { x: -2, y: -2, width: SHAFT_W - 2, height: FH - 4, rx: 6, fill: "rgba(229,72,77,.25)", stroke: "#e5484d", "stroke-width": 2, "stroke-dasharray": "5 3" }, broken);
+            const bt = this.el("text", { x: (SHAFT_W - 6) / 2, y: FH / 2 + 2, "text-anchor": "middle", "font-size": 16, "font-weight": 700, fill: "#ff6b6b" }, broken);
+            bt.textContent = "✕";
+            this.cabins.push({ g, box, glow, inside, doorL, doorR, tagText, cable, broken, x: x + 3, top });
+        });
+    }
+
+    // -----------------------------------------------------------------------
+    // HELPERS: the moving parts
+    // -----------------------------------------------------------------------
+
+    /** Moves every cabin, opens and closes its doors, fills it with its riders. */
+    drawCabins(world, t)
+    {
+        world.machines.forEach((m, i) =>
+        {
+            const c = this.cabins[i];
+            let x = m.floor;
+            let arrow = "";
+            if (m.phase === MOVING && m.leg)
+            {
+                x = m.leg.at(t)[0];
+                arrow = m.leg.dir > 0 ? "▲" : "▼";
+            }
+            else if (m.dir !== 0)
+            {
+                arrow = m.dir > 0 ? "△" : "▽";
+            }
+            const y = this.floorY(x) - FH + 2;
+            c.g.setAttribute("transform", `translate(${c.x},${y})`);
+            c.cable.setAttribute("y2", y);
+            let open = 0;
+            const since = t - m.segmentT0;
+            if (m.phase === OPENING)
+            {
+                open = clamp(since / Math.max(m.model.doorOpen, 0.01));
+            }
+            else if (m.phase === OPEN)
+            {
+                open = 1;
+            }
+            else if (m.phase === CLOSING)
+            {
+                open = 1 - clamp(since / Math.max(m.model.doorClose, 0.01));
+            }
+            const half = (SHAFT_W - 6) / 2 - 1;
+            const w = Math.max(2, half * (1 - open * 0.92));
+            c.doorL.setAttribute("width", w);
+            c.doorR.setAttribute("x", SHAFT_W - 6 - 1 - w);
+            c.doorR.setAttribute("width", w);
+            c.tagText.textContent = `${arrow} ${m.riders.length}/${m.model.maxPersons}`;
+            const out = world.outOfService.has(m.model.id);
+            c.broken.setAttribute("visibility", out ? "visible" : "hidden");
+            c.glow.setAttribute("opacity", out ? 0 : 0.1);
+            const riders = m.riders.filter((p) => p.boardedS !== null && p.boardedS <= t);
+            if (c.shown !== riders.length)
+            {
+                c.inside.innerHTML = "";
+                riders.slice(0, 6).forEach((p, k) =>
+                {
+                    figure(this, c.inside, 8 + (k % 3) * 14, FH - 9 - Math.floor(k / 3) * 3, colorOf(p), 0.72);
+                });
+                c.shown = riders.length;
+            }
+        });
+    }
+
+    /** Draws everyone waiting, walking in, or walking away. */
+    drawPeople(world, t)
+    {
+        const seen = new Set();
+        const lines = new Map();       // floor -> how many people stand in its line so far
+        const visible = [];
+        for (const m of world.machines)
+        {
+            const index = world.machines.indexOf(m);
+            for (const p of m.waiting.concat(m.left))
+            {
+                if (p.tReq <= t + 1e-9 && p.leftS === null)
+                {
+                    visible.push({ p, index, mode: "wait" });
+                }
+            }
+            for (const p of m.riders)
+            {
+                if (p.boardedS !== null && p.boardedS > t)
+                {
+                    visible.push({ p, index, mode: "board" });
+                }
+            }
+        }
+        for (const p of world.trips)
+        {
+            if (p.exitedS !== null && p.exitedS <= t && t < p.exitedS + WALK_S)
+            {
+                visible.push({ p, index: world.machines.findIndex((m) => m.model.id === p.elevatorId), mode: "away" });
+            }
+            else if (p.exitStart !== undefined && p.exitedS !== null && p.exitStart <= t && t < p.exitedS)
+            {
+                visible.push({ p, index: world.machines.findIndex((m) => m.model.id === p.elevatorId), mode: "exit" });
+            }
+        }
+        for (const v of visible)
+        {
+            const p = v.p;
+            seen.add(p);
+            let d = this.people.get(p);
+            if (!d)
+            {
+                d = this.makePerson(p);
+                this.people.set(p, d);
+            }
+            const shaft = this.shaftX(v.index);
+            let x;
+            let y;
+            let opacity = 1;
+            if (v.mode === "wait")
+            {
+                const k = lines.get(p.src) ?? 0;
+                lines.set(p.src, k + 1);
+                x = this.coreX - 14 - k * PERSON_W;
+                if (x < this.hallX + 40)
+                {
+                    x = this.hallX + 40 + ((k * 5) % 20);
+                }
+                y = this.floorY(p.src) - 6;
+                d.bubble.setAttribute("visibility", "visible");
+            }
+            else if (v.mode === "board")
+            {
+                const start = p.boardStart ?? p.pickupS ?? t;
+                const f = clamp((t - start) / Math.max(p.boardedS - start, 0.01));
+                x = (this.coreX - 14) + (shaft - (this.coreX - 14)) * f;
+                y = this.floorY(p.src) - 6;
+                d.bubble.setAttribute("visibility", "visible");
+            }
+            else if (v.mode === "exit")
+            {
+                const f = clamp((t - p.exitStart) / Math.max(p.exitedS - p.exitStart, 0.01));
+                x = shaft + (this.coreX - 30 - shaft) * f;
+                y = this.floorY(p.dst) - 6;
+                d.bubble.setAttribute("visibility", "hidden");
+            }
+            else
+            {
+                const f = clamp((t - p.exitedS) / WALK_S);
+                x = this.coreX - 30 - f * (HALL_W + 60);
+                y = this.floorY(p.dst) - 6;
+                opacity = 1 - f;
+                d.bubble.setAttribute("visibility", "hidden");
+            }
+            d.g.setAttribute("transform", `translate(${x.toFixed(1)},${y.toFixed(1)})`);
+            d.g.setAttribute("opacity", opacity.toFixed(2));
+            d.ring.setAttribute("visibility", this.selected && (this.selected === p || this.selected.firstId === p.firstId) ? "visible" : "hidden");
+        }
+        for (const [p, d] of this.people)
+        {
+            if (!seen.has(p))
+            {
+                d.g.remove();
+                this.people.delete(p);
+            }
+        }
+        if (this.selected)
+        {
+            const ring = this.layerPeople.querySelector(".sel-cabin");
+            if (ring)
+            {
+                ring.remove();
+            }
+        }
+    }
+
+    /** Makes the drawing of one person: a body, a head, a bubble with the destination, a pick ring. */
+    makePerson(p)
+    {
+        const g = this.group(this.layerPeople, { cursor: "pointer" });
+        const ring = this.el("circle", { cx: 0, cy: -16, r: 17, fill: "none", stroke: "#5cc8ff", "stroke-width": 2.2, "stroke-dasharray": "4 3", visibility: "hidden" }, g);
+        figure(this, g, 0, 0, colorOf(p), 1);
+        const bubble = this.group(g);
+        const label = String(p.dst);
+        const w = 10 + label.length * 6;
+        this.el("rect", { x: -w / 2, y: -46, width: w, height: 14, rx: 7, fill: p.live ? "#5cc8ff" : "#ffffff" }, bubble);
+        const tx = this.el("text", { x: 0, y: -35.5, "text-anchor": "middle", "font-size": 10, "font-weight": 700, fill: "#0b1020" }, bubble);
+        tx.textContent = label;
+        this.el("rect", { x: -9, y: -32, width: 18, height: 34, fill: "transparent" }, g);
+        g.addEventListener("click", (ev) =>
+        {
+            ev.stopPropagation();
+            this.handlers.onPick(p);
+        });
+        return { g, bubble, ring };
+    }
+
+    /** Starts the people count of each floor: the floors that people will leave from start full. */
+    startOccupancy(requests)
+    {
+        const lobby = this.config.lobby ?? this.minFloorWithEntry();
+        for (const r of requests)
+        {
+            if (r.src !== lobby && r.src >= 0)
+            {
+                this.occupancy.set(r.src, (this.occupancy.get(r.src) ?? 0) + 1);
+            }
+        }
+    }
+
+    /** Adds people to a floor's count (negative to take away). */
+    addPeople(floor, n)
+    {
+        this.occupancy.set(floor, Math.max(0, (this.occupancy.get(floor) ?? 0) + n));
+    }
+
+    /** Fades each room's light toward on or off by how many people are on its floor. */
+    drawLights(t)
+    {
+        const lobby = this.config.lobby ?? this.minFloorWithEntry();
+        for (const [f, lit] of this.rooms)
+        {
+            const people = f === lobby ? LIT_SHARE : (this.occupancy.get(f) ?? 0);
+            lit.forEach((room, k) =>
+            {
+                const want = people > k * (LIT_SHARE - 1) ? 1 : (people > 0 && k === 0 ? 1 : 0);
+                const now = parseFloat(room.glow.getAttribute("opacity"));
+                const next = now + (want - now) * 0.08;
+                if (Math.abs(next - now) > 0.002)
+                {
+                    room.glow.setAttribute("opacity", next.toFixed(3));
+                    room.things.setAttribute("opacity", (0.35 + 0.65 * next).toFixed(3));
+                }
+            });
+        }
+        const on = Math.floor(t * 1.2) % 2 === 0;
+        this.beacon.setAttribute("opacity", on ? 1 : 0.25);
+        this.beaconGlow.setAttribute("opacity", on ? 0.2 : 0.05);
+    }
+
+    /** Drives the cars along the street by the real clock, so they keep moving even when paused. */
+    animateStreet()
+    {
+        const now = performance.now() / 1000;
+        for (const car of this.cars)
+        {
+            const span = this.width + 120;
+            let x = (car.offset + now * car.speed) % span - 60;
+            if (car.dir < 0)
+            {
+                x = this.width - x;
+            }
+            car.g.setAttribute("transform", `translate(${x.toFixed(1)},0)`);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// HELPERS
+// ---------------------------------------------------------------------------
+
+/** Returns the floors from low to high. */
+function rangeOf(low, high)
+{
+    const out = [];
+    for (let f = low; f <= high; f++)
+    {
+        out.push(f);
+    }
+    return out;
+}
+
+/** Returns a value held between 0 and 1. */
+function clamp(v)
+{
+    return Math.max(0, Math.min(1, v));
+}
+
+/** Returns which light a room has: warm, soft white, or cool for a hospital. */
+function roomTint(theme, f, k)
+{
+    if (theme === "hospital")
+    {
+        return (f + k) % 3 === 0 ? "soft" : "cool";
+    }
+    return (f * 5 + k) % 4 === 1 ? "soft" : "warm";
+}
+
+/** Returns a person's colour, the same for the whole trip (also after being left behind). */
+function colorOf(p)
+{
+    let h = 0;
+    for (const ch of p.firstId)
+    {
+        h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    }
+    return PEOPLE_COLORS[h % PEOPLE_COLORS.length];
+}
+
+/** Draws one small person at (x, y) feet, in a group. scale: 1 normal. */
+function figure(scene, parent, x, y, color, scale)
+{
+    const g = scene.group(parent, { transform: `translate(${x},${y}) scale(${scale})` });
+    scene.el("circle", { cx: 0, cy: -24, r: 5, fill: color }, g);
+    scene.el("rect", { x: -5, y: -18, width: 10, height: 13, rx: 4.5, fill: color }, g);
+    scene.el("rect", { x: -4, y: -6, width: 3.4, height: 6, rx: 1, fill: color }, g);
+    scene.el("rect", { x: 0.6, y: -6, width: 3.4, height: 6, rx: 1, fill: color }, g);
+    return g;
+}
