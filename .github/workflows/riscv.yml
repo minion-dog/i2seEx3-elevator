@@ -1,0 +1,31 @@
+# Stand-out 3 of PLAN section 10, "a chip-like CPU": the allocator's C core and stand-in built for a 32-bit
+# RISC-V CPU with no floating-point unit (every double operation in software), run under an emulator on the
+# stored streams. Every reply must equal the PC build's, byte for byte (tools/riscv_check.py says which one
+# field is set aside). A portability check only: it does not show that the board works.
+name: riscv
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  riscv:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the emulator (qemu-riscv32, user mode)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y qemu-user
+      - name: Install Zig's C compiler (the version requirements-zig.txt names) and the test packages
+        run: python -m pip install -r requirements-zig.txt -r requirements-dev.txt
+      - name: Build for RISC-V, run every stored stream under the emulator, compare with the PC build
+        run: python tools/riscv_check.py
+      - name: The tests of the check
+        run: python -m pytest -q -p no:cacheprovider tests/test_riscv.py

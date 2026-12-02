@@ -203,6 +203,8 @@ def _play(world: World, requests: list[Request], draws: list[float]) -> None:
     world: the run. requests: the file's requests. draws: each one's boarding draw, in the same order.
     Two times within EPS are the same instant; there an elevator event comes before a request, and a
     request of the file before a retry. An item is handled at the later of its own time and the clock.
+    Elevator events go by their own times, so an elevator event is never handled after its own time and
+    the allocator's formulas stay exact (see _first_machine).
     """
     next_row = 0
     while True:
@@ -219,7 +221,9 @@ def _play(world: World, requests: list[Request], draws: list[float]) -> None:
             t_ask = t_file
         if t_event == math.inf and t_ask == math.inf:
             return
-        if t_event <= t_ask + EPS:
+        # A request is handled at the later of its own time and the clock, and an elevator event of that
+        # instant comes first: so "the same instant" is measured from the time the request is handled.
+        if t_event <= max(world.time_s, t_ask) + EPS:
             machine = _first_machine(world, t_event)
             world.time_s = max(world.time_s, machine.next_time)
             _elevator_event(world, machine)
@@ -242,10 +246,13 @@ def _first_machine(world: World, t_event: float) -> ElevatorMachine:
     """Returns the elevator whose own event is handled next.
 
     world: the run. t_event: the earliest event time of all elevators, in seconds.
-    Events of one instant go in config order: the first elevator within EPS of the earliest.
+    The earliest event goes first; exactly equal times go in config order. Events a hair apart (within
+    EPS) do not go in config order: the later elevator would then be handled at the clock's time, after
+    its own, and the allocator, whose model reckons with each elevator's own times, would be off by
+    whole seconds at boarding std 0 (decided during the build, for Maor to confirm).
     """
     for machine in world.machines:
-        if machine.next_time <= t_event + EPS:
+        if machine.next_time == t_event:
             return machine
     raise RunError(f"no elevator has an event at {t_event} s")
 

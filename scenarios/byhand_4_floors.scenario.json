@@ -1,0 +1,6 @@
+{
+  "name": "byhand_4_floors",
+  "title": {"he": "ארבע קומות, חישוב ביד", "en": "Four floors, worked out by hand"},
+  "config": "byhand_4_floors.config.json",
+  "requests": "byhand_4_floors.requests.csv"
+}

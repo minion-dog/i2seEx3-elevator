@@ -20,9 +20,10 @@
 #define LIMIT_FLOORS 128                /* floors from the lowest to the highest of a building, both counted */
 #define LIMIT_OPEN_TRIPS 512            /* passengers who were assigned and have not arrived yet */
 #define LIMIT_LINE_BYTES 16384          /* bytes in one message line, its newline included */
-#define LIMIT_REPLY_BYTES 4096          /* bytes in one reply line, its newline included */
+#define LIMIT_REPLY_BYTES 4096          /* bytes in one reply line, its newline included; the one reply buffer */
 #define LIMIT_ID_BYTES 31               /* bytes in an elevator id, a request id or a name of ours */
-#define LIMIT_PREDICT_PAGE 64           /* trips in one `predict` reply */
+#define LIMIT_PREDICT_PAGE 8            /* trips in one `predict` reply: the first page fits LIMIT_REPLY_BYTES */
+#define LIMIT_EXPLAIN_PAGE 8            /* candidates in one `explain` reply: 16 do not fit LIMIT_REPLY_BYTES (D49) */
 #define LIMIT_NUMBER_BYTES 63           /* bytes in the text of one number */
 #define LIMIT_TRIP_BYTES 32             /* bytes of memory for one open trip */
 #define LIMIT_ALLOCATOR_BYTES 73728     /* bytes of memory for the whole Allocator object: 72 KB */

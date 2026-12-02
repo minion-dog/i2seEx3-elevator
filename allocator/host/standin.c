@@ -69,7 +69,7 @@ static const char USAGE[] = "usage: standin --port <number>   (TCP on 127.0.0.1;
 /* The big objects are static: none of them fits a small stack, and the chip keeps them the same way. */
 static Allocator allocator;                 /* everything the allocator knows */
 static LineReader reader;                   /* collects the bytes of the line that is arriving */
-static char reply[LIMIT_REPLY_BYTES];       /* the reply to the last whole line */
+static char reply[LIMIT_REPLY_BYTES];       /* the reply to the last whole line: the board's size (D18) */
 
 /* ------------------------------------------------------------------------- */
 /* HELPERS                                                                   */

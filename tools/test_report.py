@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import datetime
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -40,6 +41,13 @@ README_FILE = REPORT_DIR / "README.md"
 SLOWER_FACTOR = 1.5  # a suite is called slower when it takes this many times longer than before...
 SLOWER_MIN_SECONDS = 1.0  # ...and at least this many seconds longer (small jitter is not news)
 SUITE_TIMEOUT_S = 900.0  # no suite may run longer than this
+STRESS_RUN_PROPERTY = "stress_run_s"  # TC-STR-1 stores the 1,000-request run's time under this name, s
+PAGE_FRAME_PROPERTY = "page_frame_ms"  # TC-WEB-14 stores the race page's mean frame time under this name, ms
+MEASURED_NOTES = (  # the measured numbers the python-tests note shows, in this order: (property, its text)
+    (STRESS_RUN_PROPERTY, "stress run {} s"),
+    (PAGE_FRAME_PROPERTY, "page frame {} ms"),
+)
+NOTE_GLUE = "; "  # between two parts of one note
 Run = dict[str, Any]  # one row of history.json
 
 
@@ -171,13 +179,20 @@ def render_readme(history: list[Run]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def run_python_tests() -> SuiteResult:
-    """Runs pytest on tests/ and returns its counts."""
+def run_python_tests(quick: bool = False) -> SuiteResult:
+    """Runs pytest on tests/ and returns its counts.
+
+    quick: True leaves out the tests marked slow (BUILD_SPEC 12); the note says how many.
+    """
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="test_report_") as temp_dir:
         result_file = Path(temp_dir) / "pytest.xml"
+        command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+        command.append(f"--junitxml={result_file}")
+        if quick:
+            command += ["-m", "not slow"]
         done = subprocess.run(
-            [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", f"--junitxml={result_file}"],
+            command,
             capture_output=True,
             encoding="utf-8",
             errors="replace",
@@ -196,7 +211,32 @@ def run_python_tests() -> SuiteResult:
     skipped = int(suite.get("skipped", "0"))
     passed = int(suite.get("tests", "0")) - failed - skipped
     note = "" if failed == 0 else _first_failure(done.stdout)
+    left_out = re.search(r"(\d+) deselected", done.stdout)
+    if quick and left_out is not None and note == "":
+        note = f"{left_out.group(1)} slow tests left out (--quick)"
+    note = join_notes([note, measured_note(suite)])
     return SuiteResult("python tests", done.returncode == 0, passed, failed, skipped, seconds, note)
+
+
+def measured_note(suite: ElementTree.Element) -> str:
+    """Returns the numbers that tests measured and stored in a pytest JUnit test suite as properties, in
+    the order of MEASURED_NOTES: "stress run N s" (TC-STR-1, the 1,000-request run) and "page frame N ms"
+    (TC-WEB-14, the race page's mean frame time, PLAN M3); "" when there are none (--quick leaves both
+    out, they are slow tests).
+
+    suite: the <testsuite> element of the JUnit file.
+    """
+    properties = suite.find("properties")
+    if properties is None:
+        return ""
+    stored = {item.get("name"): item.get("value") for item in properties.findall("property")}
+    parts = [text.format(stored[name]) for name, text in MEASURED_NOTES if name in stored]
+    return join_notes(parts)
+
+
+def join_notes(parts: list[str]) -> str:
+    """Returns the non-empty parts of a note joined into one line. parts: the parts, in order."""
+    return NOTE_GLUE.join(part for part in parts if part != "")
 
 
 def run_command_suite(name: str, command: list[str]) -> SuiteResult:
@@ -272,12 +312,12 @@ def main(argv: list[str] | None = None) -> int:
     Returns 0 when every suite passed, 1 otherwise.
     """
     parser = argparse.ArgumentParser(description="Run every check and write the test report.")
-    parser.add_argument("--quick", action="store_true", help="skip the planted bugs")
+    parser.add_argument("--quick", action="store_true", help="skip the slow tests and the planted bugs")
     parser.add_argument("--no-save", action="store_true", help="print only; do not write the report files")
     args = parser.parse_args(argv)
 
     suites = [
-        run_python_tests(),
+        run_python_tests(quick=args.quick),
         run_command_suite(
             "lint (ruff)", [sys.executable, "-m", "ruff", "check", "tools", "tests", "sim", "allocator"]
         ),

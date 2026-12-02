@@ -1,0 +1,7 @@
+{
+  "name": "tower_outage",
+  "title": {"he": "מגדל של 20 קומות, מעלית אחת מושבתת", "en": "20-floor tower, one elevator out of service"},
+  "config": "tower_20_floors.config.json",
+  "traffic": {"profile": "morning_up", "requests": 200, "mean_gap_s": 10.0, "entry_share": 0.85, "seed": 1},
+  "out_of_service": ["E2"]
+}
