@@ -83,7 +83,7 @@ def travel_time(distance_floors: float, v_max: float, accel: float) -> float:
 - The two reference checks, from the repo root:
     - `python3 reference/contract_checks.py contract/elevator-contract.schema.json contract/example.config.json` (needs `jsonschema`)
     - `python3 reference/rules_prototype.py contract/example.config.json`
-- M4 adds `Flash Board.bat`. List each starter here, with its Linux twin, when it exists. Keep every `.bat` working at all times: they are the only way Maor runs anything.
+- `Flash Board.bat` (Linux: `./flash_board.sh`): writes the CI-built firmware to a board on USB and sends the Wi-Fi details of `wifi.local.txt` (untracked; line 1 the name, line 2 the password). Setup installs its packages. `--dry-run` touches no port. Keep every `.bat` working at all times: they are the only way Maor runs anything.
 
 ## Talking with Maor
 

@@ -9,11 +9,16 @@ and nothing in sim/ imports anything from web/: web/ is read here as plain files
 The data block (format 1):
     {"format": 1, "recorded": null or {"date": "YYYY-MM-DD"}, "run_info": run-info.json or null,
      "comparison": comparison.json or null, "tour": a list of steps or null,
-     "scenarios": [{"name": ..., "title": {"he": ..., "en": ...},
+     "texts": web/texts.json, "first": the scenario the page opens on, or null for the first one,
+     "buildings": {building of comparison.json: {"he": ..., "en": ...}},
+     "scenarios": [{"name": ..., "title": {"he": ..., "en": ...}, "lobby": the lobby floor,
                     "runs": {"nearest_elevator": recording.json, "least_added_time": recording.json}}]}
 Scenarios keep the order in which their first recording was given; inside a scenario the runs keep theirs.
-A step of the tour (played with ?tour=1, for the video): {"at_s": real seconds from the start, and any of
-"scenario", "speed", "time_s", "play", "select" (a request id), "caption": {"he": ..., "en": ...}}.
+The lobby is resolved here by the simulator's own rule (generator.lobby_of), so the page holds no rule of
+the building; the building titles come from the comparison set (scenarios/comparison_set.json).
+A step of the tour, for the video: {"at_s": real seconds from the start, and any of "scenario", "speed",
+"time_s", "play", "select" (a request id), "caption": {"he": ..., "en": ...}}. The page itself does not play
+it (cut in M3 for the code-line budget); the video tool reads it from the data block and drives the page.
 
 publish() turns a finished page into the recorded copy (docs/demo/index.html, PLAN D29); read_data() and
 read_numbers() read a page file back, for the test that compares the recorded copy with a fresh run.
@@ -24,10 +29,15 @@ Not run on its own: the command line calls it. Its tests: python -m pytest tests
 import base64
 import datetime
 import json
+import math
 import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
+
+from sim import generator
+from sim.model import Building
+from sim.scenario import COMPARISON_SET
 
 # ---------------------------------------------------------------------------
 # CONSTANTS
@@ -39,6 +49,7 @@ WEB_DIR = Path(__file__).resolve().parent.parent / "web"  # the page's sources
 TEMPLATE_FILE = "template.html"  # the page's markup, with the three marks below
 STYLE_FILE = "style.css"  # the page's look; its fonts are named as url("fonts/NAME.woff2")
 SCRIPT_FILE = "app.js"  # the page's script
+TEXTS_FILE = "texts.json"  # every text of the page, {key: [Hebrew, English]}, put into the data block
 FONTS_DIR = "fonts"  # the font files, with their licence texts
 STYLE_MARK = "<!--@STYLE-->"  # where the style goes, in the head
 DATA_MARK = "<!--@DATA-->"  # where the data goes, inside <script type="application/json" id="data">
@@ -58,6 +69,17 @@ DATA_BLOCK = re.compile(r'(<script type="application/json" id="data">)(.*?)(</sc
 RECORDING_FILE = "recording.json"  # one run, in out/<scenario>/<method>/ (BUILD_SPEC section 10)
 RUN_INFO_FILE = "run-info.json"  # names the runs of a demo, in their order
 TOUR_FILE = WEB_DIR / "tour.json"  # the tour of the video, when it is written
+OPENING_SCENARIO = "office_morning"  # the race the page opens on when it holds it: the scenario of look A
+CMP_MARK = "<!--@CMP-->"  # where the comparison's lines go, inside <ul id="cmp">
+OURS = "least_added_time"  # the pair's own method: drawn solid ("m1"); any other method outlined ("m0")
+VERDICT_KEY = "verdict_now"  # the text key of this page's verdict sentence, made here in both languages
+LANGUAGES = ("he", "en")  # the page's languages, in the order of its texts
+LRI = "\u2066"  # starts a left-to-right island inside Hebrew text (a number, a percent)
+PDI = "\u2069"  # ends it
+MINUS = "\u2212"  # the minus sign of a change
+PERCENT = 100.0  # a share written in percent
+CHECK = '<svg class="i ok" aria-hidden="true"><use href="#ok"/></svg>'  # beside the lower mean of a line
+NUMBER = re.compile(r"\d+(?:[.,]\d+)*")  # a number inside a Hebrew title, kept left to right
 
 # ---------------------------------------------------------------------------
 # PUBLIC
@@ -98,11 +120,19 @@ def make_page(
         "run_info": None if run_info is None else dict(run_info),
         "comparison": None if comparison is None else dict(comparison),
         "tour": steps,
+        "texts": json.loads(_read(TEXTS_FILE)),
+        "first": None,
         "scenarios": group_runs(recordings),
     }
+    if any(item["name"] == OPENING_SCENARIO for item in data["scenarios"]):
+        data["first"] = OPENING_SCENARIO
     if recorded:
         data["recorded"] = {"date": _today()}
-    html = _filled(_read(TEMPLATE_FILE), _style(), _read(SCRIPT_FILE), json_for_html(data))
+    table = comparison_html(data["comparison"], data["texts"])
+    template = _read(TEMPLATE_FILE)
+    if template.count(CMP_MARK) != 1:
+        raise PageError(f"web/{TEMPLATE_FILE} must hold {CMP_MARK} exactly once")
+    html = _filled(template.replace(CMP_MARK, table), _style(), _read(SCRIPT_FILE), json_for_html(data))
     if CHARSET_LINE not in html.encode("utf-8")[:CHARSET_BYTES].decode("utf-8", "ignore"):
         raise PageError(
             f"web/{TEMPLATE_FILE}: the charset line is not within the first {CHARSET_BYTES} bytes"
@@ -186,12 +216,76 @@ def group_runs(recordings: Iterable[Any]) -> list[dict[str, Any]]:
             if scenario["name"] == name:
                 found = scenario
         if found is None:
-            found = {"name": name, "title": dict(item["scenario"]["title"]), "runs": {}}
+            title = dict(item["scenario"]["title"])
+            found = {"name": name, "title": title, "lobby": lobby_floor(item["building"]), "runs": {}}
             scenarios.append(found)
         if method in found["runs"]:
             raise PageError(f'the scenario "{name}" with the method "{method}" was given twice')
         found["runs"][method] = item
     return scenarios
+
+
+def lobby_floor(building: Mapping[str, Any]) -> int:
+    """Returns the lobby floor of a recording's building by the simulator's own rule (generator.lobby_of):
+    its lobby_floor, else the lowest floor at or above 0, else the lowest floor.
+
+    building: the "building" block of a recording.json ({"name", "floors", "lobby_floor"}).
+    """
+    place = Building(str(building["name"]), tuple(building["floors"]), building["lobby_floor"], ())
+    return generator.lobby_of(place)
+
+
+def building_titles(path: Path = COMPARISON_SET) -> dict[str, dict[str, str]]:
+    """Returns the titles of the comparison set's buildings, {building: {"he": ..., "en": ...}}, so that the
+    page names "Office tower" where comparison.json says "ariel_tower".
+
+    path: the comparison set. A file that is missing or not of that shape gives {} (the page then shows
+    the building's own name from the table).
+    """
+    try:
+        definition = json.loads(Path(path).read_text(encoding="utf-8"))
+        return {str(item["building"]): dict(item["title"]) for item in definition["buildings"]}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+
+
+def comparison_html(table: Mapping[str, Any] | None, texts: dict[str, list[str]]) -> str:
+    """Returns the comparison's lines for <ul id="cmp">, made once here because the table does not change
+    while the page plays: per building (by its title) a head line with each method's bubble, then per
+    kind of traffic each method's mean total time over a bar, a check mark beside the lower mean, and the
+    best method's change against the other in percent. A missing mean is a dash.
+
+    table: the content of comparison.json, or None. texts: the page's texts, {key: [Hebrew, English]};
+    the keys this table needs are added to it: "b_" + building (its title from the comparison set, else
+    its name; the numbers of the Hebrew title kept left to right), "p_" + profile when the page has no
+    name for it, and VERDICT_KEY (the verdict sentence, naming the best method; "no comparison table"
+    when the table has no methods, rows or verdict).
+    Returns "" for no usable table.
+    """
+    if table is None or not table.get("methods") or not table.get("rows") or not table.get("verdict"):
+        texts[VERDICT_KEY] = texts["noCmp"]
+        return ""
+    methods = list(table["methods"])
+    verdict = table["verdict"]
+    best = verdict.get("best") if verdict.get("best") in methods else methods[-1]
+    numbers = (verdict.get("best_not_worse_on"), verdict.get("profiles"))
+    texts[VERDICT_KEY] = [
+        _filled_text(texts["verdict"][k], [texts.get("m_" + best, [best, best])[k], *numbers])
+        for k in range(2)
+    ]
+    titles = building_titles()
+    heads = "".join(f'<span><b class="bub mk n {_mark(m)}">{k + 1}</b></span>' for k, m in enumerate(methods))
+    lines: list[str] = []
+    for index, row in enumerate(table["rows"]):
+        building = str(row["building"])
+        if index == 0 or building != table["rows"][index - 1]["building"]:
+            names = [titles.get(building, {}).get(lang, building) for lang in LANGUAGES]
+            hebrew = NUMBER.sub(lambda found: LRI + found.group(0) + PDI, names[0])
+            texts["b_" + building] = [hebrew, names[1]]
+            lines.append(f'<li class="q"><span data-t="b_{_esc(building)}"></span>{heads}<span></span></li>')
+        texts.setdefault("p_" + str(row["profile"]), [str(row["profile"])] * 2)
+        lines.append(_comparison_line(row, methods, best))
+    return "".join(lines)
 
 
 def json_for_html(data: Any) -> str:
@@ -250,6 +344,48 @@ def _style() -> str:
             raise PageError(f"web/{STYLE_FILE} names the font {name}, which web/{FONTS_DIR}/ does not hold")
         encoded = base64.b64encode(path.read_bytes()).decode("ascii")
         text = text.replace(f'url("fonts/{name}")', f"url(data:font/woff2;base64,{encoded})")
+    return text
+
+
+def _comparison_line(row: Mapping[str, Any], methods: list[str], best: str) -> str:
+    """Returns one line of the comparison: the kind of traffic, each method's mean total time (one
+    decimal, a dash when missing) with a check mark on the lower mean and a bar (the longer mean of the
+    line fills it), then the best method's change against the other ("−37%"; "" without two means).
+    row: a row of comparison.json. methods: the table's methods. best: the best method.
+    """
+    means = [row["mean_total_s"].get(method) for method in methods]
+    known = [mean for mean in means if mean is not None]
+    top = max(known, default=0.0)
+    line = f'<li data-row><span data-t="p_{_esc(str(row["profile"]))}"></span>'
+    for method, mean in zip(methods, means, strict=True):
+        check = CHECK + " " if len(known) == len(methods) and mean == min(known) else ""
+        width = 0.0 if mean is None or top <= 0 else mean * PERCENT / top
+        shown = "\u2013" if mean is None else f"{mean:.1f}"
+        bar = f'<i class="bar {_mark(method)}" style="--w:{width:.1f}%"></i>'
+        line += f'<span><b class="n">{check}{shown}</b>{bar}</span>'
+    gain = ""
+    other = [method for method in methods if method != best]
+    if len(methods) == 2 and row["mean_total_s"].get(best) is not None and row["mean_total_s"].get(other[0]):
+        change = math.floor((row["mean_total_s"][best] / row["mean_total_s"][other[0]] - 1.0) * PERCENT + 0.5)
+        gain = (MINUS if change < 0 else "+") + f"{abs(change)}%"
+    return line + f'<span class="n gain">{gain}</span></li>'
+
+
+def _mark(method: str) -> str:
+    """Returns the class of a method's code: "m1" (solid) for the pair's own method, else "m0" (outlined)."""
+    return "m1" if method == OURS else "m0"
+
+
+def _esc(text: str) -> str:
+    """Returns text safe inside HTML, also inside a quoted attribute. text: a name from the data."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+
+
+def _filled_text(text: str, values: list[Any]) -> str:
+    """Returns a text of the page with each {} replaced by the next value as a left-to-right island, as the
+    page's script does. text: one language's text. values: what goes into the {} marks, in order."""
+    for value in values:
+        text = text.replace("{}", LRI + str(value) + PDI, 1)
     return text
 
 

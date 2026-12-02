@@ -2,8 +2,10 @@
    It only draws what the recordings say. The one rule of the elevator world it holds is the motion
    formula of BUILD_SPEC section 3, written in the same order of operations as sim/motion.py.
    In a browser it starts by itself and reads the page's data block (format 1, see sim/page.py).
-   In Node, require("web/app.js") returns the pure functions for the tests (tests/web/pure.js) and
-   nothing else happens. sim/page.py puts this file into the page; there is nothing to build. */
+   Its texts are in web/texts.json, which sim/page.py puts into the data block. In Node,
+   require("web/app.js") returns the pure functions and the (empty) TEXTS for the tests
+   (tests/web/pure.js fills TEXTS from web/texts.json) and nothing else happens.
+   sim/page.py puts this file into the page; there is nothing to build. */
 "use strict";
 
 // ---------------------------------------------------------------------------
@@ -12,11 +14,23 @@
 
 const DATA_FORMAT = 1;            // the only data block format this script reads (sim/page.py)
 const METHODS = ["nearest_elevator", "least_added_time"];  // the panels of the race, in this order
+const OURS = "least_added_time";  // the method whose recorded explanation "Why this elevator?" shows
 const TOO_EARLY = 5;              // the leader is named once both runs have this many passengers arrived
+const LEAD_SWITCH_S = 1.0;        // a new leader is named only once it is ahead by this many seconds
 const SHOWN_MARKS = 3;            // direction marks per waiting group before "+n" (panel must-fix)
 const NARROW_FROM = 5;            // from this many elevators on, the box shows the count only
-const START_SPEED = 10;           // simulated seconds per real second when the page opens
+const FLAT_PITCH_REM = 1.2;       // a floor lower than this (rem) also shows the count only
+const START_SPEED = 10;           // simulated seconds per real second when a race opens
+const SHORT_RUN_S = 120;          // a race shorter than this (seconds) opens at x1: at x10 it is over at once
+const MERGE_FROM = 10;            // from this speed on, the three door phases show as one word
+const DOOR_WORDS = ["opening", "open", "closing"];  // the phases merged into "stopped"
+const WORD_HOLD_MS = 500;         // a state word stays at least this long (real ms), so it can be read
 const MAX_FRAME_S = 0.25;         // the most real time one frame plays, seconds (after a hidden tab)
+const MS_PER_S = 1000;            // milliseconds per second
+const PERCENT = 100;              // a share written in percent
+const TENTHS = 10;                // "Why this elevator?" adds its times in tenths of a second
+const SUBPIXEL = 0.5;             // pixels a measured width may be off by rounding
+const SCRUB_SNAP_S = 1e-6;        // a scrubbed time this close to the end is the end, seconds
 const TICK_STEPS_S = [5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600];  // ruler label steps, s
 const MAX_TICKS = 8;              // at most this many labels on the ruler
 const MINOR_TICKS = 5;            // small ticks per labelled step
@@ -26,79 +40,20 @@ const LRI = "⁦";             // starts a left-to-right island inside Hebrew te
 const PDI = "⁩";             // ends it
 const NO_NUMBER = "–";            // a number that does not exist yet
 const LIST_ROWS = 30;             // rows the decision list keeps in the page, newest first (panel must-fix)
-const OURS = "least_added_time";  // the method whose recorded explanation "Why this elevator?" shows
-const ARROW = " → ";              // between the two floors of a request, inside a left-to-right island
 const MINUS = "−";                // the minus sign of a formula or a change
+const ARROW = ' <svg class="i to" aria-hidden="true"><use href="#to"/></svg> ';  // from one floor to the other
+const CHECK = '<svg class="i ok" aria-hidden="true"><use href="#ok"/></svg>';   // the better of two numbers
 const BETTER = [["mean_total", -1], ["arrived", 1], ["mean_wait", -1], ["max_wait", -1], ["left", -1]];  // +1: more is better
-const TEXTS = {                   // every text of the page: [Hebrew, English]
-  title: ["מעלית חכמה", "Smart elevator"],
-  scenario: ["תרחיש", "Scenario"],
-  allocator: ["המקצה: ", "Allocator: "],
-  k_c_standin: ["קוד ה-C, שנבנה במחשב הזה", "the C code, built on this PC"],
-  k_twin: ["התאום בפייתון", "the Python twin"],
-  k_tcp: ["מקצה שמאזין ברשת", "an allocator on the network"],
-  recorded: ["הרצה מוקלטת: נעשתה במחשב הבנייה בתאריך ", "A recorded run, made on the build machine on "],
-  noData: ["אין בדף הזה הקלטות של הרצות.", "This page holds no recorded runs."],
-  m_nearest_elevator: ["המעלית הקרובה", "Nearest elevator"],
-  s_nearest_elevator: ["השיטה הפשוטה", "the simple method"],
-  m_least_added_time: ["הכי פחות זמן נוסף", "Least added time"],
-  s_least_added_time: ["השיטה שלנו", "our method"],
-  meanTotal: ["זמן כולל ממוצע", "mean total time"],
-  s: ["שנ׳", "s"],
-  arrived: ["הגיעו ליעד", "arrived"],
-  meanWait: ["המתנה ממוצעת", "mean waiting"],
-  maxWait: ["המתנה הכי ארוכה", "longest waiting"],
-  left: ["נשארו בחוץ", "left behind"],
-  ahead: ["מובילה ב-{} שנ׳", "ahead by {} s"],
-  behind: ["מאחור ב-{} שנ׳", "behind by {} s"],
-  even: ["שוויון", "level"],
-  early: ["מוקדם מדי לדעת", "too early to tell"],
-  floors: ["{} קומות", "{} floors"],
-  lobby: ["לובי", "lobby"],
-  st_up: ["עולה", "up"],
-  st_down: ["יורדת", "down"],
-  st_opening: ["נפתחת", "opens"],
-  st_open: ["דלתות פתוחות", "doors open"],
-  st_closing: ["נסגרת", "closes"],
-  st_idle: ["פנויה", "idle"],
-  st_out: ["לא פעילה", "out of use"],
-  keyWait: ["ממתין, לעלות או לרדת", "waiting, up or down"],
-  keyTag: ["המעלית שהוקצתה לו", "the elevator it was given"],
-  keyLeft: ["נשאר בחוץ: המעלית הייתה מלאה", "left behind: the elevator was full"],
-  keySkip: ["קומה שהמעלית לא עוצרת בה", "a floor the elevator does not stop at"],
-  keyEl: ["מעלית {}, ובה {} נוסעים מתוך {}", "elevator {} with {} of {} riding"],
-  speed: ["מהירות", "speed"],
-  play: ["נגן", "play"],
-  pause: ["השהה", "pause"],
-  decisions: ["החלטות", "Decisions"],
-  newest: ["החדשה למעלה", "newest first"],
-  request: ["בקשה", "request"],
-  time: ["זמן", "time"],
-  fromTo: ["קומות", "floors"],
-  simple: ["פשוטה", "simple"],
-  ours: ["שלנו", "ours"],
-  p_waiting: ["ממתין", "waiting"],
-  p_left: ["נשאר בחוץ", "left behind"],
-  p_gone: ["ביקש שוב", "asked again"],
-  p_riding: ["בנסיעה", "riding"],
-  p_arrived: ["הגיע", "arrived"],
-  earlier: ["ועוד {} בקשות מוקדמות יותר", "and {} earlier requests"],
-  why: ["למה המעלית הזאת?", "Why this elevator?"],
-  whyHow: ["הזמן של הנוסע + הזמן שנוסף לאחרים = מחיר, שנ׳", "own time + time added to others = cost, s"],
-  chosen: ["נבחרה", "chosen"],
-  noRoom: ["אין מקום", "no room"],
-  noWhy: ["ההרצה הזאת לא שמרה את הסיבות.", "This run did not record the reasons."],
-  noReq: ["השיטה שלנו לא קיבלה את הבקשה הזאת.", "Our method never got this request."],
-  close: ["סגירה", "close"],
-  cmp: ["השוואה", "Comparison"],
-  cmpSub: ["זמן כולל ממוצע (ההרצה הגרועה), שנ׳", "mean total time (worst run), s"],
-  noCmp: ["בדף הזה אין טבלת השוואה.", "This page has no comparison table."],
-  verdict: ["השיטה שלנו מהירה לפחות כמו הפשוטה ב-{} מתוך {} סוגי עומס.",
-    "Our method is at least as fast as the simple one on {} of {} kinds of traffic."],
-  p_morning_up: ["עומס בוקר", "morning rush"],
-  p_lunch: ["הפסקת צהריים", "lunch break"],
-  p_afternoon_down: ["סוף יום העבודה", "end of the working day"],
-  p_mixed: ["תנועה מעורבת", "mixed traffic"],
+const TEXTS = {};                 // every text of the page, {key: [Hebrew, English]}: web/texts.json, filled at start
+
+// ---------------------------------------------------------------------------
+// STATE
+// ---------------------------------------------------------------------------
+
+const ui = {  // the page: language, data, the race on screen, the clock, the selection, the shown leader
+  lang: 0, data: null, pans: [], t: 0, end: 0, speed: START_SPEED, play: true, now: 0,
+  dirty: true, select: null, clockText: "", reqs: [], row: null, listHtml: null, lead: null,
+  follow: false, why: null,
 };
 
 // ---------------------------------------------------------------------------
@@ -182,9 +137,9 @@ function upperBound(list, t, timeOf = (item) => item) {
 // ---------------------------------------------------------------------------
 
 /** Readies one run for drawing and returns it: each passenger gets leftFrom (when they stood left
- *  behind: the closing start of the stop that released them, read from the stops), the run gets
- *  total (passengers, by first id) and times (every moment something changes for a passenger).
- *  run: the content of one recording.json; it is extended, not copied. */
+ *  behind: the closing start of the stop whose doors closed at their left_s, joined on elevator and
+ *  floor), the run gets total (passengers, by first id) and times (every moment something changes for
+ *  a passenger). run: the content of one recording.json; it is extended, not copied. */
 function prepare(run) {
   const closing = new Map();
   for (const stop of run.stops) {
@@ -194,8 +149,11 @@ function prepare(run) {
   run.times = [];
   for (const p of run.passengers) {
     firsts.add(p.first_id);
-    const key = p.elevator + "|" + p.src + "|" + p.left_s;
-    p.leftFrom = p.left_s === null ? null : closing.has(key) ? closing.get(key) : p.left_s;
+    p.leftFrom = null;
+    if (p.left_s !== null) {
+      const key = p.elevator + "|" + p.src + "|" + p.left_s;
+      p.leftFrom = closing.has(key) ? closing.get(key) : p.left_s;
+    }
     for (const time of [p.t_req, p.boarded_s, p.exited_s, p.pickup_s, p.dropoff_s, p.leftFrom, p.left_s]) {
       if (time !== null) {
         run.times.push(time);
@@ -215,7 +173,10 @@ function passengerState(p, t) {
     return "absent";
   }
   if (p.left_s !== null) {
-    return t >= p.left_s ? "gone" : t >= p.leftFrom ? "left" : "waiting";
+    if (t >= p.left_s) {
+      return "gone";
+    }
+    return t >= p.leftFrom ? "left" : "waiting";
   }
   if (p.boarded_s === null || t < p.boarded_s) {
     return "waiting";
@@ -243,7 +204,9 @@ function liveNumbers(run, t) {
       const wait = p.pickup_s - p.t_first;
       picked += 1;
       waitSum += wait;
-      maxWait = maxWait === null || wait > maxWait ? wait : maxWait;
+      if (maxWait === null || wait > maxWait) {
+        maxWait = wait;
+      }
     }
     if (p.leftFrom !== null && p.leftFrom <= t) {
       left.add(p.first_id);
@@ -269,14 +232,20 @@ function leaderOf(a, b) {
   return { lead: diff < 0 ? 0 : 1, by: by };
 }
 
+/** Returns the leader to show after a new count, so the stamp does not jump between the panels: the
+ *  leader shown so far stays named while it is ahead; a panel that takes the lead is named only once it
+ *  is ahead by LEAD_SWITCH_S, and until then the race shows as tied. Never names a panel that is behind.
+ *  shown: the lead shown so far (0, 1, -1 or null). now: what leaderOf gives now. */
+function holdLead(shown, now) {
+  if (now.lead === null || now.lead === shown || now.by >= LEAD_SWITCH_S) {
+    return now;
+  }
+  return { lead: -1, by: now.by };
+}
+
 // ---------------------------------------------------------------------------
 // HELPERS: texts
 // ---------------------------------------------------------------------------
-
-const ui = {  // the state of the page: language, data, the race on screen, the clock, the selection
-  lang: 0, data: null, pans: [], t: 0, end: 0, speed: START_SPEED, play: true, last: 0, dirty: true,
-  select: null, clockText: "", reqs: [], row: null, listHtml: null, tour: null, caption: null,
-};
 
 /** Returns a text in the page's language, each {} replaced by the next value as a left-to-right island;
  *  an unknown key (a method this page has no name for) is shown as it is. key: a key of TEXTS.
@@ -328,68 +297,62 @@ function setLang(lang) {
     const title = ui.data.scenarios[option.index].title || {};
     option.textContent = title[code] || title.en || option.value;
   }
-  const info = allocatorInfo();
-  const named = TEXTS["k_" + info.kind] === undefined ? info.kind : tr("k_" + info.kind);
-  $("alloc").textContent = tr("allocator") + (lang === 1 && info.why ? info.why : named);
-  $("alloc").title = info.why || "";
+  drawAllocator();
   $("rec").hidden = !ui.data.recorded;
   $("rec").textContent = ui.data.recorded ? tr("recorded") + LRI + ui.data.recorded.date + PDI : "";
   for (const pan of ui.pans) {
-    pan.dim.textContent = tr("floors", pan.floors.length);
-    pan.idx = -1;
-    pan.els.forEach((e) => (e.word = null));
+    resetPanel(pan);
   }
   setPlay(ui.play);
-  ui.dirty = true;
   drawWhy();
-  drawCmp();
-  drawCaption();
 }
 
-/** Returns which allocator answered: { kind, why }, from the run info, else from the first recording. */
-function allocatorInfo() {
-  if (ui.data.run_info && ui.data.run_info.allocator) {
-    return ui.data.run_info.allocator;
-  }
-  const runs = ui.data.scenarios[0].runs;
-  return runs[Object.keys(runs)[0]].allocator;
+/** Writes which allocator answered: the run info's (in English with its own sentence why), else the one
+ *  this race's first run names. A kind with no name of its own is "another allocator". */
+function drawAllocator() {
+  const info = (ui.data.run_info && ui.data.run_info.allocator) || ui.pans[0].run.allocator;
+  const named = tr(TEXTS["k_" + info.kind] ? "k_" + info.kind : "k_other");
+  $("alloc").textContent = tr("allocator") + (ui.lang === 1 && info.why ? info.why : named);
+  $("alloc").title = info.why || info.kind;
 }
 
 // ---------------------------------------------------------------------------
 // HELPERS: building the race (once per scenario)
 // ---------------------------------------------------------------------------
 
-/** Draws the race of one scenario: a panel per method, the ruler, the clock at 0.
- *  name: the scenario's name; an unknown name takes the first scenario. */
+/** Draws the race of one scenario: a panel per method, the ruler, the clock at 0 (at x1 for a short
+ *  race). name: the scenario's name; an unknown name takes the first scenario. */
 function pickScenario(name) {
   const scenario = ui.data.scenarios.find((item) => item.name === name) || ui.data.scenarios[0];
   $("pick").value = scenario.name;
   ui.pans.forEach((pan) => pan.root.remove());
   const others = Object.keys(scenario.runs).filter((m) => !METHODS.includes(m));
   const methods = METHODS.filter((m) => scenario.runs[m] !== undefined).concat(others);
-  ui.pans = methods.map((m, index) => buildPanel(scenario.runs[m], index));
+  ui.pans = methods.map((m, index) => buildPanel(scenario, scenario.runs[m], index));
   ui.reqs = requestRows();
-  ui.row = null;
-  ui.select = null;
+  select(null);
+  ui.lead = null;
   $("race").style.setProperty("--pans", ui.pans.length);
   ui.end = Math.max(...ui.pans.map((pan) => pan.run.end_time_s));
   ui.t = 0;
   $("scrub").max = ui.end;
   $("end").textContent = "/ " + clock(ui.end);
   buildRuler();
+  setSpeed(ui.end < SHORT_RUN_S ? 1 : START_SPEED);
   setLang(ui.lang);
+  measure();
 }
 
-/** Returns one panel, drawn into the race: header, building, numbers. run: a recording.json content.
- *  index: its place, 0 first. */
-function buildPanel(run, index) {
+/** Returns one panel, drawn into the race: header, building, numbers. scenario: its scenario (for the
+ *  lobby, resolved by sim/page.py). run: a recording.json content. index: its place, 0 first. */
+function buildPanel(scenario, run, index) {
   if (run.total === undefined) {
     prepare(run);
   }
   const root = $("pan-t").content.firstElementChild.cloneNode(true);
   const floors = run.building.floors;
   const pan = { run: run, root: root, floors: floors, low: floors[0], idx: -1, rows: [], html: [], els: [] };
-  pan.dim = root.querySelector(".dim span");
+  root.querySelector(".dim span").dataset.v = floors.length;
   root.style.setProperty("--n", floors.length);
   root.style.setProperty("--e", run.elevators.length);
   root.classList.toggle("narrow", run.elevators.length >= NARROW_FROM);
@@ -397,14 +360,17 @@ function buildPanel(run, index) {
   root.querySelector(".mk").classList.add("m" + METHODS.indexOf(run.method));
   root.querySelector(".mname").dataset.t = "m_" + run.method;
   root.querySelector(".msub").dataset.t = "s_" + run.method;
-  const lobby = lobbyOf(run.building);
   for (let f = floors.length - 1; f >= 0; f--) {
-    const label = floors[f] === lobby ? ' class="lobby"' : floors[f] < lobby ? ' class="under"' : "";
-    const word = floors[f] === lobby ? '<span data-t="lobby"></span>' : "";
-    const html = "<span" + label + '><span class="n">' + floors[f] + "</span>" + word + "</span>";
-    root.querySelector(".lvl").insertAdjacentHTML("beforeend", html);
+    let label = "<span>";
+    if (floors[f] === scenario.lobby) {
+      label = '<span class="lobby"><span data-t="lobby"></span>';
+    } else if (floors[f] < scenario.lobby) {
+      label = '<span class="under">';
+    }
+    root.querySelector(".lvl").insertAdjacentHTML("beforeend", label + '<span class="n">' + floors[f] + "</span></span>");
     pan.rows[f] = document.createElement("div");
     pan.rows[f].className = "row";
+    pan.rows[f].dataset.floor = floors[f];
     root.querySelector(".land").append(pan.rows[f]);
   }
   for (const el of run.elevators) {
@@ -414,21 +380,10 @@ function buildPanel(run, index) {
   return pan;
 }
 
-/** Returns the lobby floor of a building: lobby_floor, else the lowest floor at or above 0, else the
- *  lowest floor (the same reading as scenarios/README.md). building: the recording's building. */
-function lobbyOf(building) {
-  if (building.lobby_floor !== null && building.lobby_floor !== undefined) {
-    return building.lobby_floor;
-  }
-  const above = building.floors.filter((f) => f >= 0);
-  return above.length > 0 ? above[0] : building.floors[0];
-}
-
-/** Returns one elevator's shaft, drawn into the core: bubble, the floors it skips, its box, its state.
- *  pan: the panel. el: the elevator record. core: the core element. */
+/** Returns one elevator's shaft, drawn into the core: bubble, the floors it skips, its box, its state. pan: the panel. el: the elevator record. core: the core element. */
 function buildShaft(pan, el, core) {
   const root = $("shaft-t").content.firstElementChild.cloneNode(true);
-  const e = { info: el, track: pan.run.tracks[el.id], root: root, y: null, o: null, word: null, count: null };
+  const e = { info: el, track: pan.run.tracks[el.id], root: root, y: null, o: null, count: null };
   e.box = root.querySelector(".el");
   e.st = root.querySelector(".st");
   e.cnt = root.querySelector(".cnt");
@@ -438,7 +393,7 @@ function buildShaft(pan, el, core) {
   root.classList.toggle("out", !el.in_service);
   pan.floors.forEach((floor, f) => {
     if (!el.floors.includes(floor)) {
-      const bottom = (f * 100 / pan.floors.length) + "%";
+      const bottom = (f * PERCENT / pan.floors.length) + "%";
       root.insertAdjacentHTML("afterbegin", '<i class="skip" style="bottom:' + bottom + '"></i>');
     }
   });
@@ -452,10 +407,37 @@ function buildRuler() {
   const step = TICK_STEPS_S.find((s) => ui.end / s <= MAX_TICKS) || TICK_STEPS_S[TICK_STEPS_S.length - 1];
   let html = "";
   for (let at = 0; at <= ui.end * LAST_LABEL; at += step) {
-    html += '<span style="left:' + (at * 100 / ui.end) + '%">' + clock(at) + "</span>";
+    html += '<span style="left:' + (at * PERCENT / ui.end) + '%">' + clock(at) + "</span>";
   }
   $("ruler").innerHTML = html;
-  $("ruler").style.setProperty("--minor", (step / MINOR_TICKS) * 100 / ui.end + "%");
+  $("ruler").style.setProperty("--minor", (step / MINOR_TICKS) * PERCENT / ui.end + "%");
+}
+
+/** Measures what the drawing needs from the screen, once per race and after a resize: each landing's
+ *  free width and the gap between its groups (to fit the waiting groups), and the floor height (a flat
+ *  floor shows the rider count only, panel must-fix). */
+function measure() {
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  for (const pan of ui.pans) {
+    const row = pan.rows[0];
+    const style = getComputedStyle(row);
+    pan.room = row.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    pan.gap = parseFloat(style.columnGap);
+    pan.root.classList.toggle("flat", row.clientHeight < FLAT_PITCH_REM * rem);
+    resetPanel(pan);
+  }
+}
+
+/** Makes a panel draw everything again on the next frame: passengers, numbers and state words.
+ *  pan: the panel. */
+function resetPanel(pan) {
+  pan.idx = -1;
+  pan.html = [];
+  for (const e of pan.els) {
+    e.word = null;
+    e.wordAt = -Infinity;
+  }
+  ui.dirty = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -464,11 +446,8 @@ function buildRuler() {
 
 /** Plays one frame: moves the clock when playing, then draws what changed. now: rAF time, ms. */
 function frame(now) {
-  if (ui.tour !== null) {
-    playTour(now);
-  }
-  const step = Math.min((now - ui.last) / 1000, MAX_FRAME_S);
-  ui.last = now;
+  const step = Math.min((now - ui.now) / MS_PER_S, MAX_FRAME_S);
+  ui.now = now;
   if (ui.play) {
     ui.t = Math.min(ui.t + step * ui.speed, ui.end);
     ui.dirty = true;
@@ -508,11 +487,12 @@ function draw() {
   $("fill").style.transform = "scaleX(" + (ui.end > 0 ? ui.t / ui.end : 0) + ")";
 }
 
-/** Moves one elevator's box (a transform of one floor-high box), opens its doors, names its state.
+/** Moves one elevator's box (a transform of one floor-high box) and opens its doors; when its piece
+ *  changes, sets the box's look (moving, standing, idle, out of service).
  *  pan: the panel. e: the elevator's drawing. */
 function drawElevator(pan, e) {
   const at = positionAt(e.track, e.info, ui.t);
-  const y = (at.x - pan.low) * -100;  // in % of the box, which is one floor high
+  const y = (at.x - pan.low) * -PERCENT;  // in % of the box, which is one floor high
   if (y !== e.y) {
     e.y = y;
     e.box.style.transform = "translateY(" + y + "%)";
@@ -526,17 +506,43 @@ function drawElevator(pan, e) {
     e.o = doors;
     e.box.style.setProperty("--o", doors.toFixed(3));
   }
-  let word = at.kind;
-  if (!e.info.in_service) {
-    word = "out";
-  } else if (at.kind === "move") {
-    word = at.seg.target > at.seg.x0 ? "up" : "down";
+  const word = wordOf(e.info, at);
+  if (at.seg !== e.seg || at.kind !== e.kind) {
+    e.seg = at.seg;
+    e.kind = at.kind;
+    e.box.className = "el " + ({ out: "out", idle: "idle", up: "go", down: "go" }[word] || "stop");
   }
-  if (word !== e.word) {
-    e.word = word;
-    e.st.textContent = tr("st_" + word);
-    e.box.className = "el " + (word === "out" || word === "idle" ? word : at.kind === "move" ? "go" : "stop");
+  drawWord(e, word);
+}
+
+/** Returns the state word of an elevator: out, idle, up, down, or its door phase (one word, "stop",
+ *  from MERGE_FROM on, so the words do not flicker). el: its record. at: what positionAt gave. */
+function wordOf(el, at) {
+  if (!el.in_service) {
+    return "out";
   }
+  if (at.kind === "move") {
+    return at.seg.target > at.seg.x0 ? "up" : "down";
+  }
+  if (ui.speed >= MERGE_FROM && DOOR_WORDS.includes(at.kind)) {
+    return "stop";
+  }
+  return at.kind;
+}
+
+/** Writes an elevator's state word under its shaft, but only once the word on screen has stood for
+ *  WORD_HOLD_MS of real time; until then the page keeps drawing. e: the elevator's drawing. word: it. */
+function drawWord(e, word) {
+  if (word === e.word) {
+    return;
+  }
+  if (ui.now - e.wordAt < WORD_HOLD_MS) {
+    ui.dirty = true;
+    return;
+  }
+  e.word = word;
+  e.wordAt = ui.now;
+  e.st.textContent = tr("st_" + word);
 }
 
 /** Redraws what passengers change in one panel: the waiting marks of each floor, the riders of each
@@ -560,103 +566,183 @@ function refresh(pan) {
       riders[index.get(p.elevator)] += 1;
     }
   }
-  floors.forEach((floor, f) => {
-    const html = landingHtml(pan, floor);
-    if (html !== pan.html[f]) {
-      pan.html[f] = html;
-      pan.rows[f].innerHTML = html;
-    }
-  });
-  pan.els.forEach((e, i) => drawRiders(pan, e, riders[i], chosen === i));
+  drawLanding(pan, floors);
+  pan.els.forEach((e, i) => drawRiders(e, riders[i], chosen === i));
   pan.numbers = liveNumbers(pan.run, ui.t);
 }
 
-/** Returns the marks of one floor: per elevator a group (its tag, at most SHOWN_MARKS direction marks,
- *  then "+n"), then the passengers left behind. They are written backwards: the row lays them out from
- *  the shafts outward, so a crowded floor hides the groups farthest from the shafts, never the
- *  left-behind mark. pan: the panel. floor: { groups, left } of that floor. */
-function landingHtml(pan, floor) {
-  let html = "";
-  if (floor.left.length > 0) {
-    html += '<span class="grp lb">' + marksHtml(floor.left, true) + "</span>";
-  }
-  for (let i = floor.groups.length - 1; i >= 0; i--) {
-    const group = floor.groups[i].sort((a, b) => (b.first_id === ui.select) - (a.first_id === ui.select));
-    if (group.length > 0) {
-      const mine = group[0].first_id === ui.select ? " sel" : "";
-      html += '<span class="grp' + mine + '"><b class="tag n">' + esc(pan.els[i].info.id) + "</b>";
-      html += marksHtml(group, false) + "</span>";
+/** Writes the waiting marks of every floor whose passengers changed. A floor shows its full groups when
+ *  they fit its row; else compact chips (the elevator and a count); else the chips that fit, one "+n"
+ *  chip for the passengers of the rest, and the left-behind chip: no group ever goes without a trace
+ *  (panel must-fix). All rows are written, then measured together, so the page is laid out at most
+ *  twice. pan: the panel. floors: { groups, left } per floor. */
+function drawLanding(pan, floors) {
+  const changed = [];
+  floors.forEach((floor, f) => {
+    const html = landingHtml(pan, floor, false, Infinity);
+    if (html !== pan.html[f]) {
+      pan.html[f] = html;
+      pan.rows[f].innerHTML = html;
+      changed.push(f);
     }
+  });
+  const tight = changed.filter((f) => widthOf(pan, [...pan.rows[f].children]) > pan.room + SUBPIXEL);
+  for (const f of tight) {
+    pan.rows[f].innerHTML = landingHtml(pan, floors[f], true, Infinity);
+  }
+  const cut = tight.filter((f) => widthOf(pan, [...pan.rows[f].children]) > pan.room + SUBPIXEL);
+  const keep = cut.map((f) => chipsThatFit(pan, pan.rows[f]));
+  cut.forEach((f, k) => {
+    pan.rows[f].innerHTML = landingHtml(pan, floors[f], true, keep[k]);
+  });
+}
+
+/** Returns the width a row of chips takes with its gaps, px. pan: the panel. chips: elements. */
+function widthOf(pan, chips) {
+  let width = 0;
+  for (const chip of chips) {
+    width += chip.getBoundingClientRect().width + pan.gap;
+  }
+  return width - pan.gap;
+}
+
+/** Returns how many compact group chips of a row fit beside a "+n" chip (taken as wide as the next
+ *  chip) and the left-behind chip. pan: the panel. row: the row, drawn with compact chips. */
+function chipsThatFit(pan, row) {
+  const chips = [...row.querySelectorAll(".grp:not(.lb)")];
+  const left = [...row.querySelectorAll(".lb")];
+  let keep = chips.length - 1;
+  while (keep > 0 && widthOf(pan, chips.slice(0, keep + 1).concat(left)) > pan.room + SUBPIXEL) {
+    keep -= 1;
+  }
+  return keep;
+}
+
+/** Returns the marks of one floor: per elevator a group (its tag, then marks), in the order of the
+ *  shafts, the selected request's group first; "+n" for the passengers of the groups past keep; then
+ *  the passengers left behind. The row lays them out from the shafts outward.
+ *  pan: the panel. floor: { groups, left }. compact: tags with counts, no marks. keep: groups shown. */
+function landingHtml(pan, floor, compact, keep) {
+  const groups = [];
+  floor.groups.forEach((ps, i) => {
+    if (ps.length > 0) {
+      groups.push({ id: pan.els[i].info.id, ps: ps });
+    }
+  });
+  const mine = groups.findIndex((group) => group.ps.some((p) => p.first_id === ui.select));
+  if (mine > 0) {
+    groups.unshift(groups.splice(mine, 1)[0]);
+  }
+  let html = "";
+  let rest = 0;
+  groups.forEach((group, k) => {
+    if (k < keep) {
+      const sel = k === 0 && mine >= 0 ? " sel" : "";
+      html += '<span class="grp' + sel + '"><b class="tag n">' + esc(group.id) + "</b>";
+      html += marksHtml(group.ps, false, compact) + "</span>";
+    } else {
+      rest += group.ps.length;
+    }
+  });
+  if (rest > 0) {
+    html += '<span class="grp rest n">+' + rest + "</span>";
+  }
+  if (floor.left.length > 0) {
+    html += '<span class="grp lb">' + marksHtml(floor.left, true, compact) + "</span>";
   }
   return html;
 }
 
-/** Returns at most SHOWN_MARKS marks of passengers and "+n" for the rest. group: passenger records.
- *  left: true draws them as left behind, false by the direction they want to go. */
-function marksHtml(group, left) {
+/** Returns the marks of a group: the selected passenger first, at most SHOWN_MARKS marks and "+n";
+ *  compact: only the count (with one mark for the left behind). ps: passenger records. left: true draws
+ *  the left-behind mark, false the direction each wants to go. compact: as above. */
+function marksHtml(ps, left, compact) {
+  const ordered = ps.filter((p) => p.first_id === ui.select).concat(ps.filter((p) => p.first_id !== ui.select));
+  let shown = SHOWN_MARKS;
+  if (compact) {
+    shown = left ? 1 : 0;
+  }
   let html = "";
-  for (const p of group.slice(0, SHOWN_MARKS)) {
-    const symbol = left ? "lb" : p.dst > p.src ? "up" : "dn";
+  for (const p of ordered.slice(0, shown)) {
+    let symbol = "lb";
+    if (!left) {
+      symbol = p.dst > p.src ? "up" : "dn";
+    }
     const mine = p.first_id === ui.select ? " sel" : "";
     html += '<svg class="p ' + symbol + mine + '" aria-hidden="true"><use href="#' + symbol + '"/></svg>';
   }
-  if (group.length > SHOWN_MARKS) {
-    html += '<span class="more n">+' + (group.length - SHOWN_MARKS) + "</span>";
+  if (compact) {
+    html += '<span class="tally n">' + ps.length + "</span>";
+  } else if (ps.length > SHOWN_MARKS) {
+    html += '<span class="more n">+' + (ps.length - SHOWN_MARKS) + "</span>";
   }
   return html;
 }
 
-/** Writes one elevator's riders ("9/13" when the shaft is wide, else "9") and its load bar.
- *  pan: the panel. e: the elevator's drawing. count: riders. chosen: it carries the selected request. */
-function drawRiders(pan, e, count, chosen) {
+/** Writes one elevator's riders ("9/13"; the style keeps "9" alone on a narrow shaft or a flat floor)
+ *  and its load bar. e: the elevator's drawing. count: riders. chosen: it carries the selected request. */
+function drawRiders(e, count, chosen) {
   if (count !== e.count) {
     e.count = count;
-    const narrow = pan.els.length >= NARROW_FROM;
-    e.cnt.innerHTML = count + (narrow ? "" : "<small>/" + e.info.max_persons + "</small>");
+    e.cnt.innerHTML = count + "<small>/" + e.info.max_persons + "</small>";
     e.load.style.setProperty("--r", count / e.info.max_persons);
   }
   e.root.classList.toggle("sel", chosen);
 }
 
-/** Writes both panels' numbers, a check mark beside the better of each pair (the mean total time only
- *  once a leader can be named), and the leader's stamp with a quiet note on the other panel. */
+/** Writes both panels' numbers (a missing one as a quiet dash with no unit), a check mark beside the
+ *  better of each pair (the mean total time only once a leader can be named), and the leader's stamp
+ *  with a quiet note on the other panel. */
 function drawNumbers() {
   for (const pan of ui.pans) {
     const n = pan.numbers;
     pan.shown = { mean_total: seconds(n.mean_total), mean_wait: seconds(n.mean_wait), max_wait: seconds(n.max_wait) };
     Object.assign(pan.shown, { arrived: String(n.arrived), left: String(n.left) });
-    for (const box of pan.root.querySelectorAll("[data-v]")) {
-      box.querySelector("span").textContent = pan.shown[box.dataset.v];
+    for (const box of pan.root.querySelectorAll(".v")) {
+      box.querySelector(".val").textContent = pan.shown[box.dataset.v];
+      box.classList.toggle("none", pan.shown[box.dataset.v] === NO_NUMBER);
     }
-    pan.root.querySelector(".of").textContent = "/ " + n.total;
+    pan.root.querySelector(".of").textContent = " / " + n.total;
   }
   const two = ui.pans.length === 2;
-  const lead = two ? leaderOf(ui.pans[0].numbers, ui.pans[1].numbers) : { lead: null, by: null };
+  let lead = { lead: null, by: null };
+  if (two) {
+    lead = holdLead(ui.lead, leaderOf(ui.pans[0].numbers, ui.pans[1].numbers));
+  }
+  ui.lead = lead.lead;
   for (const [key, sign] of BETTER) {
     let best = null;
     const known = two && (key !== "mean_total" || lead.lead !== null);
     if (known && ui.pans[0].shown[key] !== NO_NUMBER && ui.pans[1].shown[key] !== NO_NUMBER) {
       const diff = (Number(ui.pans[1].shown[key]) - Number(ui.pans[0].shown[key])) * sign;
-      best = diff > 0 ? 1 : diff < 0 ? 0 : null;
+      if (diff > 0) {
+        best = 1;
+      } else if (diff < 0) {
+        best = 0;
+      }
     }
     ui.pans.forEach((pan, i) => pan.root.querySelector("[data-v=" + key + "]").classList.toggle("best", best === i));
   }
-  ui.pans.forEach((pan, i) => {
-    const stamp = pan.root.querySelector(".stamp");
-    let text = two ? tr("early") : "";
-    if (lead.lead === -1) {
-      text = tr("even");
-    } else if (lead.lead !== null) {
-      text = tr(lead.lead === i ? "ahead" : "behind", lead.by.toFixed(1));
-    }
-    stamp.textContent = text;
-    stamp.className = "stamp" + (lead.lead === i ? " lead hand" : "");
-    pan.root.classList.toggle("lead", lead.lead === i);
-  });
+  ui.pans.forEach((pan, i) => drawStamp(pan, i, two, lead));
+}
+
+/** Writes one panel's stamp: "ahead by" on the leader, "behind by" on the other, else tied or too
+ *  early. pan: the panel. i: its place. two: the race has two panels. lead: what holdLead gave. */
+function drawStamp(pan, i, two, lead) {
+  const stamp = pan.root.querySelector(".stamp");
+  let text = two ? tr("early") : "";
+  if (lead.lead === -1) {
+    text = tr("even");
+  } else if (lead.lead !== null) {
+    text = tr(lead.lead === i ? "ahead" : "behind", lead.by.toFixed(1));
+  }
+  stamp.textContent = text;
+  stamp.className = "stamp q" + (lead.lead === i ? " lead hand" : "");
+  pan.root.classList.toggle("lead", lead.lead === i);
 }
 
 // ---------------------------------------------------------------------------
-// HELPERS: the side column (decision list, "Why this elevator?", comparison) and the tour
+// HELPERS: the side column (decision list and "Why this elevator?"; sim/page.py writes the comparison)
 // ---------------------------------------------------------------------------
 
 /** Returns the rows of the decision list, oldest first: one per request (an id at its time) of any run,
@@ -676,19 +762,40 @@ function requestRows() {
 }
 
 /** Writes the decision list at the clock's time: the newest LIST_ROWS requests, then how many earlier
- *  ones it leaves out. The page is touched only when the list changed. */
+ *  ones it leaves out; "Why this elevator?" goes under the selected row. The page is touched only when
+ *  the list changed. */
 function drawList() {
   const count = upperBound(ui.reqs, ui.t, (row) => row.t);
+  const oldest = Math.max(0, count - LIST_ROWS);
   let html = "";
-  for (let k = count - 1; k >= Math.max(0, count - LIST_ROWS); k--) {
+  for (let k = count - 1; k >= oldest; k--) {
     html += rowHtml(ui.reqs[k], k);
   }
-  if (count > LIST_ROWS) {
-    html += '<p class="q end">' + tr("earlier", count - LIST_ROWS) + "</p>";
+  if (oldest > 0) {
+    html += '<p class="q end">' + tr("earlier", oldest) + "</p>";
   }
   if (html !== ui.listHtml) {
     ui.listHtml = html;
     $("list").innerHTML = html;
+    placeWhy();
+  }
+}
+
+/** Puts "Why this elevator?" right under the selected row, hidden while that row is not in the list
+ *  (its request has not been made yet); the first time it shows, the list scrolls to show both. */
+function placeWhy() {
+  const list = $("list");
+  const row = list.querySelector(".dr.on");
+  ui.why.hidden = row === null;
+  if (row === null) {
+    list.append(ui.why);
+    return;
+  }
+  row.after(ui.why);
+  if (ui.follow) {
+    ui.follow = false;
+    const bottom = ui.why.offsetTop + ui.why.offsetHeight;
+    list.scrollTop = Math.min(Math.max(list.scrollTop, bottom - list.clientHeight), row.offsetTop);
   }
 }
 
@@ -697,9 +804,9 @@ function drawList() {
  *  row: a row of ui.reqs. k: its place there. */
 function rowHtml(row, k) {
   const p = row.recs.find((rec) => rec !== null);
-  let html = '<button type="button" class="dr' + (k === ui.row ? " on" : "") + '" data-k="' + k + '" data-id="';
-  html += esc(row.id) + '"><span class="n">' + esc(row.id) + '</span><span class="n">' + clock(row.t);
-  html += '</span><span class="n">' + p.src + ARROW + p.dst + "</span>";
+  let html = '<button type="button" class="dr' + (k === ui.row ? " on" : "") + '" data-k="' + k + '"';
+  html += ' data-id="' + esc(row.id) + '"><span class="n">' + esc(row.id) + '</span><span class="n">';
+  html += clock(row.t) + '</span><span class="n">' + p.src + ARROW + p.dst + "</span>";
   row.recs.forEach((rec, i) => {
     let cell = NO_NUMBER;
     if (rec !== null) {
@@ -711,140 +818,77 @@ function rowHtml(row, k) {
   return html + "</button>";
 }
 
-/** Returns the place in ui.reqs of the first request with an id, or null. id: a request id, or null. */
-function rowOf(id) {
-  const k = ui.reqs.findIndex((row) => row.id === id);
-  return k < 0 ? null : k;
-}
-
 /** Selects a row of the decision list: its passenger and the elevator each method gave it light up in
- *  both panels, and "Why this elevator?" opens. k: the row's place in ui.reqs, or null to clear. */
+ *  both panels, and "Why this elevator?" opens under it. k: the row's place in ui.reqs, or null. */
 function select(k) {
   ui.row = k;
-  ui.select = k === null ? null : ui.reqs[k].recs.find((rec) => rec !== null).first_id;
-  ui.pans.forEach((pan) => (pan.idx = -1));
-  ui.dirty = true;
+  ui.select = null;
+  if (k !== null) {
+    ui.select = ui.reqs[k].recs.find((rec) => rec !== null).first_id;
+  }
+  ui.follow = k !== null;
+  ui.pans.forEach(resetPanel);
   drawWhy();
 }
 
-/** Writes "Why this elevator?" for the selected row from our method's recorded explanation (hidden with
- *  no row selected); a run that kept no explanation says so in one line. */
+/** Writes "Why this elevator?" for the selected row from our method's recorded explanation; a run that
+ *  kept no explanation, or never got the request, says so in one line. */
 function drawWhy() {
-  $("why").hidden = ui.row === null;
   if (ui.row === null) {
     return;
   }
   const row = ui.reqs[ui.row];
   const at = ui.pans.findIndex((pan) => pan.run.method === OURS);
   const p = row.recs[at < 0 ? ui.pans.length - 1 : at];
-  $("why-id").textContent = row.id;
+  ui.why.querySelector("#why-id").textContent = row.id;
   let html = '<li class="q">' + tr(p === null ? "noReq" : "noWhy") + "</li>";
   if (p !== null && p.explain) {
     html = whyLines(p.explain);
   }
-  $("why-list").innerHTML = html;
+  ui.why.querySelector("#why-list").innerHTML = html;
 }
 
-/** Returns one line per candidate of an explanation: own time + time added to others = cost; the chosen
- *  one marked; "no room" where the recording says so.
+/** Returns one line per candidate of an explanation: the elevator, own time + time added to others =
+ *  cost, a bar of the two parts (solid: own, hatched: added; the longest line fills its bar), and a
+ *  check mark on the chosen one; "no room" where the recording says so.
  *  explain: { chosen, candidates: [{ elevator_id, has_room, own_s, added_s, cost_s }] }. */
 function whyLines(explain) {
+  let top = Number.MIN_VALUE;  // never 0: a list of zero costs draws no bars
+  for (const c of explain.candidates) {
+    if (c.has_room && c.cost_s !== null) {
+      top = Math.max(top, c.own_s + Math.max(c.added_s, 0));
+    }
+  }
   let html = "";
   for (const c of explain.candidates) {
     const on = c.elevator_id === explain.chosen;
     html += "<li" + (on ? ' class="on"' : "") + '><b class="n">' + esc(c.elevator_id) + "</b>";
     if (!c.has_room || c.cost_s === null) {
-      html += '<span class="q">' + (c.has_room ? NO_NUMBER : tr("noRoom")) + "</span>";
+      html += '<span class="q wide">' + (c.has_room ? NO_NUMBER : tr("noRoom")) + "</span>";
     } else {
-      const sign = c.added_s < 0 ? " " + MINUS + " " : " + ";
-      html += '<span class="n f">' + c.own_s.toFixed(1) + sign + Math.abs(c.added_s).toFixed(1) + " = ";
-      html += c.cost_s.toFixed(1) + "</span>";
+      html += whyFormula(c);
+      html += '<span class="wb"><i style="--w:' + (c.own_s * PERCENT / top).toFixed(1) + '%"></i>';
+      html += '<i class="h" style="--w:' + (Math.max(c.added_s, 0) * PERCENT / top).toFixed(1) + '%"></i></span>';
     }
-    html += "<span>" + (on ? '<svg class="i" aria-hidden="true"><use href="#ok"/></svg> ' + tr("chosen") : "");
-    html += "</span></li>";
+    html += (on ? CHECK : "<span></span>") + "</li>";
   }
   return html;
 }
 
-/** Writes the comparison from the page's table (out/comparison.json): per building and kind of traffic,
- *  each method's mean total time with a bar and its worst run, then the verdict sentence. */
-function drawCmp() {
-  const table = ui.data.comparison;
-  if (!table || !Array.isArray(table.rows) || table.rows.length === 0) {
-    $("cmp").innerHTML = '<li class="q none">' + tr("noCmp") + "</li>";
-    return;
+/** Returns "own + added = cost" in tenths of a second. The cost is written as the sum of the two terms
+ *  as they are shown, so every line adds up; it differs from the recorded cost by less than 0.1 s.
+ *  c: one candidate of the explanation. */
+function whyFormula(c) {
+  const own = Math.round(c.own_s * TENTHS);
+  const added = Math.round(c.added_s * TENTHS);
+  let sign = " + ";
+  if (added < 0) {
+    sign = " " + MINUS + " ";
   }
-  let html = "";
-  const heads = table.methods.map((m, k) => '<span><b class="bub mk n m' + k + '">' + (k + 1) + "</b></span>");
-  table.rows.forEach((row, i) => {
-    if (i === 0 || row.building !== table.rows[i - 1].building) {
-      html += '<li class="q"><span class="n">' + esc(row.building) + "</span>" + heads.join("") + "</li>";
-    }
-    html += cmpRow(row, table.methods);
-  });
-  $("cmp").innerHTML = html;
-  $("verdict").textContent = tr("verdict", table.verdict.best_not_worse_on, table.verdict.profiles);
+  const sum = (own + added) / TENTHS;
+  const text = (own / TENTHS).toFixed(1) + sign + (Math.abs(added) / TENTHS).toFixed(1) + " = " + sum.toFixed(1);
+  return '<span class="n f">' + text + "</span>";
 }
-
-/** Returns one line of the comparison: the kind of traffic, then per method its mean total time and its
- *  worst run (a missing number is a dash) over a bar; the longer mean of the line fills its bar.
- *  row: a row of comparison.json. methods: the table's methods, the simple one first. */
-function cmpRow(row, methods) {
-  const top = Math.max(...methods.map((m) => row.mean_total_s[m] || 0));
-  let html = "<li data-row><span>" + (TEXTS["p_" + row.profile] ? tr("p_" + row.profile) : esc(row.profile));
-  html += "</span>";
-  methods.forEach((m, i) => {
-    const mean = row.mean_total_s[m] ?? null;
-    html += '<span><b class="n">' + seconds(mean) + '</b> <small class="n">(';
-    html += seconds((row.worst_mean_total_s || {})[m] ?? null) + ')</small><i class="bar' + (i === 0 ? " h" : "");
-    html += '" style="--w:' + (top > 0 ? (mean || 0) * 100 / top : 0).toFixed(1) + '%"></i></span>';
-  });
-  return html + "</li>";
-}
-
-/** Plays the steps of the tour that are due (?tour=1 plays the data's "tour", for the video). A step may
- *  pick a scenario, set the speed, jump to a time, play or pause, select a request and show a caption.
- *  now: the frame's time, ms; the tour's clock starts at its first frame. */
-function playTour(now) {
-  const tour = ui.tour;
-  tour.t0 = tour.t0 === null ? now : tour.t0;
-  while (tour.next < tour.steps.length && tour.steps[tour.next].at_s * 1000 <= now - tour.t0) {
-    const step = tour.steps[tour.next];
-    tour.next += 1;
-    for (const [key, does] of TOUR_STEPS) {
-      if (step[key] !== undefined) {
-        does(step[key]);
-      }
-    }
-  }
-}
-
-/** Moves the clock to a time and redraws. t: seconds; kept inside the run. */
-function jump(t) {
-  ui.t = Math.min(Math.max(t, 0), ui.end);
-  ui.dirty = true;
-}
-
-/** Shows a caption of the tour. caption: { he, en }, or null for none. */
-function showCaption(caption) {
-  ui.caption = caption;
-  drawCaption();
-}
-
-/** Shows the tour's caption in the page's language; the line is there only while a tour plays. */
-function drawCaption() {
-  $("cap").hidden = ui.tour === null;
-  $("cap").textContent = ui.caption ? ui.caption[ui.lang === 0 ? "he" : "en"] : "";
-}
-
-const TOUR_STEPS = [  // what a step of the tour can do, in the order it is done: [its key, the function]
-  ["scenario", pickScenario],
-  ["speed", setSpeed],
-  ["time_s", jump],
-  ["play", setPlay],
-  ["select", (id) => select(rowOf(id))],
-  ["caption", showCaption],
-];
 
 // ---------------------------------------------------------------------------
 // HELPERS: controls and start
@@ -874,7 +918,18 @@ function togglePlay() {
   setPlay(!ui.play);
 }
 
-/** Connects the controls: language, scenario, play, speeds, scrubber, and space for play. */
+/** Moves the clock to a time and redraws everything there. t: seconds; kept inside the run, and the
+ *  scrubber's end (the input keeps 12 digits) is the run's true end. */
+function jump(t) {
+  ui.t = Math.min(Math.max(t, 0), ui.end);
+  if (ui.end - ui.t < SCRUB_SNAP_S) {
+    ui.t = ui.end;
+  }
+  ui.pans.forEach(resetPanel);
+}
+
+/** Connects the controls: language, scenario, play, speeds, scrubber, the list, and a new measure after
+ *  a resize. */
 function bindControls() {
   for (const button of document.querySelectorAll(".lang button")) {
     button.addEventListener("click", () => setLang(button.value === "he" ? 0 : 1));
@@ -892,47 +947,37 @@ function bindControls() {
   $("why-x").addEventListener("click", () => select(null));
   $("play").addEventListener("click", togglePlay);
   $("scrub").addEventListener("input", () => jump(Number($("scrub").value)));
-  for (const type of ["keydown", "keyup"]) {
-    document.addEventListener(type, (event) => {
-      if (event.code !== "Space" || event.target.tagName === "SELECT") {
-        return;
-      }
-      event.preventDefault();  // on keyup: a focused button would otherwise take the space as a click
-      if (type === "keydown" && !event.repeat) {
-        togglePlay();
-      }
-    });
-  }
+  window.addEventListener("resize", measure);
 }
 
-/** Starts the page: reads the data block, fills the picker, draws the first race, starts the loop.
- *  The address may say ?lang=en, ?s=SCENARIO (which race), ?r=REQUEST (a request to select) and
- *  ?tour=1 (play the tour of the data, for the video). */
+/** Starts the page: reads the data block, fills the picker, draws the first race (the data's "first",
+ *  else the first one), starts the loop. The address may say ?lang=en, ?s=SCENARIO (which race) and
+ *  ?r=REQUEST (a request to select). */
 function boot() {
   const block = JSON.parse($("data").textContent);
   const query = new URLSearchParams(location.search);
   ui.lang = query.get("lang") === "en" ? 1 : 0;
+  Object.assign(TEXTS, block === null ? {} : block.texts);
   if (block === null || block.format !== DATA_FORMAT || block.scenarios.length === 0) {
     $("race").textContent = tr("noData");
     return;
   }
   ui.data = block;
-  if (query.get("tour") === "1" && Array.isArray(block.tour)) {
-    ui.tour = { steps: block.tour, next: 0, t0: null };
-  }
+  ui.why = $("why");
   block.scenarios.forEach((scenario) => $("pick").add(new Option(scenario.name, scenario.name)));
   bindControls();
-  setSpeed(START_SPEED);
-  pickScenario(query.get("s"));
-  select(rowOf(query.get("r")));
+  pickScenario(query.get("s") || block.first);
+  const asked = ui.reqs.findIndex((row) => row.id === query.get("r"));
+  select(asked < 0 ? null : asked);
+  document.fonts.ready.then(measure);
   requestAnimationFrame((now) => {
-    ui.last = now;
+    ui.now = now;
     frame(now);
   });
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = { makeLeg, legAt, positionAt, prepare, passengerState, liveNumbers, leaderOf, TEXTS };
+  module.exports = { makeLeg, legAt, positionAt, prepare, passengerState, liveNumbers, leaderOf, holdLead, whyLines, TEXTS };
 } else {
   boot();
 }

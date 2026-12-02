@@ -15,9 +15,29 @@ What is done, what is next, and what was decided on the way. Newest entry first.
 | M2a One set of rules | built, reviewed, integrated (entry 5) |
 | M2b Best method and stress | built, reviewed, integrated with M3 (entry 6) |
 | M3 The race page | in work (from look A) |
-| Hand-in skeleton, M4, M5, stand-outs | not started |
+| M4 Board-ready, first part | built and reviewed (entry 7); the run on a real board waits for Maor |
+| Hand-in skeleton, M5, stand-outs | not started |
 
 Open for Maor at the end (never claimed before he did them): a real double-click of `Run Demo.bat` on his PC; his read of the Hebrew files; the by-hand sheet; the board; the 3 clicks for the live link; the defence questions with Noam.
+
+## 2 Dec 2026, entry 7: M4, first part: the board is ready to be written
+
+**What it is.** The firmware wrapper (`allocator/esp32/src/main.cpp`, 199 of 200 lines) puts the same C core on an ESP32 and answers the same lines over the USB cable and over Wi-Fi (TCP port 3333), with one allocator, one line reader and one 4,096-byte reply buffer for both. It answers two messages of its own: `wifi` (over the cable only; the password is stored on the board and never sent back) and `board` (the chip, free memory, the smallest free stack, lines answered). `Flash Board.bat` finds the board, reads its chip, downloads the image CI built for that chip, checks its SHA-256, writes it, checks that the board answers, and sends the Wi-Fi details from `wifi.local.txt`. CI builds one image per family (ESP32, S3, C3) and, after a push to `main`, puts them on the branch `firmware` (D54).
+
+**How it was checked without a board.** A fake board on this PC (fake Arduino, Wi-Fi and storage headers that model arduino-esp32 2.0.17): the wrapper and the core are built with g++, clang++ and Zig, also for 32-bit RISC-V, and every reply is compared with the PC stand-in's (TC-BRD-10 to 29, 90 to 96). Every bug planted in `main.cpp` was caught. The flash tool is tested with fake ports, a fake `esptool` and fake downloads (TC-BRD-30 to 66).
+
+**What the embedded reviewer found, and what was done:**
+
+| Finding | Done |
+|---|---|
+| Nothing built or published the images the flash tool downloads | CI merges the parts into one image per chip and publishes them on `firmware` after a push to `main` |
+| A malformed `wifi` line made the board write through a NULL pointer | Refused; four new cases |
+| S3 and C3 boards plugged in by the chip's own USB port would never answer | One image per family answers on both ports |
+| The S3 image was built for 8 MB of flash and would not start on 4 MB boards | Built for 4 MB |
+| A half line on one channel blocked the other with no limit | Dropped after 2 s of silence |
+| Wi-Fi power saving delayed every answer over TCP | Off |
+
+**Not checked here, and why:** the firmware is built only in CI (no PlatformIO here); nothing ran on a real board. The real run, the time per answer on the board, and Wi-Fi on Maor's network wait for his board (PLAN M4, D35).
 
 ## 2 Dec 2026, entry 6: M2b is built and reviewed
 

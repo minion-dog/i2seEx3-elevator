@@ -40,3 +40,68 @@ jobs:
           test "$count" -ge 6
       - name: Check the memory budget
         run: python tools/firmware_size.py build.log
+      - name: Merge the parts into one image to write at address 0 (what "Flash Board.bat" writes)
+        run: |
+          set -e
+          python -m pip install --only-binary :all: --no-binary esptool -r requirements-board.txt
+          chip=${{ matrix.chip }}
+          boot=0x0
+          if [ "$chip" = esp32 ]; then boot=0x1000; fi
+          b=allocator/esp32/.pio/build/$chip
+          app0=$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin
+          ls -l $b/bootloader.bin $b/partitions.bin $b/firmware.bin "$app0"
+          mkdir -p image
+          python -m esptool --chip $chip merge-bin -o image/ex3-$chip.bin --flash-mode dio --flash-size 4MB \
+            $boot $b/bootloader.bin 0x8000 $b/partitions.bin 0xe000 "$app0" 0x10000 $b/firmware.bin
+          ls -l image
+      - name: Keep the image of ${{ matrix.chip }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ex3-${{ matrix.chip }}
+          path: image/ex3-${{ matrix.chip }}.bin
+          retention-days: 30
+
+  # After a push to main: the three images and their list go to the branch "firmware", where
+  # "Flash Board.bat" downloads them (decision D54). A new commit only when an image changed; never a
+  # force push, so the branch keeps every published image.
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: ex3-*
+          merge-multiple: true
+          path: site
+      - name: Write the list of images
+        run: python tools/flash_board.py --write-manifest site
+      - name: Commit the images to the branch "firmware" when they changed
+        run: |
+          set -e
+          git config user.name "firmware CI"
+          git config user.email "actions@users.noreply.github.com"
+          if git ls-remote --exit-code origin refs/heads/firmware > /dev/null; then
+            git fetch --depth 1 origin firmware
+            git worktree add pub FETCH_HEAD
+          else
+            git worktree add --orphan -b firmware pub
+          fi
+          cp site/ex3-*.bin site/manifest.json pub/
+          printf 'Firmware images built by CI from commit %s of main.\n' "$GITHUB_SHA" > pub/README.md
+          cd pub
+          git add -A
+          if git diff --cached --quiet -- '*.bin'; then
+            echo "The images did not change: nothing to publish."
+            exit 0
+          fi
+          git commit -q -m "Firmware images built from $GITHUB_SHA"
+          git push origin HEAD:refs/heads/firmware
