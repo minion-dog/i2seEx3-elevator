@@ -54,6 +54,10 @@ CXX_WARNINGS = ["-Wall", "-Wextra", "-Wpedantic", "-Werror", "-Wdouble-promotion
 # The wrapper's own frame limit, above the core's 512 bytes: the loop task has 8 KB (D18), and on Windows
 # the x64 calling convention adds room per call, so clang there measures serve() at 536 bytes.
 WRAPPER_FRAME_FLAG = "-Wframe-larger-than=768"
+# Microsoft's C++ library refuses a clang older than the one it was made for (error STL1000), and the
+# Windows CI images pair a newer library with an older LLVM clang. The library offers this switch for
+# exactly that case; the wrapper uses only plain C++11, so nothing it needs is missing.
+CXX_WINDOWS_FLAGS = ["-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"] if c_build.IS_WINDOWS else []
 USB_PORT_FLAG = "-DARDUINO_USB_MODE=1"  # the ESP32-S3 and ESP32-C3 images: the chip's own USB port is served
 MATH_LIBS: tuple[str, ...] = () if c_build.IS_WINDOWS else ("m",)  # machine.c calls sqrt
 RUN_TIMEOUT_S = 120.0  # one script runs in well under a second; the sanitizers make it slower
@@ -309,7 +313,7 @@ def compile_flags(sanitize: bool, usb_port: bool) -> tuple[list[str], list[str],
     """
     common = [*c_build.NUMBER_FLAGS, *c_build.WINDOWS_FLAGS]
     c_flags = ["-x", "c", *c_build.BASE_FLAGS, *common, *c_build.STRICT_FLAGS]
-    cxx_flags = ["-x", "c++", *CXX_FLAGS, *common, *CXX_WARNINGS]
+    cxx_flags = ["-x", "c++", *CXX_FLAGS, *common, *CXX_WINDOWS_FLAGS, *CXX_WARNINGS]
     if usb_port:
         cxx_flags.append(USB_PORT_FLAG)
     if sanitize:

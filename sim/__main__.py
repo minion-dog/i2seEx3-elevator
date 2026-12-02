@@ -105,12 +105,8 @@ DEMO_SET = (  # the demo set of BUILD_SPEC section 9, in its order; each is a sc
     "tower_outage",
     "tower_overload",
 )
-COMPARE_ABOUT_S = (
-    15  # the demo's comparison with the C stand-in takes about this long, s (12 s on the build PC)
-)
-COMPARE_ABOUT_TWIN_S = (
-    30  # the same with the Python twin, which answers more slowly, s (27 s on the build PC)
-)
+COMPARE_ABOUT_S = 15  # seconds the demo's comparison takes with the C stand-in (12 s on the build PC)
+COMPARE_ABOUT_TWIN_S = 30  # the same with the Python twin, which answers more slowly (27 s on the build PC)
 GENERATE_LOAD = 10.0  # `generate`: requests per elevator per 5 minutes when no mean gap is named (D50)
 TABLE_HEADER = ("request", "elevator", "pickup", "drop-off", "total")  # the columns of the result table
 CELL_WIDTH = 10  # characters per column of the result table

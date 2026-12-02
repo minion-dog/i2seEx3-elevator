@@ -1,6 +1,6 @@
 # The video
 
-`ex3-demo.mp4` is the hand-in video (PLAN M5): 46 seconds, 1920x1080, H.264, no sound. It is a recording of the real race page playing its tour, made by a tool, so it can be made again after any change.
+`ex3-demo.mp4` is the hand-in video (PLAN M5): 46 seconds, 1920x1080, H.264, no sound. It is a recording of the real race page playing its tour, made by a tool, so it can be made again after any change. With `?tour=1` the page shows each caption in a bar at the bottom of the window (about 1.4 rem, 31 px in the video), below the drawing, so it covers nothing of the race.
 
 | File | What it is |
 |---|---|
@@ -23,7 +23,7 @@ The line "real-board run pending" is drawn over the video by `ffmpeg`, not by th
 ## Make it again
 
 ```
-python tools/make_video.py                 # runs compare and demo into a temporary folder, then records
+python tools/make_video.py                 # runs the demo (with the comparison) into a temporary folder, then records
 python tools/make_video.py --page out/demo.html   # records a page made already (it must hold web/tour.json)
 python -m pytest tests/test_video.py       # the checks: length, captions, tour, numbers
 ```

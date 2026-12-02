@@ -514,7 +514,7 @@ Memory budget of the whole `Allocator` object: at most 72 KB (trips 512 x 32 byt
 
 | Command | What it does |
 |---|---|
-| `demo [--no-browser]` | the ladder below: runs the demo scenarios with both methods, writes `out/`, builds `out/demo.html`, opens it |
+| `demo [--no-browser]` | the ladder below: runs the demo scenarios with both methods and the comparison set (D57), writes `out/` and `out/comparison.json`, builds `out/demo.html`, opens it |
 | `run --scenario NAME --method M --allocator standin\|twin\|tcp://HOST:PORT\|serial:PORT --out DIR [--wire-log]` | one run |
 | `compare` | both methods on the comparison set; prints the table; writes `out/comparison.json` |
 | `generate --config FILE --profile P --requests N --seed S --out FILE` | a request list |
