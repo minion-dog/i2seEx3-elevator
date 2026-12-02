@@ -3,19 +3,28 @@ the design document against the code.
 
 - TC-DOC-20: README.md is short, names the team, shows one real picture, the three CI badges and the 12
   sheet items, with item 11 OPEN.
-- TC-DOC-21: the README's result table equals the numbers block of docs/06_CONCLUSION.md.
+- TC-DOC-21: the README's result table equals the numbers block of docs/06_CONCLUSION.md, and its line
+  on the demo scenario office_morning (one seed) equals that race in the recorded page.
 - TC-DOC-22 (slow): tools/make_conclusion.py, run on a copy of docs/06_CONCLUSION.md after a fresh
   `python -m sim compare`, leaves the copy unchanged: every number in the conclusion equals a fresh run.
-- TC-DOC-23: the numbers block is made from a comparison as asked, and only the text between the marks
-  is replaced.
+- TC-DOC-23: the numbers block is made from a comparison as asked (the mean table, and a second table
+  with the 90th percentile, the mean wait and the worst of the 5 scenarios), and only the text between
+  the marks is replaced.
 - TC-DOC-24 (slow): every number in the tables of docs/07_BY_HAND.md equals a run of byhand_4_floors
   with both methods: the stops, the results, Nearest elevator's distances and Least added time's costs.
 - TC-DOC-25: every class and public method that docs/03_DESIGN.md names is found in the code.
 - TC-DOC-26: docs/03_DESIGN.md has exactly one class diagram and one sequence diagram as Mermaid blocks.
 - TC-DOC-27: tools/sheet_check.py prints the 12 items: 11 covered, item 11 OPEN until board-report.txt
-  exists; with a board report given it counts 12.
+  exists; with a board report given it counts 12. Item 9 fails while the saved test report is stale.
 - TC-DOC-28 (slow): tools/sheet_check.py also runs the named tests, and they pass.
-- TC-DOC-29: the hand-in documents keep the words of the glossary and claim no approval.
+- TC-DOC-31: the saved test report counts for item 9 only when its last run is green, of every suite
+  (not --quick), and ran at least as many python tests as tests/ defines now.
+- TC-DOC-29: the hand-in documents (README.md and docs/01 to 07) keep the words of the glossary and
+  claim no approval.
+
+- TC-DOC-30: in the right-to-left blocks of docs/01 to 07, no paragraph, list item or heading starts with
+  a Latin letter (GitHub then lays the whole line out left to right), and no code span holds bare
+  arithmetic such as `18 - 1 = 17` (a right-to-left line shows it reversed).
 
 Run: python -m pytest tests/test_handin.py          (-m "not slow" leaves TC-DOC-22, 24 and 28 out)
 """
@@ -32,6 +41,7 @@ from typing import Any
 
 import pytest
 
+from sim import page
 from tools import make_conclusion, sheet_check
 
 # ---------------------------------------------------------------------------
@@ -43,6 +53,8 @@ README = REPO_ROOT / "README.md"
 CONCLUSION = REPO_ROOT / "docs" / "06_CONCLUSION.md"
 BY_HAND = REPO_ROOT / "docs" / "07_BY_HAND.md"
 DESIGN = REPO_ROOT / "docs" / "03_DESIGN.md"
+RECORDED_PAGE = REPO_ROOT / "docs" / "demo" / "index.html"
+DEMO_SCENARIO = "office_morning"  # the demo race of the README's picture: one seed, not the comparison set
 README_MAX_LINES = 120  # the README's own limit (PLAN M5: a short README)
 PICTURE_MAX_BYTES = 600_000  # the README's picture stays small enough for a quick page load
 TEAM_LINE = "Maor and Noam, Ariel University, Introduction to Software Engineering, Ex3"
@@ -66,6 +78,10 @@ BANNED_WORDS = re.compile(
     r"\b(car|cars|cab|lift|revolutionary|powerful|seamless|approved|signed off)\b", re.IGNORECASE
 )
 BANNED_HEBREW = ("אישר", "אישרו", "חתם")  # "approved", "signed": nobody's approval is claimed
+HAND_IN_DOCUMENTS = 8  # README.md and docs/01 to docs/07
+LINE_MARKER = re.compile(r"^(#+ |- |\d+\. |> )?(\*\*)?")  # what opens a heading, list item, quote or bold
+STRONG = re.compile(r"[A-Za-z\u05d0-\u05ea]")  # the first letter decides a line's direction on GitHub
+BARE_ARITHMETIC = re.compile(r"`[\d.,()\s]+(?: [-+*/=<>] [\d.,()\s]+)+`")  # digits and operators only
 NO_EMOJI = re.compile("[\U0001f000-\U0001faff☀-➿]")  # pictographs and dingbats
 
 
@@ -244,13 +260,21 @@ def test_tc_doc_20_the_readme_is_short_and_has_what_the_hand_in_needs() -> None:
 
 def test_tc_doc_21_the_readme_result_table_equals_the_conclusion() -> None:
     """TC-DOC-21: the 8 rows of the README's result table carry the numbers of the conclusion's block
-    (whose numbers TC-DOC-22 ties to a fresh run)."""
+    (whose numbers TC-DOC-22 ties to a fresh run); the one line on the demo scenario office_morning, the
+    race of the README's picture, says "one seed" and carries that race's two mean totals from the
+    recorded page, so the two sets of numbers are never mixed up."""
     buildings = ["ariel_tower", "tower_20_floors"]
     block = make_conclusion.read_block(CONCLUSION.read_text(encoding="utf-8"))
     expected = result_rows(block, buildings)
     got = result_rows(README.read_text(encoding="utf-8"), buildings)
     assert len(expected) == 8
     assert got == expected
+    demo = page.read_numbers(RECORDED_PAGE)[DEMO_SCENARIO]
+    lines = [line for line in README.read_text(encoding="utf-8").splitlines() if f"`{DEMO_SCENARIO}`" in line]
+    labelled = [line for line in lines if "one seed" in line]
+    assert len(labelled) == 1, lines
+    for method in (NEAREST, LAT):
+        assert round(demo[method]["mean_total_s"], 1) in numbers_of(labelled[0]), (method, labelled[0])
 
 
 # ---------------------------------------------------------------------------
@@ -269,8 +293,9 @@ def test_tc_doc_22_the_conclusions_numbers_equal_a_fresh_comparison(tmp_path: Pa
 
 
 def test_tc_doc_23_the_numbers_block_is_made_and_replaced_between_its_marks() -> None:
-    """TC-DOC-23: a hand-made comparison gives its numbers, rounded to one decimal, with the share saved;
-    only the text between the marks changes; a document without the marks is refused."""
+    """TC-DOC-23: a hand-made comparison gives its numbers, rounded to one decimal, with the share saved,
+    and a spread row (90th percentile, mean wait, worst scenario) that names no building id, so the README
+    check reads only the mean table; only the text between the marks changes; no marks is refused."""
     comparison: dict[str, Any] = {
         "methods": [NEAREST, LAT],
         "rows": [
@@ -280,6 +305,9 @@ def test_tc_doc_23_the_numbers_block_is_made_and_replaced_between_its_marks() ->
                 "seeds": 5,
                 "requests": 200,
                 "mean_total_s": {NEAREST: 100.04, LAT: 49.96},
+                "p90_total_s": {NEAREST: 180.06, LAT: 90.0},
+                "mean_wait_s": {NEAREST: 61.0, LAT: 30.04},
+                "worst_mean_total_s": {NEAREST: 120.0, LAT: 55.55},
                 "left_behind": {NEAREST: 3, LAT: 0},
             }
         ],
@@ -289,6 +317,9 @@ def test_tc_doc_23_the_numbers_block_is_made_and_replaced_between_its_marks() ->
     rows = result_rows(block, ["ariel_tower"])
     assert rows == [("ariel_tower", [100.0, 50.0])]
     assert "50%" in block
+    spread = [line for line in block.splitlines() if line.startswith("| מגדל משרדים, צהריים |")]
+    assert len(spread) == 1, block
+    assert numbers_of(spread[0]) == [180.1, 90.0, 61.0, 30.0, 120.0, 55.5]
     assert "1 מתוך 1" in block
     document = "before\n" + make_conclusion.START + "\nold\n" + make_conclusion.END + "\nafter\n"
     replaced = make_conclusion.replace_block(document, block)
@@ -472,10 +503,14 @@ def test_tc_doc_26_the_design_has_one_class_and_one_sequence_diagram() -> None:
 def test_tc_doc_27_the_sheet_check_gives_11_of_12_with_item_11_open(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """TC-DOC-27: without board-report.txt the sheet check prints 12 items, every one but 11 covered by
-    files and tests that exist, and 11 OPEN; it exits 0. With a board report it counts 12 of 12."""
+    """TC-DOC-27: with a saved test report that is green, full and up to date, and without
+    board-report.txt, the sheet check prints 12 items, every one but 11 covered by files and tests that
+    exist, and 11 OPEN; it exits 0. With a board report it counts 12 of 12. With a stale test report
+    (fewer tests than defined now) item 9 fails and it exits 1."""
     assert not (REPO_ROOT / sheet_check.BOARD_REPORT).exists()
-    assert sheet_check.main(["--no-run"]) == 0
+    history = saved_report(tmp_path, ok=True, mode="all", tests=sheet_check.defined_tests())
+    report = ["--test-report", str(history)]
+    assert sheet_check.main(["--no-run", *report]) == 0
     printed = capsys.readouterr().out
     lines = [line for line in printed.splitlines() if re.match(r"^\s*\d+\s", line)]
     assert len(lines) == SHEET_ITEMS
@@ -483,19 +518,50 @@ def test_tc_doc_27_the_sheet_check_gives_11_of_12_with_item_11_open(
         number = int(line.split()[0])
         assert ("OPEN" in line) == (number == BOARD_ITEM), line
     assert "11 of 12" in printed
-    report = tmp_path / sheet_check.BOARD_REPORT
-    report.write_text("a board report\n", encoding="utf-8")
-    assert sheet_check.main(["--no-run", "--board-report", str(report)]) == 0
+    board = tmp_path / sheet_check.BOARD_REPORT
+    board.write_text("a board report\n", encoding="utf-8")
+    assert sheet_check.main(["--no-run", "--board-report", str(board), *report]) == 0
     assert "12 of 12" in capsys.readouterr().out
+    stale = saved_report(tmp_path, ok=True, mode="all", tests=25)  # the report of M0: 25 tests
+    assert sheet_check.main(["--no-run", "--test-report", str(stale)]) == 1
+    printed = capsys.readouterr().out
+    assert re.search(r"^\s*9 .*FAIL.*saved test report", printed, re.M), printed
+    assert "1 failing" in printed
 
 
 @pytest.mark.slow
-def test_tc_doc_28_the_tests_the_sheet_names_pass(capsys: pytest.CaptureFixture[str]) -> None:
-    """TC-DOC-28: run with its tests, the sheet check marks 11 items pass and item 11 OPEN."""
-    assert sheet_check.main([]) == 0
+def test_tc_doc_28_the_tests_the_sheet_names_pass(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """TC-DOC-28: run with its tests (and an up-to-date test report made here, as the real one is
+    written only after the whole suite ran), the sheet check marks 11 items pass and item 11 OPEN."""
+    history = saved_report(tmp_path, ok=True, mode="all", tests=sheet_check.defined_tests())
+    assert sheet_check.main(["--test-report", str(history)]) == 0
     printed = capsys.readouterr().out
     assert printed.count(" pass ") == SHEET_ITEMS - 1
     assert "11 of 12" in printed
+
+
+def saved_report(folder: Path, ok: bool, mode: str, tests: int) -> Path:
+    """Writes a history.json like tools/test_report.py's, with one run, and returns its path.
+
+    folder: where to write it. ok: the run's verdict. mode: "all" or "quick". tests: python tests passed.
+    """
+    suites = [{"name": "python tests", "ok": ok, "passed": tests, "failed": 0, "skipped": 0}]
+    run = {"when": "2026-12-02 12:00 UTC", "commit": "none", "mode": mode, "ok": ok, "suites": suites}
+    path = folder / "history.json"
+    path.write_text(json.dumps([run]), encoding="utf-8")
+    return path
+
+
+def test_tc_doc_31_only_a_green_full_and_fresh_test_report_covers_item_9(tmp_path: Path) -> None:
+    """TC-DOC-31: report_problem accepts a green run of every suite with at least the defined tests, and
+    names the problem of a red run, a quick run, a run with fewer tests, and a missing file."""
+    defined = sheet_check.defined_tests()
+    assert defined > 0
+    assert sheet_check.report_problem(saved_report(tmp_path, True, "all", defined)) is None
+    for ok, mode, tests in ((False, "all", defined), (True, "quick", defined), (True, "all", defined - 1)):
+        problem = sheet_check.report_problem(saved_report(tmp_path, ok, mode, tests))
+        assert problem is not None and "saved test report" in problem, (ok, mode, tests)
+    assert sheet_check.report_problem(tmp_path / "missing.json") is not None
 
 
 # ---------------------------------------------------------------------------
@@ -504,11 +570,50 @@ def test_tc_doc_28_the_tests_the_sheet_names_pass(capsys: pytest.CaptureFixture[
 
 
 def test_tc_doc_29_the_hand_in_documents_keep_the_glossary_and_claim_no_approval() -> None:
-    """TC-DOC-29: README.md, 06_CONCLUSION.md and 07_BY_HAND.md never say car, cab or lift, use no hype
-    word and no emoji, and say nowhere that someone approved or signed something."""
-    for path in (README, CONCLUSION, BY_HAND):
+    """TC-DOC-29: README.md and the documents docs/01 to docs/07 never say car, cab or lift, use no hype
+    word and no emoji, and say nowhere that someone approved or signed something (R-41)."""
+    documents = [README, *sorted((REPO_ROOT / "docs").glob("0[1-7]_*.md"))]
+    assert len(documents) == HAND_IN_DOCUMENTS
+    for path in documents:
         text = path.read_text(encoding="utf-8")
         assert BANNED_WORDS.search(text) is None, (path.name, BANNED_WORDS.search(text))
         assert NO_EMOJI.search(text) is None, path.name
         for word in BANNED_HEBREW:
             assert word not in text, (path.name, word)
+
+
+def rtl_lines(text: str) -> list[tuple[int, str]]:
+    """Returns the numbered lines of a document that sit in a right-to-left block, outside code fences.
+
+    text: a Markdown document whose Hebrew is wrapped in <div dir="rtl"> blocks.
+    """
+    found: list[tuple[int, str]] = []
+    inside = False
+    fenced = False
+    for number, line in enumerate(text.splitlines(), start=1):
+        if line.startswith("```"):
+            fenced = not fenced
+        elif line.startswith('<div dir="rtl">'):
+            inside = True
+        elif line.startswith("</div>"):
+            inside = False
+        elif inside and not fenced and line.strip() != "" and not line.startswith("<!--"):
+            found.append((number, line))
+    return found
+
+
+def test_tc_doc_30_hebrew_lines_start_in_hebrew_and_show_no_reversed_arithmetic() -> None:
+    """TC-DOC-30: in docs/01 to 07, every right-to-left paragraph, list item and heading has a Hebrew
+    letter before any Latin one (GitHub marks them dir="auto"), and no code span on a right-to-left line
+    or table row holds only numbers and operators."""
+    problems: list[str] = []
+    for path in sorted((REPO_ROOT / "docs").glob("0[1-7]_*.md")):
+        for number, line in rtl_lines(path.read_text(encoding="utf-8")):
+            if BARE_ARITHMETIC.search(line) is not None:
+                problems.append(f"{path.name}:{number} arithmetic in a code span: {line[:60]}")
+            if line.startswith("|"):
+                continue
+            first = STRONG.search(line[LINE_MARKER.match(line).end() :])  # type: ignore[union-attr]
+            if first is not None and first.group(0).isascii():
+                problems.append(f"{path.name}:{number} starts in Latin: {line[:60]}")
+    assert problems == [], "\n".join(problems)

@@ -27,7 +27,7 @@
     "play": false,
     "select": "R6",
     "caption": {
-      "he": "אותן קריאות, שתי שיטות זו לצד זו. השיטה שלנו בוחרת את המעלית שמוסיפה הכי פחות זמן לכולם.",
+      "he": "אותן בקשות, שתי שיטות זו לצד זו. השיטה שלנו בוחרת את המעלית שמוסיפה הכי פחות זמן לכולם.",
       "en": "The same requests, two methods side by side. Ours picks the elevator that adds the least time to everyone."
     }
   },
@@ -43,23 +43,30 @@
     }
   },
   {
-    "at_s": 35.0,
+    "at_s": 33.0,
     "beat": 5,
+    "scenario": "office_morning",
+    "speed": 100,
+    "time_s": 300.0,
+    "play": true,
     "caption": {
-      "he": "התוצאה על 40 תרחישים: ב־4 מתוך 4 סוגי תנועה השיטה שלנו מהירה יותר, ואף אחד לא נשאר בחוץ.",
-      "en": "The result over 40 scenarios: on 4 of 4 kinds of traffic our method is faster, and nobody is left behind."
+      "he": "התוצאה על 40 תרחישים של סט ההשוואה: ב־4 מתוך 4 סוגי תנועה השיטה שלנו מהירה יותר, ובסט הזה אף אחד לא נשאר בחוץ.",
+      "en": "The result over the 40 scenarios of the comparison set: on 4 of 4 kinds of traffic our method is faster, and in that set nobody is left behind."
     }
   },
   {
-    "at_s": 42.0,
+    "at_s": 40.0,
     "beat": 5,
+    "play": false,
+    "time_s": 510.0,
+    "select": "R41",
     "caption": {
-      "he": "למשל בוקר במגדל המשרדים: 73.7 שניות בממוצע אצלנו, ו־117.6 בשיטה הפשוטה.",
-      "en": "For example, Office tower in the morning: 73.7 seconds on average with ours, 117.6 with the simple method."
+      "he": "למשל בסט ההשוואה, בוקר במגדל המשרדים: 73.7 שניות בממוצע אצלנו, ו־117.6 בשיטה הפשוטה.",
+      "en": "For example, in the comparison set, Office tower in the morning: 73.7 seconds on average with ours, 117.6 with the simple method."
     }
   },
   {
-    "at_s": 50.0,
+    "at_s": 46.0,
     "end": true
   }
 ]

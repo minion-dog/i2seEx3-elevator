@@ -47,6 +47,11 @@ PROFILES = {  # the traffic profiles, in plain Hebrew (PLAN glossary: requests, 
     "mixed": "מעורב",
 }
 PERCENT = 100.0  # a share as a percentage
+SPREAD = ("p90_total_s", "mean_wait_s", "worst_mean_total_s")  # the second table's numbers, by column pair
+SPREAD_HEAD = (  # the second table: each number for the simple method, then for ours
+    "| שורה | אחוזון 90, הקרובה | אחוזון 90, שלנו | המתנה, הקרובה | המתנה, שלנו"
+    " | התרחיש הגרוע, הקרובה | התרחיש הגרוע, שלנו |\n|---|---|---|---|---|---|---|"
+)
 
 
 # ---------------------------------------------------------------------------
@@ -57,15 +62,17 @@ PERCENT = 100.0  # a share as a percentage
 def numbers_block(comparison: dict[str, Any]) -> str:
     """Returns the Markdown of the numbers block (without the marks) for one comparison.
 
-    comparison: the content of comparison.json (format 1): rows with mean_total_s, left_behind, seeds,
-    requests per method, and the verdict.
-    Returns lines of Hebrew prose and one table, right-to-left safe (tools/rtl_check.py).
+    comparison: the content of comparison.json (format 1): rows with mean_total_s, the SPREAD numbers,
+    left_behind, seeds, requests per method, and the verdict.
+    Returns lines of Hebrew prose and two tables, right-to-left safe (tools/rtl_check.py). The second
+    table names each row in Hebrew only, so that only the first one carries a building id (TC-DOC-21).
     """
     rows = comparison["rows"]
     lines = [
         "| בניין | סוג התנועה | המעלית הקרובה | הכי פחות זמן נוסף | חיסכון |",
         "|---|---|---|---|---|",
     ]
+    spread = [SPREAD_HEAD]
     scenarios = 0
     left = {NEAREST: 0, LAT: 0}
     for row in rows:
@@ -76,6 +83,8 @@ def numbers_block(comparison: dict[str, Any]) -> str:
         profile = PROFILES.get(row["profile"], row["profile"])
         name = f"{building} `{row['building']}`"
         lines.append(f"| {name} | {profile} | {nearest:.1f} | {ours:.1f} | {saved}% |")
+        cells = [f"{row[key][method]:.1f}" for key in SPREAD for method in (NEAREST, LAT)]
+        spread.append(f"| {building}, {profile} | " + " | ".join(cells) + " |")
         scenarios += row["seeds"]
         for method in (NEAREST, LAT):
             left[method] += row["left_behind"][method]
@@ -90,6 +99,12 @@ def numbers_block(comparison: dict[str, Any]) -> str:
             " סוגי התנועה.",
             f"- נשארו בחוץ כי המעלית הייתה מלאה: {left[NEAREST]} נוסעים בשיטה הפשוטה, {left[LAT]}"
             " בשיטה שלנו.",
+            "",
+            "הפיזור, בשניות. אחוזון 90: הזמן הכולל ש-90% מהנוסעים לא עברו. המתנה: מהבקשה עד שהדלתות"
+            " נפתחות לנוסע. שתי אלה ממוצע של התרחישים בשורה. התרחיש הגרוע: הזמן הכולל הממוצע בתרחיש"
+            " הגרוע מבין התרחישים בשורה.",
+            "",
+            *spread,
         ]
     )
     return "\n".join(lines) + "\n"

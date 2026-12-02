@@ -1,6 +1,6 @@
 # The video
 
-`ex3-demo.mp4` is the hand-in video (PLAN M5): 50 seconds, 1920x1080, H.264, no sound. It is a recording of the real race page playing its tour, made by a tool, so it can be made again after any change.
+`ex3-demo.mp4` is the hand-in video (PLAN M5): 46 seconds, 1920x1080, H.264, no sound. It is a recording of the real race page playing its tour, made by a tool, so it can be made again after any change.
 
 | File | What it is |
 |---|---|
@@ -15,10 +15,10 @@
 | 0 to 7 s | Who | `video_4_floors` starts at x1 |
 | 7 to 20 s | What was asked | The burst at the lobby: Nearest elevator fills E1 and leaves one passenger behind |
 | 20 to 28 s | The approach | Paused on R6 with "Why this elevator?" open: E1 costs 24.2, E2 costs 19.7 |
-| 28 to 35 s | How to run | The rest of the race at x10 |
-| 35 to 50 s | The result | The comparison of the 40 scenarios; the line "real-board run pending" (in Hebrew) |
+| 28 to 33 s | How to run | The rest of the race at x10 |
+| 33 to 46 s | The result | The demo scenario `office_morning` (the office tower, one seed) at x100, then paused at 08:30 with R41's "Why this elevator?" open. The captions give the numbers of the comparison set (40 scenarios) and say so; the page's own comparison panel shows the same 8 rows. The line "real-board run pending" (in Hebrew) |
 
-The line "real-board run pending" is drawn over the video by `ffmpeg`, not by the page. It stays until a clip of the real board is added (`BOARD_CLIP_DONE` in `tools/make_video.py`). That run waits for Maor.
+The line "real-board run pending" is drawn over the video by `ffmpeg`, not by the page, in the empty middle of the top bar. It stays until a clip of the real board is added (`BOARD_CLIP_DONE` in `tools/make_video.py`). That run waits for Maor.
 
 ## Make it again
 

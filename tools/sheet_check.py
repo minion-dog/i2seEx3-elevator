@@ -7,16 +7,22 @@ at the repo root, written by the board check on a real board, closes it (D35). T
 For each item: every named file must exist and every named test (FILE::TEST-ID) must be defined. By
 default the named tests are then run (one pytest per item) and the item is "pass" only when they pass
 and none was skipped. With --no-run the tool only checks that the evidence exists ("found").
+Item 9, the testing, also needs the saved test report (docs/test-reports/history.json, written by
+tools/test_report.py): its last run must be green, of every suite (not --quick), and must have run at
+least as many python tests as tests/ defines now. So a red suite or a report older than the tests
+cannot hide behind "0 failing".
 
 Run: python tools/sheet_check.py                 (runs the named tests; a few seconds)
      python tools/sheet_check.py --no-run        (checks only that the files and tests exist)
      python tools/sheet_check.py --board-report FILE   (another place for the board report, for tests)
+     python tools/sheet_check.py --test-report FILE    (another saved test report, for tests)
 Exit code 0 when every item but 11 is covered (and 11 too once the board report exists), 1 otherwise.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
@@ -29,6 +35,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 BOARD_REPORT = "board-report.txt"  # written by the board check on a real board; closes item 11 (D35)
 BOARD_ITEM = 11  # the item that waits for the real board
+TEST_REPORT = REPO_ROOT / "docs" / "test-reports" / "history.json"  # written by tools/test_report.py
+REPORT_ITEM = 9  # the testing item, which also needs that report
+TEST_DEFINITION = re.compile(r"^def test_", re.M)  # one test function of tests/
 TEST_WAIT_S = 900.0  # the longest the tests of one item may take, seconds
 TITLE_WIDTH = 28  # characters of the item's title column
 SEPARATOR = ", "  # between the entries of an item (no file name holds a comma)
@@ -65,7 +74,11 @@ ITEMS = (  # (item, title, its files and FILE::TEST-ID entries, separated by SEP
         "Simulation and GUI",
         "web/app.js, docs/demo/index.html, tests/test_engine.py::TC-ENG-1, tests/test_page.py::TC-WEB-4",
     ),
-    (9, "Testing strategy", "docs/05_TESTING.md, tests/test_planted_bugs.py::TC-TOOL-31"),
+    (
+        9,
+        "Testing strategy",
+        "docs/05_TESTING.md, tests/test_planted_bugs.py::TC-TOOL-31, tests/test_line_budget.py::TC-TOOL-13",
+    ),
     (
         10,
         "Output format",
@@ -113,6 +126,31 @@ def missing_evidence(evidence: tuple[str, ...]) -> list[str]:
     return missing
 
 
+def defined_tests() -> int:
+    """Returns how many test functions the files tests/test_*.py define (a parametrized one counts once)."""
+    count = 0
+    for path in sorted((REPO_ROOT / "tests").glob("test_*.py")):
+        count += len(TEST_DEFINITION.findall(path.read_text(encoding="utf-8")))
+    return count
+
+
+def report_problem(history: Path) -> str | None:
+    """Returns why the saved test report does not cover today's tests, or None when it does.
+
+    history: history.json of tools/test_report.py; its last row is the last saved run.
+    """
+    if not history.is_file():
+        return "no saved test report"
+    last = json.loads(history.read_text(encoding="utf-8"))[-1]
+    if not last["ok"] or last["mode"] != "all":
+        return f"the saved test report of {last['when']} is not a green run of every suite"
+    python = [suite for suite in last["suites"] if suite["name"] == "python tests"][0]
+    ran = python["passed"] + python["failed"] + python["skipped"]
+    if ran < defined_tests():
+        return f"the saved test report of {last['when']} ran {ran} tests, fewer than defined now"
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     """Prints one line per sheet item and a summary line.
 
@@ -124,7 +162,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--board-report", type=Path, default=REPO_ROOT / BOARD_REPORT, help="the board report"
     )
+    parser.add_argument("--test-report", type=Path, default=TEST_REPORT, help="the saved test report")
     args = parser.parse_args(argv)
+    report = report_problem(args.test_report)
     covered = 0
     bad = 0
     for number, title, listed in ITEMS:
@@ -133,6 +173,8 @@ def main(argv: list[str] | None = None) -> int:
         tests = [entry for entry in evidence if "::" in entry]
         if len(missing) > 0:
             status = "MISSING " + ", ".join(missing)
+        elif number == REPORT_ITEM and report is not None:
+            status = "FAIL    " + report
         elif number == BOARD_ITEM and not args.board_report.is_file():
             status = "OPEN    until a real board ran and wrote " + BOARD_REPORT
         elif args.no_run:

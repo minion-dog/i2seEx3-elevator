@@ -8,7 +8,7 @@ Maor and Noam, Ariel University, Introduction to Software Engineering, Ex3
 
 ![The race page: the same 200 requests of an office morning, Nearest elevator on the left, Least added time on the right, and the costs behind request R41](docs/images/race-page.jpg)
 
-The race page at 8:30 of an office morning: both methods get the same requests. Selecting R41 shows why Least added time sent it to E2.
+The race page at 8:30 into the demo scenario `office_morning`: both methods get the same requests. Selecting R41 shows why Least added time sent it to E2.
 
 ## Try it
 
@@ -31,7 +31,7 @@ On Linux: `./run_demo.sh`, `./setup.sh`, `./run_tests.sh`. There is no live link
 
 ## Result
 
-Mean total time of a passenger, from the request to the doors opening at the destination, in seconds. Each row is 5 scenarios of 200 requests, run with both methods through the C allocator (`python -m sim compare`).
+Mean total time of a passenger, from the request to the doors opening at the destination, in seconds. The comparison set: 40 scenarios fixed by seed and pinned by a SHA-256, 5 per row, 200 requests each, run with both methods through the C allocator (`python -m sim compare`).
 
 | Building | Traffic | Nearest elevator | Least added time |
 |---|---|---|---|
@@ -44,7 +44,9 @@ Mean total time of a passenger, from the request to the doors opening at the des
 | `tower_20_floors` | afternoon | 99.8 | 43.5 |
 | `tower_20_floors` | mixed | 63.1 | 37.6 |
 
-Least added time is lower in every row and left nobody behind (Nearest elevator: 116 passengers over the 40 scenarios). The baseline is simple on purpose, so this does not show that the method beats real elevator systems. The same numbers, written by a tool from a fresh run, are in `docs/06_CONCLUSION.md`.
+On the comparison set, Least added time is lower in every row and left nobody behind (Nearest elevator: 116 passengers over the 40 scenarios). Under overload both methods leave passengers behind (demo scenario `tower_overload`). The baseline is simple on purpose, so this does not show that the method beats real elevator systems. The same numbers, with the 90th percentile, the mean wait and the worst scenario of each row, are written by a tool from a fresh run in `docs/06_CONCLUSION.md`.
+
+The race of the picture is a different run: the demo scenario `office_morning`, one seed, 200 requests. There the mean total is 111.7 s with Nearest elevator and 66.4 s with Least added time.
 
 ## What makes it more than the assignment asks
 
@@ -52,7 +54,7 @@ Least added time is lower in every row and left nobody behind (Nearest elevator:
 |---|---|
 | The same C gives the same answers on the PC, in the Python twin and on a 32-bit CPU without floating point, checked bit for bit | `tests/test_parity.py`, `tools/riscv_check.py` |
 | "Why this elevator?": for every request, each candidate's own time, added time and cost | The race page: click a request |
-| The comparison set was fixed before the method existed and is pinned by a SHA-256 | `scenarios/comparison_set.json`, TC-GEN-30 |
+| The load rule of the comparison set was fixed before the method existed; the requests were pinned by a SHA-256 before the methods were compared | `scenarios/comparison_set.json`, TC-GEN-30 |
 | 27 planted bugs, and 10 more planted blind by a fresh agent: all caught | `tools/planted_bugs.py`, `plans/BUILD_LOG.md` |
 | Runs on a PC with nothing but Python; `Setup.bat` fetches a private Python, pinned by hash, when there is none | `Setup.bat`, the `windows` workflow |
 
@@ -70,7 +72,7 @@ Least added time is lower in every row and left nobody behind (Nearest elevator:
 | 6 | Simulation parameters, JSON | `sim/contract_io.py`, TC-CON-3b, TC-GEN-2 |
 | 7 | Request list and generator | `sim/generator.py`, TC-CON-12, TC-GEN-14 |
 | 8 | Simulation and GUI | `web/app.js`, `docs/demo/index.html`, TC-ENG-1, TC-WEB-4 |
-| 9 | Testing strategy | `docs/05_TESTING.md`, TC-TOOL-31 |
+| 9 | Testing strategy | `docs/05_TESTING.md`, the last saved test report `docs/test-reports/README.md`, TC-TOOL-31, TC-TOOL-13 |
 | 10 | Output format | `sim/recording.py`, TC-REC-1, TC-REC-2 |
 | 11 | ESP over BLE or Wi-Fi | `allocator/esp32/`, TC-BRD-11. OPEN: builds for ESP32, S3 and C3 in CI, but no real board has run it (`board-report.txt` closes it) |
 | 12 | Conclusion | `docs/06_CONCLUSION.md`, `tools/make_conclusion.py`, TC-DOC-22, TC-DOC-23 |

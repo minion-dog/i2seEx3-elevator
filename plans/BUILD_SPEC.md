@@ -550,6 +550,6 @@ The demo ladder (decision D30). The aim: a first picture within about 30 seconds
 | `allocator/twin/` | 1,100 (raised from 600 after M2a, D44: the twin mirrors the C model line for line, so it grows with it) |
 | `web/` (JavaScript and CSS) | 1,700 (raised from 1,300 after M3, D55: the reviewed page needed about 1,470 lines; at 1,300 the tour player, the motion cues and the phone layout had been cut) |
 | `allocator/esp32/` (our wrapper) | 200 |
-| `tools/` | 2,600 (raised from 1,900 after M2b and M4, D54: the planted bugs, the report's stress line and the flash tool of M4, about 500 lines; and for M5's conclusion, sheet, video and RISC-V tools) |
+| `tools/` | 2,900 (raised from 1,900 after M2b and M4, D54, and to 2,900 in M5, D57: the planted bugs, the report's stress line, the flash tool and its board report, and the hand-in tools: conclusion, sheet check, video, slides, the RISC-V check) |
 
 The test report prints the count next to each budget and fails above it. Raising a budget needs a decision-log row.

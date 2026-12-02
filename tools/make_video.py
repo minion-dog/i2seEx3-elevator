@@ -49,8 +49,9 @@ ENCODING = "-an -c:v libx264 -preset slow -crf 24 -pix_fmt yuv420p -movflags +fa
 # crf 24 keeps the text sharp and a minute of this page well under 8 MB; yuv420p plays everywhere
 BOARD_CLIP_DONE = False  # set True once a clip of the real board is in the video: the note then goes
 NOTE = "הרצה על לוח אמיתי: ממתינה"  # "real-board run pending", shown quietly in the last beat (PLAN M5)
-# The note's look: small and muted, over the empty space above the buildings; Hebrew shaped right to left
-NOTE_LOOK = "text_shaping=1:font='DejaVu Sans':fontsize=24:fontcolor=0x9fb3cc:x=1145-text_w:y=500"
+# The note's look: small and muted, in the empty middle of the top bar (clear of every building, as the
+# last beat shows a 20-floor race); Hebrew shaped right to left
+NOTE_LOOK = "text_shaping=1:font='DejaVu Sans':fontsize=24:fontcolor=0x9fb3cc:x=730-text_w:y=28"
 LAST_BEAT = 5  # the result: the beat that carries the note
 WAIT_S = 900.0  # the longest one step (the comparison, the recording, ffmpeg) may take, seconds
 # The recorder, run by Node: opens the page, waits for the tour's first caption, records to its end.
