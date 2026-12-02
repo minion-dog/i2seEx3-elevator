@@ -49,7 +49,11 @@ STANDIN_SOURCE = REPO_ROOT / "allocator" / "host" / "standin.c"
 EXAMPLE_CONFIG = REPO_ROOT / "contract" / "example.config.json"
 STREAMS_DIR = REPO_ROOT / "tests" / "vectors" / "streams"
 
-CXX_FLAGS = ["-std=c++11", "-O1"]  # arduino-esp32 2.0.x builds sketches as gnu++11: nothing newer is used
+# arduino-esp32 2.0.x builds sketches as gnu++11, so the wrapper is checked as C++11. On Windows the test
+# driver's standard headers come from Microsoft's C++ library, which needs C++14 or newer; there the
+# host build uses C++14 (a superset), and the C++11 check is left to the Linux runs.
+CXX_STANDARD = "-std=c++14" if c_build.IS_WINDOWS else "-std=c++11"
+CXX_FLAGS = [CXX_STANDARD, "-O1"]
 CXX_WARNINGS = ["-Wall", "-Wextra", "-Wpedantic", "-Werror", "-Wdouble-promotion", "-Wfloat-conversion"]
 # The wrapper's own frame limit, above the core's 512 bytes: the loop task has 8 KB (D18), and on Windows
 # the x64 calling convention adds room per call, so clang there measures serve() at 536 bytes.
@@ -502,7 +506,7 @@ def standin() -> Path:
 def test_tc_brd_10_the_wrapper_builds_on_the_fake_board_with_every_warning_an_error(host: HostBuild) -> None:
     """TC-BRD-10: main.cpp (C++11), the core (C99) and the fakes build with -Wall -Wextra -Werror."""
     assert host.program.exists()
-    assert {"-std=c++11", "-Wall", "-Wextra", "-Werror"} <= set(host.flags)
+    assert {CXX_STANDARD, "-Wall", "-Wextra", "-Werror"} <= set(host.flags)
 
 
 def test_tc_brd_11_the_serial_port_gives_the_stand_ins_replies(
