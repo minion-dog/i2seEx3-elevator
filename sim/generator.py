@@ -1,9 +1,12 @@
 """Makes request lists from a traffic profile: who asks, from which floor, to which floor, and when.
 
-Four profiles (PLAN M2b, BUILD_SPEC section 9). The entry floors are the lobby and every floor below it.
-    morning_up       a share entry_share of the trips starts at an entry floor and goes up; the rest go
-                     between floors above the lobby
-    afternoon_down   the mirror image: a share entry_share ends at an entry floor
+Four profiles (PLAN M2b, BUILD_SPEC section 9). The entry floors are the lobby and every floor below it;
+the lobby is the main entry floor (D50 amended).
+    morning_up       a share entry_share of the trips starts at an entry floor and goes up: of those, a
+                     share LOBBY_SHARE starts at the lobby and the rest at the floors below it; the rest
+                     go between floors above the lobby
+    afternoon_down   the mirror image: a share entry_share ends at an entry floor, LOBBY_SHARE of those at
+                     the lobby
     lunch            a share entry_share goes down to the lobby or up from it, in waves: the list is cut
                      into LUNCH_WAVES equal parts, out to lunch (down) first, then back (up), and again;
                      the rest go between floors above the lobby
@@ -14,8 +17,12 @@ hour: shorter, too many gaps round to 0 and are lifted to one hundredth, so the 
 slower than asked; longer, 10,000 requests could pass the allocator's time limit of 1e9 s. The seed is 0
 or more: random.Random takes a seed below 0 as its absolute value. Every trip has src != dst and
 an elevator in service that stops at both floors (contract rule 6, decision D12). Every draw comes from
-one random.Random(seed), in a fixed order per request: the gap, the kind of trip, the trip. Nothing
-depends on the order of a dict or a set, so the same arguments give the same list in any process.
+one random.Random(seed), in a fixed order per request: the gap (rng.expovariate); then, except in mixed,
+entry floor or not (rng.random); then, for an entry trip of morning_up or afternoon_down, lobby or below
+it (rng.random), made only when the building has a floor below the lobby that gives a trip of this kind,
+else the trip is at the lobby with no draw, so such a building gets the same lists as before D50
+amended; then the trip (rng.randrange). Within a kind every trip is equally likely. Nothing depends on
+the order of a dict or a set, so the same arguments give the same list in any process.
 
 Not run on its own: sim/scenario.py and the command line call it. Its tests:
 python -m pytest tests/test_generator.py
@@ -36,6 +43,7 @@ MIXED = "mixed"  # any trip
 PROFILES = (MORNING_UP, LUNCH, AFTERNOON_DOWN, MIXED)  # in the order of BUILD_SPEC section 9
 LUNCH_WAVES = 4  # lunch: out, back, out, back; each wave is an equal part of the list
 DEFAULT_ENTRY_SHARE = 0.85  # the share of trips that use an entry floor when a scenario names none
+LOBBY_SHARE = 0.7  # of the entry trips, those at the lobby: with entry_share 0.85 about 60% of all, "most"
 LOAD_WINDOW_S = 300.0  # a load is counted in requests per elevator per 5 minutes (300 s)
 TICKS_PER_SECOND = 100  # times are whole hundredths of a second: 2 decimals, as in requests.csv
 MIN_GAP_TICKS = 1  # the shortest gap, in hundredths of a second: no two requests share a time
@@ -98,11 +106,12 @@ def generate_requests(
 
     config: the building. profile: one of PROFILES. count: how many requests, 1 or more.
     mean_gap_s: the mean time between two requests, seconds, MIN_MEAN_GAP_S to MAX_MEAN_GAP_S.
-    entry_share: the share of trips that use an entry floor (morning_up, afternoon_down) or the lobby
-    (lunch), 0 to 1; mixed ignores it. seed: the seed of every draw, 0 or more.
+    entry_share: the share of trips that use an entry floor (morning_up, afternoon_down; LOBBY_SHARE of
+    them the lobby) or the lobby (lunch), 0 to 1; mixed ignores it. seed: the seed of every draw, 0 or more.
     out_of_service: elevator ids that carry nobody (decision D12).
     Raises GeneratorError for a bad setting, and for a building that has no trip of a kind the profile
-    needs (for example no two floors above the lobby that one elevator in service connects).
+    needs (for example no two floors above the lobby that one elevator in service connects, or no trip
+    up from the lobby in morning_up).
     """
     _check_settings(config.building, profile, count, mean_gap_s, entry_share, seed, out_of_service)
     lobby = lobby_of(config.building)
@@ -110,6 +119,7 @@ def generate_requests(
     pairs = _served_pairs(config.building, out_of_service)
     upper = _pairs_where(pairs, entries, False, entries, False)  # between floors above the lobby
     kinds = _kinds(profile, pairs, entries, lobby)
+    below = _trips_below_lobby(profile, pairs, entries, lobby)  # empty: no lobby-or-below draw
     needs_upper = profile != MIXED and entry_share < 1.0
     if needs_upper and len(upper) == 0:
         raise GeneratorError(f"{profile}: the building has no trip between other floors above the lobby")
@@ -125,8 +135,11 @@ def generate_requests(
         trips = kinds[0][1]
         if profile == LUNCH and (index * LUNCH_WAVES // count) % 2 == 1:
             trips = kinds[1][1]  # an odd wave: back from lunch
-        if profile != MIXED and rng.random() >= entry_share:
-            trips = upper
+        if profile != MIXED:
+            if rng.random() >= entry_share:
+                trips = upper
+            elif len(below) > 0 and rng.random() >= LOBBY_SHARE:
+                trips = below  # an entry trip at a floor below the lobby, not at the lobby (D50 amended)
         src, dst = trips[rng.randrange(len(trips))]
         requests.append(Request(f"{ID_PREFIX}{index + 1}", ticks / TICKS_PER_SECOND, src, dst))
     return requests
@@ -215,18 +228,40 @@ def _pairs_where(
 def _kinds(
     profile: str, pairs: list[tuple[int, int]], entries: tuple[int, ...], lobby: int
 ) -> list[tuple[str, list[tuple[int, int]]]]:
-    """Returns the kinds of trips that use an entry floor in one profile, each with its name and its trips.
+    """Returns the kinds of trips at the lobby in one profile, each with its name and its trips.
 
     profile: the profile. pairs: every served trip. entries: the entry floors. lobby: the lobby.
-    morning_up: up from an entry floor. afternoon_down: down to one. lunch: down to the lobby (the waves
-    out), then up from it (the waves back), both from or to floors above the lobby. mixed: every trip.
+    morning_up: up from the lobby. afternoon_down: down to it. lunch: down to the lobby (the waves out),
+    then up from it (the waves back). All of them from or to floors above the lobby. mixed: every trip.
+    The entry trips at a floor below the lobby are _trips_below_lobby's.
     """
     if profile == MORNING_UP:
-        return [("up from an entry floor", _pairs_where(pairs, entries, True, entries, False))]
+        return [("up from the lobby", _pairs_where(pairs, (lobby,), True, entries, False))]
     if profile == AFTERNOON_DOWN:
-        return [("down to an entry floor", _pairs_where(pairs, entries, False, entries, True))]
+        return [("down to the lobby", _pairs_where(pairs, entries, False, (lobby,), True))]
     if profile == LUNCH:
         down = _pairs_where(pairs, entries, False, (lobby,), True)
         up = _pairs_where(pairs, (lobby,), True, entries, False)
         return [("down to the lobby", down), ("up from the lobby", up)]
     return [("at all", pairs)]
+
+
+def _trips_below_lobby(
+    profile: str, pairs: list[tuple[int, int]], entries: tuple[int, ...], lobby: int
+) -> list[tuple[int, int]]:
+    """Returns the entry trips of one profile that use a floor below the lobby, in the order of `pairs`.
+
+    profile: the profile. pairs: every served trip. entries: the entry floors. lobby: the lobby.
+    morning_up: up from a floor below the lobby to a floor above it. afternoon_down: the mirror image.
+    lunch and mixed: none (lunch uses the lobby only, mixed has no entry trips).
+    """
+    found: list[int] = []
+    for floor in entries:
+        if floor < lobby:
+            found.append(floor)
+    below = tuple(found)
+    if profile == MORNING_UP:
+        return _pairs_where(pairs, below, True, entries, False)
+    if profile == AFTERNOON_DOWN:
+        return _pairs_where(pairs, entries, False, below, True)
+    return []

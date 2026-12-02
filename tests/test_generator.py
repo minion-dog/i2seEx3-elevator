@@ -2,11 +2,13 @@
 
 The generator draws from random.Random(seed) only, so the same arguments always give the same list, in
 any process. Each test names what it measures; the buildings are the ones of scenarios/. The numbering
-goes on from tests/test_scenario.py (TC-GEN-1 to TC-GEN-13 and TC-GEN-30 to TC-GEN-32 are there).
+goes on from tests/test_scenario.py (TC-GEN-1 to TC-GEN-13 and TC-GEN-30 to TC-GEN-32 are there); this
+file has TC-GEN-14 to TC-GEN-29 and TC-GEN-33 to TC-GEN-36.
 
 Run: python -m pytest tests/test_generator.py
 """
 
+import hashlib
 import math
 import os
 import subprocess
@@ -29,6 +31,8 @@ COUNT = 120  # requests per generated list in the property tests
 BIG_COUNT = 1000  # requests when a share is measured (PLAN M2b: "1,000 requests")
 SHARE_POINTS = 0.05  # a measured share must be within 5 points of entry_share (PLAN M2b)
 ENTRY_SHARE = 0.85  # the entry share of the tests, as in the scenario files
+LOBBY_SHARE = 0.7  # D50 amended: of the morning and afternoon trips at an entry floor, those at the lobby
+BELOW_LOBBY = ("ariel_tower", "tower_20_floors")  # TC-GEN-34, 35: buildings with parking floors -2 and -1
 MEAN_GAP_S = 6.0  # the mean gap between two requests in the tests, seconds
 TICKS = 100  # request times are whole hundredths of a second
 HALF = 0.5  # mixed: a trip goes up as often as down
@@ -45,6 +49,22 @@ BUILDINGS = (  # (config file, elevators out of service): the cases of the rule-
     ("ariel_tower", ("E1",)),  # only the elevator that skips floors is left
     ("tower_20_floors", ("E2",)),  # four elevators, one out of service
     ("check_7_floors", ()),
+)
+# TC-GEN-36: (profile, SHA-256 of the list) for 1,000 requests, mean gap MEAN_GAP_S, ENTRY_SHARE, seed 1,
+# the list written one request per line: "id,time with 2 decimals,src,dst\n". Computed on 2 Dec 2026 with
+# sim/generator.py as it was before D50 amended: with no trip at a floor below the lobby, the lobby-or-below
+# draw is never made, so these lists must not move.
+UNCHANGED_CHECK_7 = (  # check_7_floors: no floor below its lobby
+    ("morning_up", "c1b9a5f1492bb9dc7391c2028a00da2d5110926a200524ff085a364e42d25cd1"),
+    ("lunch", "d4ce0c2e663af75acb67eaf8a944c4926f618e4cfa140f252cd7fb48555a9658"),
+    ("afternoon_down", "0d1e5042ed97db76cf852ab7a80d7958bdbee7c05ad2f4ce27975546b4391e4e"),
+    ("mixed", "31f93728e99856c524a128437022112a9cb49a3e91d9853366fd8bf339ed1b95"),
+)
+UNCHANGED_ARIEL_NO_E1 = (  # ariel_tower without E1: E2 stops at no floor below the lobby
+    ("morning_up", "d255c2a92f1d397fd1b30df789825d7b87dee46897f1fe4ab344f1b1ef70c7a2"),
+    ("lunch", "8480389f9d916754a4c9830e779cea387b6a2fb67bf43f6c1b06c21a3a6d866a"),
+    ("afternoon_down", "0b2a4f6e09246477ce863e61e2ed7154e918d76cffe735e0a362af357f664036"),
+    ("mixed", "4e82f7687123de8ad937f679a5c6df4725242750bc3d2c27c31b32ad2cddff59"),
 )
 CHILD_PROGRAM = (  # what each child process writes: a list of each profile, and one run of tower_outage
     "import sys\n"
@@ -100,6 +120,25 @@ def share(requests: list[Request], floors: tuple[int, ...], end: str) -> float:
         if floor in floors:
             hits += 1
     return hits / len(requests)
+
+
+def lobby_and_below_shares(name: str, profile: str, end: str) -> None:
+    """Checks, on 5 seeds of 1,000 requests, that the lobby is the src (end "src") or dst (end "dst") of a
+    share LOBBY_SHARE x ENTRY_SHARE of the trips, and each floor below it of an equal part of the rest.
+
+    name: a building of scenarios/ with floors below its lobby. profile: morning_up or afternoon_down.
+    end: "src" or "dst". Raises AssertionError when a share is more than 5 points off.
+    """
+    config = building(name)
+    lobby = generator.lobby_of(config.building)
+    below = [floor for floor in generator.entry_floors(config.building) if floor != lobby]
+    assert len(below) > 0
+    each_below = (1.0 - LOBBY_SHARE) * ENTRY_SHARE / len(below)
+    for seed in SEEDS:
+        requests = make(name, profile, seed=seed, count=BIG_COUNT)
+        assert abs(share(requests, (lobby,), end) - LOBBY_SHARE * ENTRY_SHARE) <= SHARE_POINTS, seed
+        for floor in below:
+            assert abs(share(requests, (floor,), end) - each_below) <= SHARE_POINTS, (seed, floor)
 
 
 def gap_mean_and_spread(requests: list[Request]) -> tuple[float, float]:
@@ -373,3 +412,37 @@ def test_tc_gen_33_the_shortest_mean_gap_allowed_is_still_the_mean_that_comes_ou
         )
         mean, _spread = gap_mean_and_spread(requests)
         assert abs(mean - generator.MIN_MEAN_GAP_S) <= MEAN_TOLERANCE * generator.MIN_MEAN_GAP_S, seed
+
+
+@pytest.mark.parametrize("name", BELOW_LOBBY)
+def test_tc_gen_34_most_morning_trips_start_at_the_lobby(name: str) -> None:
+    """TC-GEN-34: morning_up, 1,000 requests, 5 seeds, on both buildings with parking floors: the lobby is
+    the src of LOBBY_SHARE x entry_share of the trips (about 60%) within 5 points, so most trips start
+    there as the class contract says; each parking floor starts an equal part of the rest."""
+    lobby_and_below_shares(name, "morning_up", "src")
+
+
+@pytest.mark.parametrize("name", BELOW_LOBBY)
+def test_tc_gen_35_most_afternoon_trips_end_at_the_lobby(name: str) -> None:
+    """TC-GEN-35: afternoon_down, the mirror image of TC-GEN-34: the lobby is the dst of LOBBY_SHARE x
+    entry_share of the trips within 5 points, each parking floor of an equal part of the rest."""
+    lobby_and_below_shares(name, "afternoon_down", "dst")
+
+
+@pytest.mark.parametrize(
+    ("name", "out_of_service", "digests"),
+    [("check_7_floors", (), UNCHANGED_CHECK_7), ("ariel_tower", ("E1",), UNCHANGED_ARIEL_NO_E1)],
+)
+def test_tc_gen_36_with_no_trip_below_the_lobby_every_list_is_as_before(
+    name: str, out_of_service: tuple[str, ...], digests: tuple[tuple[str, str], ...]
+) -> None:
+    """TC-GEN-36: check_7_floors has no floor below its lobby, and ariel_tower without E1 has two that no
+    elevator in service reaches: in every profile the list is the one the generator gave before D50
+    amended (its SHA-256 is stored in UNCHANGED_CHECK_7 and UNCHANGED_ARIEL_NO_E1), on the same seed."""
+    assert [profile for profile, _digest in digests] == list(generator.PROFILES)
+    for profile, digest in digests:
+        requests = make(name, profile, seed=1, count=BIG_COUNT, out_of_service=out_of_service)
+        lines: list[str] = []
+        for request in requests:
+            lines.append(f"{request.request_id},{request.time_s:.2f},{request.src},{request.dst}\n")
+        assert hashlib.sha256("".join(lines).encode("utf-8")).hexdigest() == digest, profile

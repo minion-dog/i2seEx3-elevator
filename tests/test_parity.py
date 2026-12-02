@@ -14,10 +14,11 @@ The full P6 (TC-X-7 to TC-X-9) records its streams with a `predict` after EVERY 
 `explain` after every response (all its pages) and an `info` at the end; the engine sends no `method`, so the
 default after a config answers (Least added time), and one stream asks for Nearest elevator: boarding std 0,
 0.3 and 1.0 on three buildings, the small-elevator tower in overload, an elevator out of service, every stored
-case of BUILD_SPEC 4.5, a seeded building of mixed elevators with doors that open in no time (also with 60 kg
-passengers), a seeded stream of reports that contradict the model, and hand-made lines at the edges (a request
-within EPS before a departure, 16 elevators over 128 floors, ids of 31 bytes, reports without persons or load,
-edge numbers); then every stored bad line mixed into a valid stream; then a seeded mutation of every stream,
+case of BUILD_SPEC 4.5, two identical elevators whose costs tie exactly (std 0 and 0.3; TC-X-47 counts the
+ties), a seeded building of mixed elevators with doors that open in no time (also with 60 kg passengers),
+a seeded stream of reports that contradict the model, and hand-made lines at the edges (a request within EPS
+before a departure, 16 elevators over 128 floors, ids of 31 bytes, reports without persons or load, edge
+numbers); then every stored bad line mixed into a valid stream; then a seeded mutation of every stream,
 edge numbers among the changes (after a mutated line both sides give the same reply type, every other reply is
 equal, and a valid request at the end gets the same answer). With EX3_SANITIZE=1 the stand-in is built with
 the sanitizers, and any report of theirs fails the test.
@@ -1108,8 +1109,9 @@ def tie_building(std: float) -> SimConfig:
 
 def tie_requests(config: SimConfig) -> list[Request]:
     """Returns the requests of the cost-tie stream: TIE_ROUNDS rounds of one or two trips from the lobby up
-    to seeded floors at one instant and, TIE_GAP_S later, a trip back down from each of those floors. A
-    round starts with both elevators at rest in the lobby: its first trip up is a tie. config: the building."""
+    to seeded floors at one instant and, TIE_GAP_S later, a trip back down from each of those floors.
+    A round starts with both elevators at rest in the lobby: its first trip up is a tie.
+    config: the building."""
     rng = random.Random(TIE_SEED)
     lobby = config.building.lobby_floor if config.building.lobby_floor is not None else 0
     top = config.building.floors[-1]

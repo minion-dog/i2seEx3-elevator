@@ -6,7 +6,7 @@ same for readers, and a test holds the two together on a list of broken files. T
 fixed comparison set of PLAN M2b are checked here too: every file loads, the comparison set expands to
 40 scenarios whose lists are pinned by one SHA-256, and the demo scenarios do what they are for (the
 by-hand times, the overload share). TC-GEN-1 to TC-GEN-13 and TC-GEN-30 to TC-GEN-32 are here; the
-generator's own tests are TC-GEN-14 to TC-GEN-29 and TC-GEN-33 in tests/test_generator.py.
+generator's own tests are TC-GEN-14 to TC-GEN-29 and TC-GEN-33 to TC-GEN-36 in tests/test_generator.py.
 
 Run: python -m pytest tests/test_scenario.py
 """
@@ -63,7 +63,9 @@ SET_SEEDS = (1, 2, 3, 4, 5)  # the seeds of the comparison set
 # "name,request_id,time with 2 decimals,src,dst\n". PLAN M2b: the set is committed before Least added time
 # exists and is not tuned afterwards, so any change to sim/generator.py or comparison_set.json that moves
 # one request must fail here. Change this value only with a row in docs/DECISIONS.md.
-SET_SHA256 = "09e39d9b40ef14367b373aae6b1d7a8a60c02cb5bb701114a0d971cd048d1a71"
+# Changed with D50 amended on 2 Dec 2026 (the lobby is the main entry floor: LOBBY_SHARE of the entry trips
+# of morning_up and afternoon_down), before Least added time existed; the lunch and mixed lists did not move.
+SET_SHA256 = "bf1112fed6197d6a413d3934adce171696fff05f2f586532af45c5d9df2e2fe2"
 WEAK_KG = 50.0  # TC-GEN-31: an elevator that carries less than one passenger of 80 kg
 BYHAND_ANSWERS = ("E1", "E2", "E1")  # who takes R1, R2, R3 (Nearest elevator; scenarios/README.md)
 BYHAND_TIMES = (  # (id, ASSIGN, PICKUP, DROPOFF) in seconds, as worked out in scenarios/README.md

@@ -353,7 +353,8 @@ int alloc_on_request(Allocator *a, const Request *rq, int *elevator_out);
 /*
  * Forecasts one page of the open trips and every elevator's next door opening with the look-ahead
  * copies (BUILD_SPEC 7 and 8.3). "Now" is the time of the last accepted message; every elevator is
- * caught up to it first. Changes the counters and the look-ahead work space, nothing else.
+ * caught up to it first. Changes the counters early_replays and play_overruns and the look-ahead work
+ * space, nothing else: events and visits keep the work of the last request.
  * a: the allocator. out: receives the page. from: the index of its first trip, 0 or more.
  * cap: the most trips on the page, at most LIMIT_PREDICT_PAGE.
  * Returns the number of open trips, or ALLOC_ERR_NO_CONFIG.
