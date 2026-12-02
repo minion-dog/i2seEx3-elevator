@@ -4,14 +4,17 @@ Our scenario file (BUILD_SPEC section 9) names a class config, a request list (s
 the passenger weight and the elevators out of service. Our own code checks it; the JSON Schema says the
 same for readers, and a test holds the two together on a list of broken files. The demo set and the
 fixed comparison set of PLAN M2b are checked here too: every file loads, the comparison set expands to
-40 scenarios, and the demo scenarios do what they are for (the by-hand times, the overload share).
-The generator's own tests go on from TC-GEN-14 in tests/test_generator.py.
+40 scenarios whose lists are pinned by one SHA-256, and the demo scenarios do what they are for (the
+by-hand times, the overload share). TC-GEN-1 to TC-GEN-13 and TC-GEN-30 to TC-GEN-32 are here; the
+generator's own tests are TC-GEN-14 to TC-GEN-29 and TC-GEN-33 in tests/test_generator.py.
 
 Run: python -m pytest tests/test_scenario.py
 """
 
 import copy
+import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +56,15 @@ GOOD: dict[str, Any] = {  # a scenario that loads: the by-hand building with its
     "requests": "byhand_4_floors.requests.csv",
 }
 TRAFFIC: dict[str, Any] = {"profile": "mixed", "requests": 20, "mean_gap_s": 5.0, "seed": 3}
+SET_SIZE = 40  # the comparison set: 2 buildings x 4 profiles x 5 seeds (PLAN M2b)
+SET_REQUESTS = 200  # requests per scenario of the comparison set
+SET_SEEDS = (1, 2, 3, 4, 5)  # the seeds of the comparison set
+# The SHA-256 of the 40 lists of the comparison set, one line per request in expansion order:
+# "name,request_id,time with 2 decimals,src,dst\n". PLAN M2b: the set is committed before Least added time
+# exists and is not tuned afterwards, so any change to sim/generator.py or comparison_set.json that moves
+# one request must fail here. Change this value only with a row in docs/DECISIONS.md.
+SET_SHA256 = "09e39d9b40ef14367b373aae6b1d7a8a60c02cb5bb701114a0d971cd048d1a71"
+WEAK_KG = 50.0  # TC-GEN-31: an elevator that carries less than one passenger of 80 kg
 BYHAND_ANSWERS = ("E1", "E2", "E1")  # who takes R1, R2, R3 (Nearest elevator; scenarios/README.md)
 BYHAND_TIMES = (  # (id, ASSIGN, PICKUP, DROPOFF) in seconds, as worked out in scenarios/README.md
     ("R1", 1.0, 3.0, 18.0),
@@ -90,11 +102,24 @@ SHAPE_BROKEN: list[tuple[str, dict[str, Any], str]] = [
     ("no name", changed(GOOD, name=None), '"name" is missing'),
     ("title without he", changed(GOOD, title={"en": "A test"}), '"he" is missing'),
     ("name with a space", changed(GOOD, name="a test"), "name"),
+    ("name ends with a newline", changed(GOOD, name="a_test\n"), "name"),
     ("both lists", changed(GOOD, traffic=TRAFFIC), 'exactly one of "requests" and "traffic"'),
     ("neither list", changed(GOOD, requests=None), 'exactly one of "requests" and "traffic"'),
     ("unknown profile", changed(GOOD, requests=None, traffic={**TRAFFIC, "profile": "evening"}), "profile"),
     ("traffic without seed", changed(GOOD, requests=None, traffic=changed(TRAFFIC, seed=None)), '"seed"'),
     ("traffic gap 0", changed(GOOD, requests=None, traffic={**TRAFFIC, "mean_gap_s": 0}), "mean_gap_s"),
+    (
+        "gap not finite",
+        changed(GOOD, requests=None, traffic={**TRAFFIC, "mean_gap_s": math.inf}),
+        "mean_gap_s",
+    ),
+    ("gap below 0.1 s", changed(GOOD, requests=None, traffic={**TRAFFIC, "mean_gap_s": 0.001}), "mean_gap_s"),
+    (
+        "gap above an hour",
+        changed(GOOD, requests=None, traffic={**TRAFFIC, "mean_gap_s": 1e300}),
+        "mean_gap_s",
+    ),
+    ("negative seed", changed(GOOD, requests=None, traffic={**TRAFFIC, "seed": -3}), "seed"),
     ("share above 1", changed(GOOD, requests=None, traffic={**TRAFFIC, "entry_share": 2}), "entry_share"),
     ("count 0", changed(GOOD, requests=None, traffic={**TRAFFIC, "requests": 0}), "traffic.requests"),
     ("weight as text", changed(GOOD, passenger_weight_kg="80"), "passenger_weight_kg"),
@@ -120,9 +145,30 @@ CONTENT_BROKEN: list[tuple[str, dict[str, Any], str]] = [
         ),
         'request "R1" (floor 1 to 4): no elevator in service',
     ),
+    (  # ariel_tower without E1: E2 stops at floor 0 but not at 3, and R1 of this list goes from 0 to 3
+        "only the elevator out of service serves a destination",
+        changed(
+            GOOD,
+            config="ariel_tower.config.json",
+            requests="byhand_4_floors.requests.csv",
+            out_of_service=["E1"],
+        ),
+        'request "R1" (floor 0 to 3): no elevator in service',
+    ),
     ("elevator too weak", changed(GOOD, passenger_weight_kg=700), "passenger_weight_kg"),
     ("no such config", changed(GOOD, config="nowhere.config.json"), "config"),
     ("no such list", changed(GOOD, requests="nowhere.requests.csv"), "requests"),
+]
+# Objects the schema accepts and our code refuses: JSON Schema 2020-12 counts 20.0 as an integer, and
+# Python's JSON reader turns 1e999 into infinity, which "exclusiveMinimum" lets through (decision D42).
+STRICTER: list[tuple[str, dict[str, Any], str]] = [
+    (
+        "count written 20.0",
+        changed(GOOD, requests=None, traffic={**TRAFFIC, "requests": 20.0}),
+        "traffic.requests",
+    ),
+    ("seed written 3.0", changed(GOOD, requests=None, traffic={**TRAFFIC, "seed": 3.0}), "traffic.seed"),
+    ("weight not finite", changed(GOOD, passenger_weight_kg=math.inf), "passenger_weight_kg"),
 ]
 
 # ---------------------------------------------------------------------------
@@ -193,12 +239,13 @@ def test_tc_gen_2_every_scenario_file_passes_the_schema() -> None:
         assert errors == [], (path.name, [error.message for error in errors])
 
 
-@pytest.mark.parametrize(("label", "obj", "word"), SHAPE_BROKEN + CONTENT_BROKEN)
+@pytest.mark.parametrize(("label", "obj", "word"), SHAPE_BROKEN + CONTENT_BROKEN + STRICTER)
 def test_tc_gen_3_a_broken_scenario_is_refused_and_the_message_names_the_key(
     label: str, obj: dict[str, Any], word: str
 ) -> None:
-    """TC-GEN-3: each broken scenario of step 1 (unknown key, missing key, both or neither list, unknown
-    profile, unknown elevator, a request nobody in service serves, an elevator too weak) is refused."""
+    """TC-GEN-3: each broken scenario (unknown key, missing key, both or neither list, unknown profile,
+    a traffic value out of its range, unknown elevator, a request nobody in service serves at its source
+    or at its destination, an elevator too weak) is refused with a ScenarioError, never a traceback."""
     with pytest.raises(scenario.ScenarioError) as caught:
         scenario.parse_scenario(obj, SCENARIOS, "test.scenario.json")
     assert word in str(caught.value), (label, str(caught.value))
@@ -219,13 +266,14 @@ def test_tc_gen_4_a_file_that_is_not_json_is_refused_with_its_name(tmp_path: Pat
 
 def test_tc_gen_5_our_code_and_the_schema_agree_on_broken_files() -> None:
     """TC-GEN-5: the schema refuses every shape-broken object our code refuses, and accepts the good one;
-    the content-broken ones need the config or the list, so only our code can refuse them."""
+    the content-broken ones need the config or the list, so only our code can refuse them; the stricter
+    ones are what a JSON Schema cannot tell apart (20.0 from 20, infinity from a number)."""
     validator = schema_validator()
     assert list(validator.iter_errors(GOOD)) == []
     scenario.parse_scenario(GOOD, SCENARIOS, "good.scenario.json")
     for label, obj, _word in SHAPE_BROKEN:
         assert list(validator.iter_errors(obj)) != [], label
-    for label, obj, _word in CONTENT_BROKEN:
+    for label, obj, _word in CONTENT_BROKEN + STRICTER:
         assert list(validator.iter_errors(obj)) == [], label
 
 
@@ -236,22 +284,28 @@ def test_tc_gen_5_our_code_and_the_schema_agree_on_broken_files() -> None:
 
 def test_tc_gen_6_the_comparison_set_expands_to_40_scenarios_that_all_load() -> None:
     """TC-GEN-6: 2 buildings x 4 profiles x 5 seeds, in that order; names unique; every one passes the
-    schema and loads with 200 generated requests."""
+    schema and loads with 200 generated requests; the 5 seeds of a building and profile give 5 lists
+    that differ pairwise, so a mean over the seeds is a mean over 5 different days."""
     expanded = scenario.expand_comparison_set(scenario.COMPARISON_SET)
-    assert len(expanded) == 40
+    assert len(expanded) == SET_SIZE
     order = [(obj["config"], obj["traffic"]["profile"], obj["traffic"]["seed"]) for obj in expanded]
     expected = []
     for config in ("ariel_tower.config.json", "tower_20_floors.config.json"):
         for profile in generator.PROFILES:
-            for seed in (1, 2, 3, 4, 5):
+            for seed in SET_SEEDS:
                 expected.append((config, profile, seed))
     assert order == expected
-    assert len({obj["name"] for obj in expanded}) == 40
+    assert len({obj["name"] for obj in expanded}) == SET_SIZE
     loaded = scenario.load_comparison_set(scenario.COMPARISON_SET)
     assert [item.name for item in loaded] == [obj["name"] for obj in expanded]
     for item in loaded:
-        assert len(item.requests) == 200
+        assert len(item.requests) == SET_REQUESTS
         assert item.traffic is not None
+    for first in range(0, SET_SIZE, len(SET_SEEDS)):  # one building and profile: 5 neighbours
+        lists = [item.requests for item in loaded[first : first + len(SET_SEEDS)]]
+        for index, one in enumerate(lists):
+            for other in lists[index + 1 :]:
+                assert one != other, loaded[first].name
     validator = schema_validator()
     for obj in expanded:
         assert list(validator.iter_errors(obj)) == [], obj["name"]
@@ -269,6 +323,37 @@ def test_tc_gen_7_the_loads_follow_the_one_written_rule() -> None:
         assert item.traffic is not None
         working = len(item.config.building.elevators) - len(item.out_of_service)
         assert item.traffic.mean_gap_s == generator.mean_gap_for_load(load, working), item.name
+
+
+def test_tc_gen_30_the_40_lists_of_the_comparison_set_are_pinned_by_one_sha256() -> None:
+    """TC-GEN-30: the 40 lists, written one request per line (scenario name, id, time with 2 decimals, src,
+    dst) in expansion order, have the SHA-256 stored in SET_SHA256: a change to the generator or to
+    comparison_set.json that moves one request cannot pass unnoticed (PLAN M2b, "First")."""
+    lines: list[str] = []
+    for item in scenario.load_comparison_set(scenario.COMPARISON_SET):
+        for request in item.requests:
+            lines.append(
+                f"{item.name},{request.request_id},{request.time_s:.2f},{request.src},{request.dst}\n"
+            )
+    assert len(lines) == SET_SIZE * SET_REQUESTS
+    assert hashlib.sha256("".join(lines).encode("utf-8")).hexdigest() == SET_SHA256
+
+
+@pytest.mark.parametrize("load", ["0", "-1", "1e999"])
+def test_tc_gen_32_a_load_that_is_not_a_finite_number_above_0_is_refused(load: str, tmp_path: Path) -> None:
+    """TC-GEN-32: a comparison set whose load is 0, below 0 or infinite (1e999 in the file) is refused with
+    a ScenarioError that names the key, never a division by zero."""
+    text = scenario.COMPARISON_SET.read_text(encoding="utf-8")
+    definition = json.loads(text)
+    old = f'"load_per_elevator_per_5_min": {definition["load_per_elevator_per_5_min"]}'
+    assert old in text
+    broken = tmp_path / scenario.COMPARISON_SET.name
+    broken.write_text(text.replace(old, f'"load_per_elevator_per_5_min": {load}'), encoding="utf-8")
+    for item in definition["buildings"]:
+        config_name = item["building"] + scenario.CONFIG_SUFFIX
+        (tmp_path / config_name).write_bytes((SCENARIOS / config_name).read_bytes())
+    with pytest.raises(scenario.ScenarioError, match="load_per_elevator_per_5_min"):
+        scenario.expand_comparison_set(broken)
 
 
 # ---------------------------------------------------------------------------
@@ -294,7 +379,8 @@ def test_tc_gen_8_the_defaults_and_the_settings_the_engine_gets() -> None:
 
 def test_tc_gen_9_a_stored_list_is_read_and_a_traffic_block_is_generated() -> None:
     """TC-GEN-9: a stored list is the file read by the class reader; a traffic block is the generator's
-    list for exactly its settings, elevators out of service included."""
+    list for exactly its settings, elevators out of service included; so is each of the 40 scenarios
+    of the comparison set, with the seed its expansion names (1 to 5)."""
     byhand = scenario.load_scenario(SCENARIOS / "byhand_4_floors.scenario.json")
     stored = contract_io.read_requests(SCENARIOS / "byhand_4_floors.requests.csv", byhand.config)
     assert byhand.requests == stored
@@ -313,6 +399,33 @@ def test_tc_gen_9_a_stored_list_is_read_and_a_traffic_block_is_generated() -> No
             loaded.out_of_service,
         )
         assert loaded.requests == made, name
+    loaded_set = scenario.load_comparison_set(scenario.COMPARISON_SET)
+    for obj, item in zip(scenario.expand_comparison_set(scenario.COMPARISON_SET), loaded_set, strict=True):
+        asked = obj["traffic"]
+        made = generator.generate_requests(
+            item.config,
+            asked["profile"],
+            asked["requests"],
+            asked["mean_gap_s"],
+            asked["entry_share"],
+            asked["seed"],
+        )
+        assert item.requests == made, item.name
+
+
+def test_tc_gen_31_an_elevator_out_of_service_that_is_too_weak_is_refused_too(tmp_path: Path) -> None:
+    """TC-GEN-31: the by-hand building with E2 able to carry only 50 kg and out of service: the loader
+    refuses it (BUILD_SPEC section 5 refuses such an elevator at load and makes no exception for one out
+    of service; the engine checks every elevator too). The same scenario with the real E2 loads."""
+    raw = json.loads((SCENARIOS / "byhand_4_floors.config.json").read_text(encoding="utf-8"))
+    raw["building"]["elevators"][1]["max_weight_kg"] = WEAK_KG
+    (tmp_path / "weak.config.json").write_text(json.dumps(raw), encoding="utf-8")
+    stored = SCENARIOS / "byhand_4_floors.requests.csv"
+    (tmp_path / stored.name).write_bytes(stored.read_bytes())
+    weak = changed(GOOD, config="weak.config.json", out_of_service=["E2"])
+    with pytest.raises(scenario.ScenarioError, match='passenger_weight_kg: elevator "E2"'):
+        scenario.parse_scenario(weak, tmp_path, "weak.scenario.json")
+    scenario.parse_scenario(changed(weak, config=GOOD["config"]), SCENARIOS, "good.scenario.json")
 
 
 # ---------------------------------------------------------------------------

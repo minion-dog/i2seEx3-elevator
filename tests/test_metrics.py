@@ -29,6 +29,8 @@ SCENARIOS = REPO_ROOT / "scenarios"
 PRINTED = 0.0101  # times in the CSV files have 2 decimals: a difference of two of them is off by 0.01 s
 NEAREST = "nearest_elevator"
 BEST = "least_added_time"
+ONE_PERSON = 1  # the hand-made elevators take one passenger, so a second one in line is left behind
+BOARDING_S = 1.0  # the hand-made passengers take 1 s through the door, in and out
 
 # ---------------------------------------------------------------------------
 # HELPERS
@@ -36,8 +38,9 @@ BEST = "least_added_time"
 
 
 def elevator(name: str) -> ElevatorInfo:
-    """Returns a plain elevator record for a hand-made recording. name: its id."""
-    return ElevatorInfo(name, (0, 1, 2, 3), 0, 8, 640.0, 1.0, 1.0, 2.0, 2.0, True)
+    """Returns a plain elevator record for a hand-made recording: floors 0 to 3, one passenger at a time,
+    1 floor/s and 1 floor/s^2 (3 floors from rest to rest: 4 s), doors 2 s each way. name: its id."""
+    return ElevatorInfo(name, (0, 1, 2, 3), 0, ONE_PERSON, 640.0, 1.0, 1.0, 2.0, 2.0, True)
 
 
 def passenger(
@@ -45,59 +48,76 @@ def passenger(
     request_id: str,
     first: tuple[str, float],
     t_req: float,
-    elevator_id: str,
-    pickup_s: float | None,
-    dropoff_s: float | None,
+    route: tuple[str, int, int],
+    ride: tuple[float, float, float] | None = None,
     left_s: float | None = None,
 ) -> PassengerRecord:
     """Returns one passenger record of a hand-made recording.
 
     number: the order of sending. request_id: the id. first: the first id and its time, seconds.
-    t_req: the time of this request. elevator_id: the elevator. pickup_s, dropoff_s, left_s: seconds or None.
+    t_req: the time of this request, seconds. route: the elevator, src and dst.
+    ride: PICKUP, through the door, DROPOFF, seconds; None when the passenger never boarded (leaving
+    takes BOARDING_S after DROPOFF). left_s: when the passenger was released as left behind, seconds.
     """
-    boarded = None if pickup_s is None else pickup_s + 1.0
-    exited = None if dropoff_s is None else dropoff_s + 1.0
+    pickup_s = None
+    boarded_s = None
+    dropoff_s = None
+    exited_s = None
+    if ride is not None:
+        pickup_s, boarded_s, dropoff_s = ride
+        exited_s = dropoff_s + BOARDING_S
+    elevator_id, src, dst = route
     return PassengerRecord(
         number,
         request_id,
         first[0],
         first[1],
         t_req,
-        0,
-        3,
+        src,
+        dst,
         elevator_id,
         pickup_s,
-        boarded,
+        boarded_s,
         dropoff_s,
-        exited,
+        exited_s,
         left_s,
     )
 
 
 def hand_made() -> Recording:
-    """Returns the recording worked out on paper in test_tc_met_1.
+    """Returns the recording worked out on paper in test_tc_met_1, played by the rules (BUILD_SPEC 4).
 
-    A: 10 -> pickup 12 -> drop-off 30. B: 11 -> 16 -> 41. D: 13 -> 14 -> 23.
-    C: asks at 12, is left behind at 20, asks again as C~2 at 20, is left behind at 35, asks again as C~3
-    at 35, is picked up at 40 and dropped off at 72. E: asks at 60 and the run stops before its pickup.
+    Elevators of one person (elevator()); boarding 1 s. Both stand at floor 0 at the start.
+    E1: A asks at 10 (doors open 10 -> 12), boards 12 -> 13. C asks at 12 and joins the line: no room, left
+    behind at 13. D asks at 13 from floor 3. Doors close 13 -> 15; E1 leaves for floor 3 and C is released
+    at 15 and asks again as C~2. Floor 3 at 19, doors open at 21: A's DROPOFF, A out 21 -> 22, D in 22 -> 23
+    (PICKUP 21), doors closed at 25. Floor 0 at 29, open at 31: D's DROPOFF, D out 31 -> 32, C~3 in 32 -> 33
+    (PICKUP 31), closed at 35. Floor 3 at 39, open at 41: C~3's DROPOFF; out 41 -> 42, closed at 44.
+    E2: B asks at 11 (open 11 -> 13), boards 13 -> 14 (PICKUP 13), doors close 14 -> 16. C~2 asks at 15 and
+    is assigned E2 while its doors close: they open again 16 -> 18; no room, left behind; closed at 20;
+    E2 leaves and C~2 is released at 20 and asks again as C~3, assigned E1. Floor 3 at 24, open at 26:
+    B's DROPOFF, out 26 -> 27, closed at 29. E asks at 50 and is given E2; the run stops at 53, while E2
+    is still on its way to floor 0.
     """
-    recording = Recording(scenario_name="hand", method=NEAREST, end_time_s=80.0)
+    recording = Recording(scenario_name="hand", method=NEAREST, end_time_s=53.0)
     recording.elevators = [elevator("E1"), elevator("E2")]
     recording.passengers = [
-        passenger(1, "A", ("A", 10.0), 10.0, "E1", 12.0, 30.0),
-        passenger(2, "B", ("B", 11.0), 11.0, "E2", 16.0, 41.0),
-        passenger(3, "C", ("C", 12.0), 12.0, "E1", None, None, 20.0),
-        passenger(4, "D", ("D", 13.0), 13.0, "E1", 14.0, 23.0),
-        passenger(5, "C~2", ("C", 12.0), 20.0, "E1", None, None, 35.0),
-        passenger(6, "E", ("E", 60.0), 60.0, "E2", None, None),
-        passenger(7, "C~3", ("C", 12.0), 35.0, "E2", 40.0, 72.0),
+        passenger(1, "A", ("A", 10.0), 10.0, ("E1", 0, 3), (12.0, 13.0, 21.0)),
+        passenger(2, "B", ("B", 11.0), 11.0, ("E2", 0, 3), (13.0, 14.0, 26.0)),
+        passenger(3, "C", ("C", 12.0), 12.0, ("E1", 0, 3), left_s=15.0),
+        passenger(4, "D", ("D", 13.0), 13.0, ("E1", 3, 0), (21.0, 23.0, 31.0)),
+        passenger(5, "C~2", ("C", 12.0), 15.0, ("E2", 0, 3), left_s=20.0),
+        passenger(6, "C~3", ("C", 12.0), 20.0, ("E1", 0, 3), (31.0, 33.0, 41.0)),
+        passenger(7, "E", ("E", 50.0), 50.0, ("E2", 0, 3)),
     ]
-    recording.stops = [  # off, on, left: 1 + 2 + 1 + 1 + 1 = 6 passengers through the doors in 5 stops
-        StopRow("E1", 0, 10.0, 12.0, 13.0, 15.0, 0, 1, 0),
-        StopRow("E1", 0, 18.0, 20.0, 21.0, 23.0, 1, 1, 1),
-        StopRow("E1", 3, 28.0, 30.0, 31.0, 33.0, 1, 0, 0),
-        StopRow("E2", 0, 14.0, 16.0, 17.0, 19.0, 0, 1, 0),
-        StopRow("E2", 3, 39.0, 41.0, 42.0, 44.0, 1, 0, 0),
+    recording.stops = [  # in the order the doors closed; off + on: 1+1+0+2+1+2+1 = 8 through the doors
+        StopRow("E1", 0, 10.0, 12.0, 13.0, 15.0, 0, 1, 1),
+        StopRow("E2", 0, 11.0, 13.0, 14.0, 16.0, 0, 1, 0),
+        StopRow("E2", 0, 16.0, 18.0, 18.0, 20.0, 0, 0, 1),
+        StopRow("E1", 3, 19.0, 21.0, 23.0, 25.0, 1, 1, 0),
+        StopRow("E2", 3, 24.0, 26.0, 27.0, 29.0, 1, 0, 0),
+        StopRow("E1", 0, 29.0, 31.0, 33.0, 35.0, 1, 1, 0),
+        StopRow("E1", 3, 39.0, 41.0, 42.0, 44.0, 1, 0, 0),
     ]
     return recording
 
@@ -151,26 +171,27 @@ def read_rows(path: Path) -> list[dict[str, str]]:
 
 
 def test_tc_met_1_the_numbers_of_a_hand_made_run_as_worked_out_on_paper() -> None:
-    """TC-MET-1: totals A 20, B 30, D 10, C 72 - 12 = 60 (from C's FIRST request, across two retries);
-    waits 2, 5, 1, 40 - 12 = 28; the class's own total of C~3 is 72 - 35 = 37."""
+    """TC-MET-1: totals A 21 - 10 = 11, B 26 - 11 = 15, D 31 - 13 = 18, C 41 - 12 = 29 (from C's FIRST
+    request, across two retries); waits 2, 2, 8, 31 - 12 = 19; the class's own total of C~3 is
+    41 - 20 = 21."""
     found = metrics.run_metrics(hand_made())
     assert list(found) == list(metrics.METRIC_KEYS)
     assert found["passengers"] == 5  # A, B, C, D, E
     assert found["arrived"] == 4  # E never arrived
-    assert found["mean_total_s"] == 30.0  # (20 + 30 + 10 + 60) / 4
-    assert found["median_total_s"] == 20.0  # sorted 10, 20, 30, 60: rank ceil(0.5 * 4) = 2
-    assert found["p90_total_s"] == 60.0  # rank ceil(0.9 * 4) = 4
-    assert found["p95_total_s"] == 60.0  # rank ceil(0.95 * 4) = 4
-    assert found["max_total_s"] == 60.0
-    assert found["mean_wait_s"] == 9.0  # (2 + 5 + 1 + 28) / 4
-    assert found["max_wait_s"] == 28.0
-    assert found["mean_request_total_s"] == 24.25  # (20 + 30 + 10 + 37) / 4
+    assert found["mean_total_s"] == 18.25  # (11 + 15 + 18 + 29) / 4
+    assert found["median_total_s"] == 15.0  # sorted 11, 15, 18, 29: rank ceil(0.5 * 4) = 2
+    assert found["p90_total_s"] == 29.0  # rank ceil(0.9 * 4) = 4
+    assert found["p95_total_s"] == 29.0  # rank ceil(0.95 * 4) = 4
+    assert found["max_total_s"] == 29.0
+    assert found["mean_wait_s"] == 7.75  # (2 + 2 + 8 + 19) / 4
+    assert found["max_wait_s"] == 19.0
+    assert found["mean_request_total_s"] == 16.25  # (11 + 15 + 18 + 21) / 4
     assert found["left_behind"] == 1  # C, once counted although left behind twice
     assert found["retries"] == 2  # C~2 and C~3
-    assert found["stops"] == 5
-    assert found["stops_per_elevator"] == {"E1": 3, "E2": 2}
-    assert found["passengers_per_stop"] == 1.2  # 6 through the doors / 5 stops
-    assert found["end_time_s"] == 80.0
+    assert found["stops"] == 7
+    assert found["stops_per_elevator"] == {"E1": 4, "E2": 3}
+    assert found["passengers_per_stop"] == 8 / 7  # 8 through the doors / 7 stops
+    assert found["end_time_s"] == 53.0
 
 
 def test_tc_met_2_the_numbers_go_to_json_unchanged() -> None:
@@ -274,6 +295,49 @@ def test_tc_met_8_a_run_result_names_its_building_profile_and_seed() -> None:
     )
 
 
+def test_tc_met_10_a_profile_counts_only_when_the_best_method_holds_on_every_building() -> None:
+    """TC-MET-10: morning_up on two buildings, the best method at or below on b1 (40 < 50) and worse on b2
+    (60 > 50); mixed on b1 at or below. Row flags True, False, True; the verdict counts only mixed, so a
+    profile lost on one building is not counted as won (PLAN M2b: "at least 3 of 4 profiles")."""
+    runs: list[metrics.RunResult] = []
+    for place, profile, near, best in (("b1", "morning_up", 50.0, 40.0), ("b2", "morning_up", 50.0, 60.0)):
+        runs.append(metrics.RunResult(place, profile, 1, 10, NEAREST, numbers(near, near, near, 0)))
+        runs.append(metrics.RunResult(place, profile, 1, 10, BEST, numbers(best, best, best, 0)))
+    runs.append(metrics.RunResult("b1", "mixed", 1, 10, NEAREST, numbers(30.0, 30.0, 30.0, 0)))
+    runs.append(metrics.RunResult("b1", "mixed", 1, 10, BEST, numbers(30.0, 30.0, 30.0, 0)))
+    table = metrics.compare(runs, BEST)
+    flags = [(row["building"], row["profile"], row["best_not_worse"]) for row in table["rows"]]
+    assert flags == [("b1", "morning_up", True), ("b2", "morning_up", False), ("b1", "mixed", True)]
+    assert table["verdict"] == {"best": BEST, "profiles": 2, "best_not_worse_on": 1}
+
+
+def test_tc_met_11_a_seed_without_a_number_leaves_the_cell_without_a_number() -> None:
+    """TC-MET-11: each number of a row is over ALL its seeds (BUILD_SPEC 10). Nearest elevator has nobody
+    arrived on seed 2 (mean total None): its mean total and its worst passenger are None, not seed 1's
+    numbers alone; its left behind, known on both seeds, is summed. A method with no run for seed 2 has no
+    number at all. A row with a cell missing is never counted as "at or below": it is not known."""
+    runs = [
+        metrics.RunResult("b", "lunch", 1, 10, NEAREST, numbers(40.0, 80.0, 10.0, 1)),
+        metrics.RunResult("b", "lunch", 1, 10, BEST, numbers(30.0, 60.0, 5.0, 0)),
+        metrics.RunResult("b", "lunch", 2, 10, NEAREST, numbers(40.0, 80.0, 10.0, 2)),
+        metrics.RunResult("b", "lunch", 2, 10, BEST, numbers(30.0, 60.0, 5.0, 0)),
+        metrics.RunResult("b", "lunch", 1, 10, "other", numbers(20.0, 20.0, 2.0, 0)),
+    ]
+    runs[2].metrics["mean_total_s"] = None  # nobody arrived: run_metrics gives None for every time
+    runs[2].metrics["max_total_s"] = None
+    table = metrics.compare(runs, BEST)
+    row = table["rows"][0]
+    assert row["seeds"] == 2
+    assert row["mean_total_s"] == {NEAREST: None, BEST: 30.0, "other": None}
+    assert row["max_total_s"] == {NEAREST: None, BEST: 60.0, "other": None}
+    assert row["worst_mean_total_s"] == {NEAREST: None, BEST: 30.0, "other": None}
+    assert row["mean_wait_s"] == {NEAREST: 10.0, BEST: 5.0, "other": None}
+    assert row["left_behind"] == {NEAREST: 3, BEST: 0, "other": None}
+    assert row["best_not_worse"] is False
+    assert table["verdict"]["best_not_worse_on"] == 0
+    assert metrics.compare(runs[:2], BEST)["rows"][0]["best_not_worse"] is True  # seed 1 alone: complete
+
+
 # ---------------------------------------------------------------------------
 # TESTS: a real run, and a second way of computing its numbers
 # ---------------------------------------------------------------------------
@@ -296,8 +360,12 @@ def test_tc_met_9_a_real_run_gives_the_numbers_of_its_output_files(tmp_path: Pat
     picked: dict[str, float] = {}
     dropped: dict[str, float] = {}
     for row in output:
-        times = {"ASSIGN": asked, "PICKUP": picked, "DROPOFF": dropped}[row["event"]]
-        times[row["request_id"]] = float(row["time_s"])
+        if row["event"] == "ASSIGN":
+            asked[row["request_id"]] = float(row["time_s"])
+        elif row["event"] == "PICKUP":
+            picked[row["request_id"]] = float(row["time_s"])
+        else:
+            dropped[row["request_id"]] = float(row["time_s"])
     totals: list[float] = []
     waits: list[float] = []
     own: list[float] = []

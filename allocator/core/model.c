@@ -185,6 +185,8 @@ void departure(Allocator *a, int e, const StateReport *r)
     int stayed = 0;
     int line = 0;
     long early;
+    long events;
+    long visits;
     int replayed = 0;
     int n;
     int boarders = 0;
@@ -214,8 +216,12 @@ void departure(Allocator *a, int e, const StateReport *r)
         }
     }
     early = a->counters.early_replays;
+    events = a->counters.events;
+    visits = a->counters.visits;
     (void)look_ahead(a, e, td, NULL);   /* the replay of this stop; at std 0 it boards exactly who boarded */
     a->counters.early_replays = early;  /* a copy that leaves at the departure itself did not leave early */
+    a->counters.events = events;        /* the counters of work belong to the last request */
+    a->counters.visits = visits;
     for (i = 0; i < a->trip_count; i++)
     {
         const TripRecord *copy = &a->scratch[i];
@@ -380,7 +386,8 @@ void contradiction(Allocator *a, int e, const StateReport *r)
  * matters when door_open_s is 0 and the opening falls on that same instant); the copy never leaves
  * the stop before `now` (its doors are taken as open at `now`, early_replays + 1). Moving: the copy
  * continues the leg. Idle: the copy is idle. A copy that does not end within MAX_PLAY_EVENTS, or meets
- * a rule it cannot follow, counts in play_overruns.
+ * a rule it cannot follow, counts in play_overruns. The events of the replay and of a play that ended,
+ * and the copy of the new passenger, go into the counters events and visits (check P9).
  */
 ElevatorMachine *look_ahead(Allocator *a, int e, double now, const TripRecord *extra)
 {
@@ -408,6 +415,7 @@ ElevatorMachine *look_ahead(Allocator *a, int e, double now, const TripRecord *e
     if (extra != NULL)
     {
         a->scratch[a->trip_count] = *extra;
+        a->counters.visits += 1;
         result = machine_assign(machine, a->trip_count, now);
     }
     if (result >= 0)
@@ -417,7 +425,9 @@ ElevatorMachine *look_ahead(Allocator *a, int e, double now, const TripRecord *e
     if (result < 0)
     {
         a->counters.play_overruns += 1;
+        return machine;
     }
+    a->counters.events += result;
     return machine;
 }
 
@@ -489,8 +499,9 @@ static int count_trips(const Allocator *a, int e)
 /*
  * Builds the look-ahead machine of one elevator on the scratch area, as the model has it now.
  * a: the allocator. e: the elevator's index. with_waiting: false leaves the waiting passengers out
- * (look_ahead() replays them one by one). Every open trip is copied to a->scratch at its own index.
- * The passenger weight is a->passenger_kg, the one measured by the reports (on_state).
+ * (look_ahead() replays them one by one). Every open trip of this elevator is copied to a->scratch at
+ * its own index, and counted in visits; the trips of the other elevators are not copied (check P9), and
+ * their places keep whatever they held: nothing reads them. The passenger weight is a->passenger_kg, the one measured by the reports (on_state).
  * Moving: the machine is on the model's leg. At a stop: its doors open at T, or it is idle when the
  * stop was begun from idle (look_ahead() assigns its first passenger, which opens the doors). Idle: idle.
  * Returns the machine: a->machine.
@@ -509,7 +520,11 @@ static ElevatorMachine *load_machine(Allocator *a, int e, bool with_waiting)
     {
         const TripRecord *item = &a->trips[i];
 
-        a->scratch[i] = *item;
+        if (item->elevator == e)
+        {
+            a->scratch[i] = *item;
+            a->counters.visits += 1;
+        }
         if (item->elevator == e && (item->flags & TRIP_RIDING) != 0)
         {
             machine->riders[machine->rider_count] = (unsigned short)i;
@@ -538,7 +553,7 @@ static ElevatorMachine *load_machine(Allocator *a, int e, bool with_waiting)
 
 /*
  * Replays a copy's events at its stop up to a time; it never leaves the stop before that time.
- * a: the allocator (its early_replays counter). machine: the copy, at a stop. t: the time, seconds.
+ * a: the allocator (its counters early_replays and events). machine: the copy, at a stop. t: the time, seconds.
  * An event of the same instant (within EPS) comes first, as in the engine (PLAN 6.6). When the doors
  * would finish closing and the copy would leave (decide() would neither reopen nor stay), the doors
  * are taken as open at t instead: the real elevator has not left yet.
@@ -560,6 +575,7 @@ static void replay_until(Allocator *a, ElevatorMachine *machine, double t)
             }
         }
         (void)machine_on_event(machine, machine->next_time);   /* at a stop that never leaves: no error */
+        a->counters.events += 1;
     }
 }
 
@@ -720,7 +736,7 @@ int alloc_set_config(Allocator *a, const SimConfig *cfg)
     }
     memmove(&a->config, cfg, sizeof(a->config));    /* memmove: cfg may be the draft or the config of `a` itself */
     a->configured = true;
-    a->method = ALLOC_METHOD_NEAREST_ELEVATOR;      /* the default until Least added time exists (BUILD_SPEC 8.3) */
+    a->method = ALLOC_METHOD_LEAST_ADDED_TIME;      /* the default after a config from M2b on (PLAN I1) */
     a->time_s = 0.0;
     a->requests = 0;
     memset(&a->counters, 0, sizeof(a->counters));
@@ -729,6 +745,9 @@ int alloc_set_config(Allocator *a, const SimConfig *cfg)
     memset(a->trips, 0, sizeof(a->trips));
     memset(a->scratch, 0, sizeof(a->scratch));
     memset(&a->look, 0, sizeof(a->look));
+    memset(a->before_s, 0, sizeof(a->before_s));
+    memset(a->before_flags, 0, sizeof(a->before_flags));
+    memset(&a->explanation, 0, sizeof(a->explanation));
     a->trip_count = 0;
     a->passenger_kg = PASSENGER_KG;
     for (i = 0; i < a->config.elevator_count; i++)
@@ -778,6 +797,8 @@ int alloc_on_service(Allocator *a, int elevator, double time_s, bool in_service)
 /* Forecasts one page of the open trips and the next door openings (details in alloc.h). */
 int alloc_predict(Allocator *a, Prediction *out, int from, int cap)
 {
+    long events;
+    long visits;
     int e;
     int k;
 
@@ -785,6 +806,8 @@ int alloc_predict(Allocator *a, Prediction *out, int from, int cap)
     {
         return ALLOC_ERR_NO_CONFIG;
     }
+    events = a->counters.events;
+    visits = a->counters.visits;
     for (e = 0; e < a->config.elevator_count; e++)
     {
         catch_up(a, e, a->time_s);
@@ -821,6 +844,8 @@ int alloc_predict(Allocator *a, Prediction *out, int from, int cap)
             }
         }
     }
+    a->counters.events = events;        /* the counters of work keep the last request's */
+    a->counters.visits = visits;
     return a->trip_count;
 }
 

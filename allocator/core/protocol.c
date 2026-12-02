@@ -50,6 +50,7 @@
 #define WORDS_FLOOR_TWICE "a list of floors names a floor twice"                        /* the contract */
 #define WORDS_NO_FLOORS "a list of floors is empty"                                     /* the contract */
 #define WORDS_RANGE "a range of floors has its max below its min (contract rule 4)"     /* rule V11 */
+#define WORDS_FROM_BEYOND "from lies beyond the last candidate"                         /* `explain` (D49) */
 
 /* What each AllocError means, in plain words; the place in the list is the error's number without its sign. */
 static const char *const ERROR_WORDS[] = {
@@ -68,7 +69,8 @@ static const char *const ERROR_WORDS[] = {
     "src and dst are the same floor (contract rule 6)",
     "no elevator in service stops at both floors (contract rule 6)",
     "unknown method",
-    "too many open trips"};
+    "too many open trips",
+    "no request was answered since the config"};
 
 /* The keys of every object that is read. Required keys come first; the enum names their places. */
 static const char *const ENVELOPE_KEYS[] = {"type", "body"};
@@ -159,7 +161,7 @@ enum
     SERVICE_FLAG
 };
 static const char *const METHOD_KEYS[] = {"name"};
-static const char *const PREDICT_KEYS[] = {"from"};
+static const char *const FROM_KEYS[] = {"from"};      /* the body of `predict` and of `explain` */
 static const char *const STATUS_WORDS[] = {"idle", "moving", "at_stop"};   /* by Tracked.status (model.h) */
 static const char *const METHOD_NAMES[] = {"nearest_elevator", "least_added_time"};    /* in AllocMethod order */
 
@@ -894,6 +896,7 @@ static const char *on_info(Allocator *a, JsonReader *r, Reply *reply)
     put_whole(reply, ",\"reply_bytes\":", LIMIT_REPLY_BYTES);
     put_whole(reply, ",\"id_bytes\":", LIMIT_ID_BYTES);
     put_whole(reply, ",\"predict_page\":", LIMIT_PREDICT_PAGE);
+    put_whole(reply, ",\"explain_page\":", LIMIT_EXPLAIN_PAGE);
     put_counters(reply, "},\"counters\":", &info.counters);
     put_whole(reply, ",\"memory\":{\"allocator_bytes\":", info.allocator_bytes);
     put_text(reply, ",\"free_heap\":null,\"min_free_stack\":null}");            /* the firmware fills these in M4 */
@@ -918,11 +921,11 @@ static const char *on_predict(Allocator *a, JsonReader *r, Reply *reply)
     int e;
 
     json_open(r, '{');
-    while (next_field(r, PREDICT_KEYS, COUNT_OF(PREDICT_KEYS), &seen) != NO_FIELD)
+    while (next_field(r, FROM_KEYS, COUNT_OF(FROM_KEYS), &seen) != NO_FIELD)
     {
         from = read_int(r, 0, LIMIT_OPEN_TRIPS);
     }
-    need_keys(r, seen, COUNT_OF(PREDICT_KEYS));
+    need_keys(r, seen, COUNT_OF(FROM_KEYS));
     if (r->error != NULL)
     {
         return r->error;
@@ -982,12 +985,79 @@ static const char *on_predict(Allocator *a, JsonReader *r, Reply *reply)
     return NULL;
 }
 
-/* Handles `explain`: built in M2b. Until then the body is not read; the reply is "not supported yet". */
-static const char *on_not_built(Allocator *a, JsonReader *r, Reply *reply)
+/*
+ * Handles `explain`: one page of the numbers kept when the last request was answered, from the candidate
+ * `from` (BUILD_SPEC 8.3, D49). A page holds at most LIMIT_EXPLAIN_PAGE candidates in config order; `next`
+ * is where the next page starts, null on the last. A number the method did not measure, or a time that
+ * will not happen, is null. `from` at or beyond the last candidate is an error. Nothing changes.
+ */
+static const char *on_explain(Allocator *a, JsonReader *r, Reply *reply)
 {
-    (void)r;
-    (void)reply;
-    return error_words(alloc_explain(a, NULL));
+    const Explanation *explanation = &a->explanation;
+    int page[LIMIT_EXPLAIN_PAGE];
+    unsigned seen = 0;
+    int from = 0;
+    int rows = 0;
+    int count;
+    int k;
+
+    json_open(r, '{');
+    while (next_field(r, FROM_KEYS, COUNT_OF(FROM_KEYS), &seen) != NO_FIELD)
+    {
+        from = read_int(r, 0, LIMIT_ELEVATORS);
+    }
+    need_keys(r, seen, COUNT_OF(FROM_KEYS));
+    if (r->error != NULL)
+    {
+        return r->error;
+    }
+    count = alloc_explain(a, page, &rows, from, LIMIT_EXPLAIN_PAGE);
+    if (count < 0)
+    {
+        return error_words(count);
+    }
+    if (from >= count)
+    {
+        return WORDS_FROM_BEYOND;
+    }
+    put_whole(reply, "{\"type\":\"explanation\",\"body\":{\"number\":", explanation->number);
+    put_text(reply, ",\"method\":\"");
+    put_text(reply, METHOD_NAMES[explanation->method]);
+    put_text(reply, "\",\"chosen\":\"");
+    put_text(reply, a->config.elevators[explanation->chosen].id);
+    put_text(reply, "\",\"candidates\":[");
+    for (k = 0; k < rows; k++)
+    {
+        const Candidate *c = &explanation->candidates[page[k]];
+
+        put_text(reply, k == 0 ? "{\"elevator_id\":\"" : ",{\"elevator_id\":\"");
+        put_text(reply, a->config.elevators[page[k]].id);
+        put_text(reply, c->has_room ? "\",\"has_room\":true" : "\",\"has_room\":false");
+        put_time(reply, ",\"cost_s\":", c->has_cost, c->cost_s);
+        put_time(reply, ",\"own_s\":", c->has_cost, c->own_s);
+        put_time(reply, ",\"added_s\":", c->has_cost, c->added_s);
+        put_time(reply, ",\"pickup_s\":", c->has_pickup, c->pickup_s);
+        put_time(reply, ",\"arrival_s\":", c->has_arrival, c->arrival_s);
+        if (c->has_new_left)
+        {
+            put_whole(reply, ",\"new_left\":", c->new_left);
+        }
+        else
+        {
+            put_text(reply, ",\"new_left\":null");
+        }
+        put_text(reply, "}");
+    }
+    if (from + rows < count)
+    {
+        put_whole(reply, "],\"next\":", from + rows);
+    }
+    else
+    {
+        put_text(reply, "],\"next\":null");
+    }
+    put_text(reply, "}}");
+    return NULL;
 }
 
 /* The message types, and the handler of each in the same order. */
@@ -995,7 +1065,7 @@ typedef const char *(*Handler)(Allocator *a, JsonReader *r, Reply *reply);
 static const char *const MESSAGE_TYPES[] = {"config", "method",  "service", "state",
                                             "request", "info",   "predict", "explain"};
 static const Handler HANDLERS[] = {on_config,  on_method, on_service, on_state,
-                                   on_request, on_info,   on_predict, on_not_built};
+                                   on_request, on_info,   on_predict, on_explain};
 
 /* ------------------------------------------------------------------------- */
 /* PUBLIC                                                                    */

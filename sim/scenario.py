@@ -13,6 +13,7 @@ expansion into 40 scenario objects is in this file too, in a stated order: build
 Not run on its own: the command line calls load_scenario(). Its tests: python -m pytest tests/test_scenario.py
 """
 
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -36,7 +37,6 @@ OPTIONAL_KEYS = ("requests", "traffic", "passenger_weight_kg", "out_of_service")
 TRAFFIC_KEYS = ("profile", "requests", "mean_gap_s", "seed")  # required keys of a traffic block
 LANGUAGES = ("he", "en")  # a title in Hebrew and in English (the page has both)
 NAME_PATTERN = re.compile(r"[a-z0-9_]{1,64}")  # a name is also a folder name under out/
-MAX_REQUESTS = 10000  # a traffic block makes at most this many requests (the teacher: about 1,000)
 SET_KEYS = (  # required keys of the comparison set
     "format",
     "note",
@@ -154,7 +154,8 @@ def expand_comparison_set(path: Path = COMPARISON_SET) -> list[dict[str, Any]]:
         definition = _object(contract_io.loads_strict(path.read_text(encoding="utf-8")), "", SET_KEYS)
         if definition["format"] != SET_FORMAT:
             raise ScenarioError(f"format must be {SET_FORMAT}")
-        load = _number(definition["load_per_elevator_per_5_min"], "load_per_elevator_per_5_min")
+        load_key = "load_per_elevator_per_5_min"
+        load = _number(definition[load_key], load_key, above_zero=True)
         expanded: list[dict[str, Any]] = []
         for item in _list(definition["buildings"], "buildings"):
             place = _object(item, "buildings[]", ("building", "title"))
@@ -242,8 +243,8 @@ def _parse_traffic(value: object) -> Traffic:
         known = ", ".join(generator.PROFILES)
         raise ScenarioError(f'traffic.profile: unknown profile "{profile}"; the profiles are: {known}')
     count = _whole(block["requests"], "traffic.requests")
-    if not 1 <= count <= MAX_REQUESTS:
-        raise ScenarioError(f"traffic.requests must be 1 to {MAX_REQUESTS}")
+    if not 1 <= count <= generator.MAX_REQUESTS:
+        raise ScenarioError(f"traffic.requests must be 1 to {generator.MAX_REQUESTS}")
     mean_gap_s = _number(block["mean_gap_s"], "traffic.mean_gap_s", above_zero=True)
     entry_share = generator.DEFAULT_ENTRY_SHARE
     if "entry_share" in block:
@@ -375,7 +376,10 @@ def _list(value: object, where: str) -> list[Any]:
 
 
 def _text(value: object, where: str, non_empty: bool = False) -> str:
-    """Returns a value when it is text. where: its place. non_empty: True refuses ""."""
+    """Returns a value when it is text.
+
+    value: the parsed JSON. where: its place, for the message. non_empty: True refuses "".
+    """
     if not isinstance(value, str):
         raise ScenarioError(f"{where} must be a text")
     if non_empty and value == "":
@@ -384,17 +388,26 @@ def _text(value: object, where: str, non_empty: bool = False) -> str:
 
 
 def _whole(value: object, where: str) -> int:
-    """Returns a value when it is a whole number; 42.0 and true are not. where: its place."""
+    """Returns a value when it is a whole number; 42.0 and true are not (decision D42).
+
+    value: the parsed JSON. where: its place, for the message.
+    """
     if isinstance(value, bool) or not isinstance(value, int):
         raise ScenarioError(f"{where} must be a whole number")
     return value
 
 
 def _number(value: object, where: str, above_zero: bool = False) -> float:
-    """Returns a value as a float when it is a number, 0 or more (above 0 with above_zero). where: place."""
+    """Returns a value as a float when it is a finite number, 0 or more.
+
+    value: the parsed JSON; 1e999 in a file arrives here as infinity and is refused.
+    where: its place, for the message. above_zero: True refuses 0 too.
+    """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ScenarioError(f"{where} must be a number")
     number = float(value)
+    if not math.isfinite(number):
+        raise ScenarioError(f"{where} must be a finite number")
     if above_zero and number <= 0.0:
         raise ScenarioError(f"{where} must be above 0")
     if number < 0.0:

@@ -428,7 +428,7 @@ Memory budget of the whole `Allocator` object: at most 72 KB (trips 512 x 32 byt
 ```
 
 - `config` is a class-contract file, untouched. Exactly one of `requests` (a stored list) and `traffic` (generated) is given.
-- Profiles: `morning_up` (most trips start at the entry floors: the lobby and every floor below it), `lunch`, `afternoon_down`, `mixed`. The generator never writes two requests with the same time, and only pairs that some in-service elevator serves.
+- Profiles: `morning_up` (most trips start at the entry floors: the lobby and every floor below it; the lobby, the main entry floor of the contract, takes 70% of those trips, D50), `lunch`, `afternoon_down` (the mirror image), `mixed`. Limits of the generator and the rules of the comparison table: D51. The generator never writes two requests with the same time, and only pairs that some in-service elevator serves.
 - The demo set: `byhand_4_floors` (3 requests, the by-hand sheet), `video_4_floors`, `check_7_floors`, `office_morning`, `office_lunch`, `office_afternoon`, `office_mixed`, `tower_outage`, `tower_overload`.
 - The comparison set (4 profiles x 5 seeds on two buildings) is committed before Least added time exists and is not tuned afterwards.
 

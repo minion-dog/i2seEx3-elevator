@@ -2,7 +2,7 @@
 
 The generator draws from random.Random(seed) only, so the same arguments always give the same list, in
 any process. Each test names what it measures; the buildings are the ones of scenarios/. The numbering
-goes on from tests/test_scenario.py (TC-GEN-1 to TC-GEN-13 are there).
+goes on from tests/test_scenario.py (TC-GEN-1 to TC-GEN-13 and TC-GEN-30 to TC-GEN-32 are there).
 
 Run: python -m pytest tests/test_generator.py
 """
@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from sim import contract_io, generator
+from sim import contract_io, generator, scenario
 from sim.model import Request, SimConfig
 
 # ---------------------------------------------------------------------------
@@ -31,18 +31,36 @@ SHARE_POINTS = 0.05  # a measured share must be within 5 points of entry_share (
 ENTRY_SHARE = 0.85  # the entry share of the tests, as in the scenario files
 MEAN_GAP_S = 6.0  # the mean gap between two requests in the tests, seconds
 TICKS = 100  # request times are whole hundredths of a second
+HALF = 0.5  # mixed: a trip goes up as often as down
+WAVES = 4  # lunch: down, up, down, up, a quarter of the list each (scenarios/README.md)
+MEAN_TOLERANCE = 0.1  # a measured mean gap over 1,000 requests is within 10% of the asked one
+SPREAD_SHARE = 0.8  # an exponential gap's spread is its mean (measured 0.96 to 1.05); a uniform one's 0.58
+CHILD_COUNT = 300  # TC-GEN-15: requests per generated list in each child process
+CHILD_GAP_S = 4.0  # TC-GEN-15: their mean gap, seconds
+CHILD_SEED = 7  # TC-GEN-15: their seed
+CHILD_ALLOCATOR_SEED = 5  # TC-GEN-15: the seed of the scripted allocator of the run
+SAME_BYTES = ("requests.csv", "output.csv", "stops.csv", "retries.csv")  # TC-GEN-15 (P7, and the retries)
 BUILDINGS = (  # (config file, elevators out of service): the cases of the rule-6 test
     ("ariel_tower", ()),  # E2 skips floors 1 to 9
     ("ariel_tower", ("E1",)),  # only the elevator that skips floors is left
     ("tower_20_floors", ("E2",)),  # four elevators, one out of service
     ("check_7_floors", ()),
 )
-CHILD_PROGRAM = (  # what each child process runs: one generated list written to a file
+CHILD_PROGRAM = (  # what each child process writes: a list of each profile, and one run of tower_outage
     "import sys\n"
-    "from sim import contract_io, generator\n"
-    "config = contract_io.load_config(sys.argv[1])\n"
-    "requests = generator.generate_requests(config, 'mixed', 300, 4.0, 0.85, 7, ('E2',))\n"
-    "contract_io.write_requests(sys.argv[2], requests)\n"
+    "from pathlib import Path\n"
+    "sys.path.insert(0, sys.argv[1])\n"
+    "import helpers\n"
+    "from sim import contract_io, engine, generator, scenario\n"
+    "out = Path(sys.argv[2])\n"
+    "loaded = scenario.load_scenario(sys.argv[3])\n"
+    "for profile in generator.PROFILES:\n"
+    f"    made = generator.generate_requests(loaded.config, profile, {CHILD_COUNT}, {CHILD_GAP_S}, "
+    f"{ENTRY_SHARE}, {CHILD_SEED}, loaded.out_of_service)\n"
+    "    contract_io.write_requests(out / (profile + '.csv'), made)\n"
+    "contract_io.write_requests(out / 'requests.csv', loaded.requests)\n"
+    f"allocator = helpers.Seeded({CHILD_ALLOCATOR_SEED})\n"
+    "engine.run(loaded.config, loaded.requests, scenario.run_settings(loaded), allocator).save(out)\n"
 )
 
 # ---------------------------------------------------------------------------
@@ -84,6 +102,21 @@ def share(requests: list[Request], floors: tuple[int, ...], end: str) -> float:
     return hits / len(requests)
 
 
+def gap_mean_and_spread(requests: list[Request]) -> tuple[float, float]:
+    """Returns the mean and the standard deviation of a list's gaps, in seconds; the first gap is from 0.
+
+    requests: the list, sorted by time.
+    """
+    gaps: list[float] = []
+    last = 0.0
+    for request in requests:
+        gaps.append(request.time_s - last)
+        last = request.time_s
+    mean = sum(gaps) / len(gaps)
+    spread = math.sqrt(sum((gap - mean) * (gap - mean) for gap in gaps) / len(gaps))
+    return mean, spread
+
+
 # ---------------------------------------------------------------------------
 # TESTS
 # ---------------------------------------------------------------------------
@@ -102,19 +135,31 @@ def test_tc_gen_14_the_same_seed_gives_the_same_list_and_another_seed_another() 
 
 
 def test_tc_gen_15_two_processes_with_other_hash_seeds_write_the_same_bytes(tmp_path: Path) -> None:
-    """TC-GEN-15: PYTHONHASHSEED 1 and 2 in two separate processes write byte-identical files (P7)."""
-    outputs: list[bytes] = []
+    """TC-GEN-15: PYTHONHASHSEED 1 and 2 in two separate processes write byte-identical files (P7): a
+    generated list of each profile on tower_20_floors with E2 out of service, and tower_outage's
+    requests.csv, output.csv, stops.csv and retries.csv after a run with a scripted allocator."""
+    outputs: list[dict[str, bytes]] = []
+    outage = SCENARIOS / "tower_outage.scenario.json"
+    names = SAME_BYTES + tuple(profile + ".csv" for profile in generator.PROFILES)
     for hash_seed in ("1", "2"):
-        target = tmp_path / f"requests_{hash_seed}.csv"
+        target = tmp_path / f"hash_seed_{hash_seed}"
+        target.mkdir()
         env = dict(os.environ)
         env["PYTHONHASHSEED"] = hash_seed
-        config = str(SCENARIOS / "tower_20_floors.config.json")
-        command = [sys.executable, "-c", CHILD_PROGRAM, config, str(target)]
-        done = subprocess.run(command, cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=60)
+        command = [sys.executable, "-c", CHILD_PROGRAM, str(REPO_ROOT / "tests"), str(target), str(outage)]
+        done = subprocess.run(command, cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=120)
         assert done.returncode == 0, done.stderr
-        outputs.append(target.read_bytes())
-    assert outputs[0] == outputs[1]
-    assert outputs[0].count(b"\n") == 301  # the header and 300 rows
+        found: dict[str, bytes] = {}
+        for name in names:
+            found[name] = (target / name).read_bytes()
+        outputs.append(found)
+    for name in names:
+        assert outputs[0][name] == outputs[1][name], name
+    rows = len(scenario.load_scenario(outage).requests)
+    assert outputs[0]["requests.csv"].count(b"\n") == rows + 1  # the header and the rows
+    assert outputs[0]["output.csv"].count(b"\n") >= 3 * rows + 1  # ASSIGN, PICKUP and DROPOFF of each
+    for profile in generator.PROFILES:
+        assert outputs[0][profile + ".csv"].count(b"\n") == CHILD_COUNT + 1, profile
 
 
 @pytest.mark.parametrize("profile", generator.PROFILES)
@@ -217,7 +262,7 @@ def test_tc_gen_23_lunch_goes_down_to_the_lobby_and_up_from_it_in_waves() -> Non
     config = building("ariel_tower")
     lobby = generator.lobby_of(config.building)
     only = make("ariel_tower", "lunch", count=BIG_COUNT, entry_share=1.0)
-    quarter = BIG_COUNT // generator.LUNCH_WAVES
+    quarter = BIG_COUNT // WAVES
     for index, request in enumerate(only):
         if (index // quarter) % 2 == 0:
             assert request.dst == lobby and request.src > lobby, request
@@ -238,22 +283,18 @@ def test_tc_gen_24_mixed_uses_every_floor_in_both_directions() -> None:
         assert any(request.src == floor for request in requests), floor
         assert any(request.dst == floor for request in requests), floor
     ups = sum(1 for request in requests if request.dst > request.src)
-    assert abs(ups / BIG_COUNT - 0.5) <= SHARE_POINTS
+    assert abs(ups / BIG_COUNT - HALF) <= SHARE_POINTS
 
 
-def test_tc_gen_25_the_gaps_are_exponential_with_the_asked_mean() -> None:
-    """TC-GEN-25: over 1,000 requests the mean gap is within 10% of mean_gap_s, and gaps vary a lot
-    (the standard deviation of an exponential gap equals its mean; here it is at least half of it)."""
-    requests = make("tower_20_floors", "mixed", count=BIG_COUNT)
-    gaps: list[float] = []
-    last = 0.0
-    for request in requests:
-        gaps.append(request.time_s - last)
-        last = request.time_s
-    mean = sum(gaps) / len(gaps)
-    spread = math.sqrt(sum((gap - mean) * (gap - mean) for gap in gaps) / len(gaps))
-    assert abs(mean - MEAN_GAP_S) <= 0.1 * MEAN_GAP_S
-    assert spread >= 0.5 * MEAN_GAP_S
+@pytest.mark.parametrize("profile", generator.PROFILES)
+def test_tc_gen_25_the_gaps_are_exponential_with_the_asked_mean(profile: str) -> None:
+    """TC-GEN-25: in every profile and for each of 5 seeds, over 1,000 requests the mean gap is within 10%
+    of mean_gap_s, and the gaps spread as an exponential's do: the standard deviation of an exponential
+    gap equals its mean; here it is at least 0.8 of it (a uniform gap's would be 0.58)."""
+    for seed in SEEDS:
+        mean, spread = gap_mean_and_spread(make("tower_20_floors", profile, seed=seed, count=BIG_COUNT))
+        assert abs(mean - MEAN_GAP_S) <= MEAN_TOLERANCE * MEAN_GAP_S, seed
+        assert spread >= SPREAD_SHARE * MEAN_GAP_S, seed
 
 
 def test_tc_gen_26_the_mean_gap_for_a_load_per_elevator_per_5_minutes() -> None:
@@ -264,15 +305,21 @@ def test_tc_gen_26_the_mean_gap_for_a_load_per_elevator_per_5_minutes() -> None:
 
 
 @pytest.mark.parametrize(
-    ("profile", "count", "mean_gap_s", "entry_share", "out_of_service", "word"),
+    ("profile", "count", "mean_gap_s", "entry_share", "seed", "out_of_service", "word"),
     [
-        ("evening", 10, MEAN_GAP_S, ENTRY_SHARE, (), "profile"),
-        ("mixed", 0, MEAN_GAP_S, ENTRY_SHARE, (), "requests"),
-        ("mixed", 10, 0.0, ENTRY_SHARE, (), "mean_gap_s"),
-        ("mixed", 10, MEAN_GAP_S, 1.5, (), "entry_share"),
-        ("mixed", 10, MEAN_GAP_S, -0.1, (), "entry_share"),
-        ("mixed", 10, MEAN_GAP_S, ENTRY_SHARE, ("E1", "E2"), "no elevator"),
-        ("mixed", 10, MEAN_GAP_S, ENTRY_SHARE, ("E9",), "E9"),
+        ("evening", 10, MEAN_GAP_S, ENTRY_SHARE, 1, (), "profile"),
+        ("mixed", 0, MEAN_GAP_S, ENTRY_SHARE, 1, (), "requests"),
+        ("mixed", generator.MAX_REQUESTS + 1, MEAN_GAP_S, ENTRY_SHARE, 1, (), "requests"),
+        ("mixed", 10, 0.0, ENTRY_SHARE, 1, (), "mean_gap_s"),
+        ("mixed", 10, 0.001, ENTRY_SHARE, 1, (), "mean_gap_s"),
+        ("mixed", 10, 1e300, ENTRY_SHARE, 1, (), "mean_gap_s"),
+        ("mixed", 10, math.inf, ENTRY_SHARE, 1, (), "mean_gap_s"),
+        ("mixed", 10, math.nan, ENTRY_SHARE, 1, (), "mean_gap_s"),
+        ("mixed", 10, MEAN_GAP_S, 1.5, 1, (), "entry_share"),
+        ("mixed", 10, MEAN_GAP_S, -0.1, 1, (), "entry_share"),
+        ("mixed", 10, MEAN_GAP_S, ENTRY_SHARE, -3, (), "seed"),
+        ("mixed", 10, MEAN_GAP_S, ENTRY_SHARE, 1, ("E1", "E2"), "no elevator"),
+        ("mixed", 10, MEAN_GAP_S, ENTRY_SHARE, 1, ("E9",), "E9"),
     ],
 )
 def test_tc_gen_27_bad_settings_are_refused_in_plain_words(
@@ -280,14 +327,16 @@ def test_tc_gen_27_bad_settings_are_refused_in_plain_words(
     count: int,
     mean_gap_s: float,
     entry_share: float,
+    seed: int,
     out_of_service: tuple[str, ...],
     word: str,
 ) -> None:
-    """TC-GEN-27: an unknown profile, no requests, a gap of 0, a share outside 0 to 1, no elevator left and
-    an unknown elevator are each refused with a message that names the setting."""
+    """TC-GEN-27: an unknown profile, no requests or more than 10,000, a mean gap that is not a number from
+    0.1 s to one hour, a share outside 0 to 1, a seed below 0 (random.Random would take -3 as 3), no
+    elevator left and an unknown elevator are each refused with a message that names the setting."""
     config = building("ariel_tower")
     with pytest.raises(generator.GeneratorError, match=word):
-        generator.generate_requests(config, profile, count, mean_gap_s, entry_share, 1, out_of_service)
+        generator.generate_requests(config, profile, count, mean_gap_s, entry_share, seed, out_of_service)
 
 
 def test_tc_gen_28_a_building_with_no_trip_of_the_asked_kind_is_refused() -> None:
@@ -311,3 +360,16 @@ def test_tc_gen_29_the_stored_list_of_check_7_floors_is_the_generators_output() 
     config = building("check_7_floors")
     stored = contract_io.read_requests(SCENARIOS / "check_7_floors.requests.csv", config)
     assert stored == generator.generate_requests(config, "mixed", 25, 8.0, ENTRY_SHARE, 7)
+
+
+def test_tc_gen_33_the_shortest_mean_gap_allowed_is_still_the_mean_that_comes_out() -> None:
+    """TC-GEN-33: at the shortest mean gap the generator takes (0.1 s), over 1,000 requests the measured
+    mean gap is within 10% of it on 5 seeds: no gap is lifted to one tick so often that the asked mean is
+    lost (at 0.01 s it would come out about 34% longer)."""
+    config = building("tower_20_floors")
+    for seed in SEEDS:
+        requests = generator.generate_requests(
+            config, "mixed", BIG_COUNT, generator.MIN_MEAN_GAP_S, ENTRY_SHARE, seed
+        )
+        mean, _spread = gap_mean_and_spread(requests)
+        assert abs(mean - generator.MIN_MEAN_GAP_S) <= MEAN_TOLERANCE * generator.MIN_MEAN_GAP_S, seed

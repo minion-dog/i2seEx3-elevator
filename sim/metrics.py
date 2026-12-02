@@ -11,8 +11,9 @@ to the allocator, runs in the order they are given. Nothing is rounded here; who
 
 compare() turns many runs into the table of out/comparison.json: one row per building and profile,
 each number the mean over the seeds, except the worst passenger and the worst seed (kept visible) and
-the passengers left behind (summed). The verdict says on how many profiles the best method is at or
-below every other one by the mean total time.
+the passengers left behind (summed). A cell has a number only when every seed of its row gave one: a
+seed with nobody arrived, or with no run, leaves the cell None instead of a mean over fewer seeds. The
+verdict says on how many profiles the best method is at or below every other one by the mean total time.
 
 Not run on its own: the command line calls it. Its tests: python -m pytest tests/test_metrics.py
 """
@@ -179,7 +180,8 @@ def compare(runs: list[RunResult], best: str | None = None) -> dict[str, Any]:
     the order of their first appearance in this list, and every mean adds in this list's order.
     best: the method under test; None takes the last method named.
     A row's best_not_worse is True when the best method's mean total time is at or below every other
-    method's (an exact comparison). A profile counts for the verdict when this holds in all its rows.
+    method's (an exact comparison); a row with a cell None is not known, so it is False.
+    A profile counts for the verdict when this holds in all its rows.
     """
     methods: list[str] = []
     groups: list[tuple[str, str]] = []
@@ -203,7 +205,9 @@ def compare(runs: list[RunResult], best: str | None = None) -> dict[str, Any]:
             cells: dict[str, Any] = {}
             for method in methods:
                 values = [run.metrics[source] for run in mine if run.method == method]
-                cells[method] = _combine(values, rule)
+                cells[method] = None
+                if len(values) == len(seeds):  # a mean over fewer seeds would look better than it is
+                    cells[method] = _combine(values, rule)
             row[column] = cells
         row["best_not_worse"] = _not_worse(row[JUDGED], best)
         rows.append(row)
@@ -288,19 +292,18 @@ def _worst(values: list[float]) -> float | None:
 
 
 def _combine(values: list[Any], rule: str) -> Any:
-    """Returns the numbers of the seeds combined by a rule; a None (nobody arrived) is left out.
+    """Returns the numbers of the seeds combined by a rule; None when one of them is None (nobody arrived).
 
-    values: one number per run, in run order. rule: MEAN, WORST or SUM. Returns None for no numbers.
+    values: one number per seed, in run order, at least one. rule: MEAN, WORST or SUM.
     """
-    numbers = [value for value in values if value is not None]
-    if rule == MEAN:
-        return _mean(numbers)
-    if rule == WORST:
-        return _worst(numbers)
-    if len(numbers) == 0:
+    if None in values:
         return None
-    total = numbers[0]
-    for value in numbers[1:]:
+    if rule == MEAN:
+        return _mean(values)
+    if rule == WORST:
+        return _worst(values)
+    total = values[0]
+    for value in values[1:]:
         total += value
     return total
 
@@ -308,13 +311,13 @@ def _combine(values: list[Any], rule: str) -> Any:
 def _not_worse(cells: dict[str, Any], best: str | None) -> bool:
     """Checks whether the best method's number is at or below every other method's number in one row.
 
-    cells: method -> number (None when it has none). best: the method under test. A method with no
-    number is not compared; the best method with no number is never "not worse".
+    cells: method -> number (None when it has none). best: the method under test. When any method has
+    no number the answer is not known, and a row that is not known never counts as "not worse".
     """
-    if best is None or cells.get(best) is None:
+    if best is None or best not in cells:
         return False
-    for method, value in cells.items():
-        if method != best and value is not None and cells[best] > value:
+    for value in cells.values():
+        if value is None or cells[best] > value:
             return False
     return True
 

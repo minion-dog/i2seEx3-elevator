@@ -1026,8 +1026,18 @@ P6_STREAMS = [
     "contradictions",
     "edge_cases",
     "example_nearest_std_0",
+    "cost_ties_std_0",
+    "cost_ties_std_0.3",
 ]
-P6_QUICK = ("example_std_0", "stored_cases", "example_nearest_std_0")  # quick; the others are slow
+P6_QUICK = (  # quick; the others are slow
+    "example_std_0",
+    "stored_cases",
+    "example_nearest_std_0",
+    "cost_ties_std_0",
+)
+TIE_ROUNDS = 20  # round trips of the cost-tie stream: from the lobby up, then back down
+TIE_GAP_S = 60.0  # seconds between two of its requests: long enough for both elevators to come to rest
+TIE_SEED = 17  # the seed of the floors of the cost-tie stream
 
 
 def p6_record(name: str, folder: Path) -> list[tuple[str, str]]:
@@ -1068,6 +1078,10 @@ def p6_lines(name: str, folder: Path) -> list[tuple[str, str]]:
         return twin_pairs(contradiction_stream(P6_SEED))
     if name == "edge_cases":
         return twin_pairs(edge_stream())
+    if name.startswith("cost_ties_std_"):
+        std = float(name[len("cost_ties_std_") :])
+        config = tie_building(std)
+        return record_session(config, tie_requests(config), log, ask_predict=True)
     if name == "example_nearest_std_0":
         config = building(EXAMPLE_CONFIG, 0.0)
         requests = building_requests(config, P6_SEED, P6_REQUESTS)
@@ -1079,6 +1093,38 @@ def p6_lines(name: str, folder: Path) -> list[tuple[str, str]]:
                 requests = building_requests(config, P6_SEED, P6_REQUESTS)
                 return record_session(config, requests, log, ask_predict=True)
     raise AssertionError(f"no P6 stream is called {name}")
+
+
+def tie_building(std: float) -> SimConfig:
+    """Returns the building of the cost-tie stream: two copies of the example's E1, A and B, that differ only
+    in their ids and both start at floor 0, so that their costs and pickups tie exactly whenever both stand
+    at the same floor. std: the boarding std, seconds."""
+    raw = helpers.example_raw()
+    shape = raw["building"]["elevators"][0]
+    shape["boarding_time_s"]["std"] = std
+    raw["building"]["elevators"] = [dict(shape, id="A"), dict(shape, id="B")]
+    return contract_io.parse_config(raw)
+
+
+def tie_requests(config: SimConfig) -> list[Request]:
+    """Returns the requests of the cost-tie stream: TIE_ROUNDS rounds of one or two trips from the lobby up
+    to seeded floors at one instant and, TIE_GAP_S later, a trip back down from each of those floors. A
+    round starts with both elevators at rest in the lobby: its first trip up is a tie. config: the building."""
+    rng = random.Random(TIE_SEED)
+    lobby = config.building.lobby_floor if config.building.lobby_floor is not None else 0
+    top = config.building.floors[-1]
+    requests: list[Request] = []
+    time_s = 1.0
+    for _ in range(TIE_ROUNDS):
+        floors = [rng.randint(lobby + 1, top)]
+        if rng.random() < LOBBY_SHARE:  # a second passenger at the same instant: the tie of the first decides
+            floors.append(rng.randint(lobby + 1, top))
+        for floor in floors:
+            requests.append(Request(f"R{len(requests) + 1}", time_s, lobby, floor))
+        for floor in floors:
+            requests.append(Request(f"R{len(requests) + 1}", time_s + TIE_GAP_S, floor, lobby))
+        time_s += 2.0 * TIE_GAP_S
+    return requests
 
 
 def with_explains(pairs: list[tuple[str, str]]) -> list[tuple[str, str]]:
@@ -1400,3 +1446,24 @@ def test_tc_x_9_a_seeded_mutation_of_every_stream_gets_the_same_replies(
         assert found == [], f"round {round_number}:\n" + "\n".join(found[:5])
         accepted += taken
     print(name, accepted, "mutated lines were accepted by both sides")
+
+
+def test_tc_x_47_the_cost_tie_stream_holds_exact_ties_won_by_the_first_elevator(
+    p6_sessions: Callable[[str], list[tuple[str, str]]],
+) -> None:
+    """TC-X-47: the cost-tie stream of P6 is what it is named for: at least TIE_ROUNDS / 2 explanations
+    where both elevators have room and exactly the same cost and pickup, and each of them chose A, the
+    first in the config (BUILD_SPEC 8.2)."""
+    ties = 0
+    for _, reply in p6_sessions("cost_ties_std_0"):
+        parsed = json.loads(reply)
+        if parsed["type"] != "explanation":
+            continue
+        rows = parsed["body"]["candidates"]
+        if len(rows) == 2 and rows[0]["has_room"] and rows[1]["has_room"]:
+            same_cost = rows[0]["cost_s"] == rows[1]["cost_s"]
+            if same_cost and rows[0]["pickup_s"] == rows[1]["pickup_s"]:
+                ties += 1
+                assert parsed["body"]["chosen"] == "A", parsed
+    print("cost ties:", ties)
+    assert ties >= TIE_ROUNDS // 2

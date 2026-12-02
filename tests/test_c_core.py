@@ -128,6 +128,14 @@ def test_tc_alc_8_tracked_model_tests_pass() -> None:
     assert "sizeof(Allocator) = " in output
 
 
+def test_tc_alc_9_least_added_time_and_explain_tests_pass() -> None:
+    """TC-ALC-9: allocator/tests/test_lat.c (TC-ALC-901 to 912): Least added time, `explain` and the work
+    counters; the largest `explain` page fits LIMIT_REPLY_BYTES and sizeof(Allocator) its budget."""
+    output = run_c_test("test_lat")
+    assert "largest explain page = " in output and "sizeof(Allocator) = " in output
+    print(output)
+
+
 def test_tc_alc_7_every_function_has_a_comment_and_braces_are_allman() -> None:
     """TC-ALC-7: in the core and the stand-in every function definition has a comment right above it,
     and no enum or struct opens its brace on its own first line (CLAUDE.md: C style)."""

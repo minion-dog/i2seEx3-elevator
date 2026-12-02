@@ -9,7 +9,10 @@ Four profiles (PLAN M2b, BUILD_SPEC section 9). The entry floors are the lobby a
                      the rest go between floors above the lobby
     mixed            any trip of the building (entry_share is not used)
 Arrival gaps are exponential with the asked mean, rounded to whole hundredths of a second, at least one
-hundredth, so the times rise strictly and two requests never share a time. Every trip has src != dst and
+hundredth, so the times rise strictly and two requests never share a time. The mean gap is 0.1 s to one
+hour: shorter, too many gaps round to 0 and are lifted to one hundredth, so the list would come out
+slower than asked; longer, 10,000 requests could pass the allocator's time limit of 1e9 s. The seed is 0
+or more: random.Random takes a seed below 0 as its absolute value. Every trip has src != dst and
 an elevator in service that stops at both floors (contract rule 6, decision D12). Every draw comes from
 one random.Random(seed), in a fixed order per request: the gap, the kind of trip, the trip. Nothing
 depends on the order of a dict or a set, so the same arguments give the same list in any process.
@@ -36,6 +39,9 @@ DEFAULT_ENTRY_SHARE = 0.85  # the share of trips that use an entry floor when a 
 LOAD_WINDOW_S = 300.0  # a load is counted in requests per elevator per 5 minutes (300 s)
 TICKS_PER_SECOND = 100  # times are whole hundredths of a second: 2 decimals, as in requests.csv
 MIN_GAP_TICKS = 1  # the shortest gap, in hundredths of a second: no two requests share a time
+MIN_MEAN_GAP_S = 0.1  # seconds: at 0.02 s the lifted gaps make the mean 9% longer than asked, at 0.01 s 34%
+MAX_MEAN_GAP_S = 3600.0  # seconds: 10,000 requests then end near 3.6e7 s, far below the allocator's 1e9 s
+MAX_REQUESTS = 10000  # the most requests of one list (the teacher: about 1,000)
 ID_PREFIX = "R"  # request ids are R1, R2, ... in time order
 
 # ---------------------------------------------------------------------------
@@ -91,13 +97,14 @@ def generate_requests(
     """Returns a request list R1, R2, ... drawn from a traffic profile, sorted by time.
 
     config: the building. profile: one of PROFILES. count: how many requests, 1 or more.
-    mean_gap_s: the mean time between two requests, seconds, above 0. entry_share: the share of trips that
-    use an entry floor (morning_up, afternoon_down) or the lobby (lunch), 0 to 1; mixed ignores it.
-    seed: the seed of every draw. out_of_service: elevator ids that carry nobody (decision D12).
+    mean_gap_s: the mean time between two requests, seconds, MIN_MEAN_GAP_S to MAX_MEAN_GAP_S.
+    entry_share: the share of trips that use an entry floor (morning_up, afternoon_down) or the lobby
+    (lunch), 0 to 1; mixed ignores it. seed: the seed of every draw, 0 or more.
+    out_of_service: elevator ids that carry nobody (decision D12).
     Raises GeneratorError for a bad setting, and for a building that has no trip of a kind the profile
     needs (for example no two floors above the lobby that one elevator in service connects).
     """
-    _check_settings(config.building, profile, count, mean_gap_s, entry_share, out_of_service)
+    _check_settings(config.building, profile, count, mean_gap_s, entry_share, seed, out_of_service)
     lobby = lobby_of(config.building)
     entries = entry_floors(config.building)
     pairs = _served_pairs(config.building, out_of_service)
@@ -136,17 +143,27 @@ def _check_settings(
     count: int,
     mean_gap_s: float,
     entry_share: float,
+    seed: int,
     out_of_service: tuple[str, ...],
 ) -> None:
-    """Refuses settings that cannot make a list. The parameters are those of generate_requests."""
+    """Refuses settings that cannot make a list; raises GeneratorError naming the setting.
+
+    building: the building. profile: the profile's name. count: how many requests.
+    mean_gap_s: the mean gap, seconds; NaN and infinity are refused too. entry_share: a share, 0 to 1.
+    seed: the seed. out_of_service: ids of elevators that carry nobody.
+    """
     if profile not in PROFILES:
         raise GeneratorError(f'unknown profile "{profile}"; the profiles are: {", ".join(PROFILES)}')
-    if count < 1:
-        raise GeneratorError(f"the number of requests must be 1 or more, not {count}")
-    if not mean_gap_s > 0.0:
-        raise GeneratorError(f"mean_gap_s must be above 0 seconds, not {mean_gap_s}")
+    if not 1 <= count <= MAX_REQUESTS:
+        raise GeneratorError(f"the number of requests must be 1 to {MAX_REQUESTS}, not {count}")
+    if not MIN_MEAN_GAP_S <= mean_gap_s <= MAX_MEAN_GAP_S:
+        raise GeneratorError(
+            f"mean_gap_s must be {MIN_MEAN_GAP_S:g} to {MAX_MEAN_GAP_S:g} seconds, not {mean_gap_s:g}"
+        )
     if not 0.0 <= entry_share <= 1.0:
         raise GeneratorError(f"entry_share must be between 0 and 1, not {entry_share}")
+    if seed < 0:
+        raise GeneratorError(f"the seed must be 0 or more, not {seed}: seed {seed} would repeat seed {-seed}")
     ids = [elevator.id for elevator in building.elevators]
     for name in out_of_service:
         if name not in ids:
