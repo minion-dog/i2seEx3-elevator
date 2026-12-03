@@ -7,7 +7,7 @@
 // Open web/live/index.html through a web server (GitHub Pages, or `python -m http.server` in web/).
 
 import { World, DEFAULT_WEIGHT_KG, Leg } from "./sim.js";
-import { parseConfig, importConfig, importRequests, ContractError } from "./contract.js";
+import { parseConfig, parseRequests, importConfig, importRequests, ContractError } from "./contract.js";
 import { WasmAllocator } from "./allocator.js";
 import { Scene } from "./scene.js";
 import { TEXTS } from "./texts.js";
@@ -487,7 +487,8 @@ function openFiles(preset = {})
         <label>${T.count}<input type="number" id="fCount" value="200" min="1" max="2000"></label>
       </div>
       <div class="err" id="fErr"></div>
-      <div class="buttons"><button type="button" id="fCancel">${T.cancel}</button><button type="button" class="primary" id="fRun">${T.runIt}</button></div>`;
+      <ul class="report" id="fReport" hidden></ul>
+      <div class="buttons"><button type="button" id="fCancel">${T.cancel}</button><button type="button" id="fCheck">✔ ${T.checkOnly}</button><button type="button" class="primary" id="fRun">${T.runIt}</button></div>`;
     const files = { config: preset.config ?? null, requests: preset.requests ?? null };
     const mark = () =>
     {
@@ -499,6 +500,14 @@ function openFiles(preset = {})
     $("fConfig").addEventListener("change", (e) => { files.config = e.target.files[0] ?? null; mark(); });
     $("fReq").addEventListener("change", (e) => { files.requests = e.target.files[0] ?? null; mark(); });
     $("fCancel").addEventListener("click", () => dlg.close());
+    $("fCheck").addEventListener("click", async () =>
+    {
+        $("fErr").textContent = files.config ? "" : `${T.pickConfig}?`;
+        if (files.config)
+        {
+            renderReport(await checkFiles(files));
+        }
+    });
     $("fRun").addEventListener("click", async () =>
     {
         try
@@ -517,6 +526,67 @@ function openFiles(preset = {})
     });
     mark();
     dlg.showModal();
+}
+
+/**
+ * Checks a building file, and a requests.csv when one is picked, by the class contract, the way the
+ * simulator reads them (D73). Never throws. files: {config, requests}. Returns report lines {ok, text}.
+ */
+async function checkFiles(files)
+{
+    const T = t();
+    const lines = [];
+    let obj;
+    try
+    {
+        obj = JSON.parse(await files.config.text());
+    }
+    catch (error)
+    {
+        return [{ ok: false, text: `${files.config.name}: ${T.notJson} (${error.message})` }];
+    }
+    let config = null;
+    try
+    {
+        config = parseConfig(obj);
+        const f = config.floors;
+        lines.push({ ok: true, text: T.validConfig(files.config.name, config.name, f.length, f[0], f[f.length - 1], config.elevators.map((e) => e.id)) });
+    }
+    catch (error)
+    {
+        lines.push({ ok: false, text: `${files.config.name}: ${error.message}` });
+        try
+        {
+            const imported = importConfig(obj);
+            config = imported.config;
+            lines.push({ ok: null, text: T.convertible(imported.notes.length) });
+        }
+        catch
+        {
+            lines.push({ ok: null, text: T.notConvertible });
+        }
+    }
+    if (files.requests && config)
+    {
+        try
+        {
+            const requests = parseRequests(await files.requests.text(), config, files.requests.name);
+            lines.push({ ok: true, text: T.validRequests(files.requests.name, requests.length) });
+        }
+        catch (error)
+        {
+            lines.push({ ok: false, text: error.message });
+        }
+    }
+    return lines;
+}
+
+/** Shows a check's report in the files dialog. lines: from checkFiles. */
+function renderReport(lines)
+{
+    const ul = $("fReport");
+    ul.hidden = false;
+    ul.innerHTML = lines.map((l) => `<li class="${l.ok === true ? "ok" : (l.ok === false ? "bad" : "note")}">${l.ok === true ? "✅" : (l.ok === false ? "❌" : "↪")} ${escapeHtml(l.text)}</li>`).join("");
 }
 
 /** Reads the files, checks them by the class format, and runs them. */

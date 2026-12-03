@@ -320,7 +320,7 @@ def _command(words: list[str], started: float) -> int:
     """Reads the command line and runs the command. words: the arguments. started: monotonic seconds."""
     parser = _Parser(prog="python -m sim", description="The smart elevator simulator.")
     commands = parser.add_subparsers(
-        dest="command", required=True, metavar="demo|run|compare|generate|replay|page"
+        dest="command", required=True, metavar="demo|run|compare|generate|replay|page|check"
     )
     demo = commands.add_parser("demo", help="the demo set with both methods")
     demo.add_argument("--no-browser", action="store_true", help="do not open the page")
@@ -352,7 +352,12 @@ def _command(words: list[str], started: float) -> int:
     remake = commands.add_parser("page", help="rebuild the race page from the output folder")
     remake.add_argument("--publish", action="store_true", help="also write docs/demo/index.html")
     remake.add_argument("--out", type=Path, default=_default_out(), help="the output folder")
+    probe = commands.add_parser("check", help="check a building file and a requests.csv against the contract")
+    probe.add_argument("config", type=Path, help="a class config file")
+    probe.add_argument("--requests", type=Path, default=None, help="a requests.csv file for that building")
     arguments = parser.parse_args(words)
+    if arguments.command == "check":
+        return _check(arguments.config, arguments.requests)
     if arguments.command == "replay":
         return _replay(arguments.session, arguments.allocator)
     if arguments.command == "demo":
@@ -554,6 +559,35 @@ def _generate(arguments: argparse.Namespace) -> None:
         f"Wrote {len(requests)} requests ({arguments.profile}, seed {arguments.seed}, mean gap {gap_s:g} s)"
     )
     print(f"Files: {out}")
+
+
+def _check(config_path: Path, requests_path: Path | None) -> int:
+    """Checks a building file, and a request list for it, the way every run reads them (D73).
+
+    config_path: the config. requests_path: a requests.csv, or None.
+    Prints VALID with what was read (exit code 0), or NOT VALID with the first broken rule (exit code 1).
+    A missing file is an error of main, like in every other command.
+    """
+    try:
+        config = contract_io.load_config(config_path)
+    except contract_io.ContractError as error:
+        print(f"NOT VALID: {config_path.name}: {error}")
+        return 1
+    building = config.building
+    names = ", ".join(e.id for e in building.elevators)
+    low = building.floors[0]
+    high = building.floors[-1]
+    print(f"VALID: {config_path.name}: {building.name}, {len(building.floors)} floors ({low} to {high}), "
+          f"{len(building.elevators)} elevators ({names})")
+    if requests_path is None:
+        return 0
+    try:
+        requests = contract_io.read_requests(requests_path, config)
+    except contract_io.ContractError as error:
+        print(f"NOT VALID: {error}")  # the reader's words already name the file and the line
+        return 1
+    print(f"VALID: {requests_path.name}: {len(requests)} requests, all served by some elevator")
+    return 0
 
 
 def _replay(session: Path, spec: str) -> int:
