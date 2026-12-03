@@ -13,6 +13,7 @@ import { Scene } from "./scene.js";
 import { TEXTS } from "./texts.js";
 import { makeTraffic } from "./traffic.js";
 import { startEmergency, endEmergency } from "./emergency.js";
+import { Board, canUseSerial, DEFAULT_BAUD, BOARD_TCP_PORT } from "./board.js";
 
 // ---------------------------------------------------------------------------
 // CONSTANTS
@@ -329,6 +330,99 @@ function askNewPassenger(floor)
         }
     }));
     showPop();
+}
+
+/** Opens the ESP32 settings: connect by cable, set the Wi-Fi, ask what it is, check it (D64). */
+function openBoard()
+{
+    const T = t();
+    const dlg = $("dlg");
+    state.board = state.board ?? new Board();
+    const b = state.board;
+    const bauds = [9600, 57600, 115200, 230400, 460800, 921600];
+    const baud = Number(readSaved("baud", DEFAULT_BAUD));
+    dlg.innerHTML = `
+      <h2>📟 ${T.boardTitle}</h2>
+      <p>${T.boardText}</p>
+      ${canUseSerial() ? "" : `<p class="err">${T.noSerial}</p>`}
+      <div class="row">
+        <label>${T.baud}<select id="bBaud">${bauds.map((v) => `<option ${v === baud ? "selected" : ""}>${v}</option>`).join("")}</select></label>
+        <button type="button" class="file" id="bConnect">${b.connected() ? T.disconnect : T.connect}</button>
+        <span id="bState">${b.connected() ? "🟢 " + T.connected : "⚪ " + T.notConnected}</span>
+      </div>
+      <div class="row">
+        <label>${T.wifiName}<input type="text" id="bName" value="${escapeHtml(readSaved("wifiName", ""))}" autocomplete="off" class="file"></label>
+        <label>${T.wifiPass}<input type="password" id="bPass" autocomplete="off" class="file"></label>
+        <button type="button" class="file" id="bWifi">${T.sendWifi}</button>
+      </div>
+      <div class="row">
+        <button type="button" class="file" id="bInfo">${T.boardInfo}</button>
+        <button type="button" class="file" id="bCheck">${T.checkBoard}</button>
+      </div>
+      <div id="bOut" class="link" style="white-space:pre-wrap;min-height:44px"></div>
+      <div class="buttons"><button type="button" class="primary" id="bClose">${T.close}</button></div>`;
+    const out = (text) => { $("bOut").textContent = text; };
+    const need = () => { if (!b.connected()) { throw new Error(T.notConnected); } };
+    const guard = (fn) => async () => { try { await fn(); } catch (error) { out(`${T.error}: ${error.message}`); } };
+    const enabled = canUseSerial();
+    for (const id of ["bConnect", "bWifi", "bInfo", "bCheck"])
+    {
+        $(id).disabled = !enabled;
+    }
+    $("bConnect").addEventListener("click", guard(async () =>
+    {
+        if (b.connected())
+        {
+            await b.close();
+        }
+        else
+        {
+            const v = Number($("bBaud").value);
+            save("baud", v);
+            await b.connect(v);
+        }
+        $("bConnect").textContent = b.connected() ? T.disconnect : T.connect;
+        $("bState").textContent = b.connected() ? "🟢 " + T.connected : "⚪ " + T.notConnected;
+    }));
+    $("bWifi").addEventListener("click", guard(async () =>
+    {
+        need();
+        const name = $("bName").value.trim();
+        save("wifiName", name);
+        out("...");
+        const r = await b.setWifi(name, $("bPass").value);
+        $("bPass").value = "";
+        out(r.connected ? T.wifiOk(r.ip, r.port ?? BOARD_TCP_PORT) + `python -m sim run --scenario ${state.current.name} --allocator tcp://${r.ip}:${r.port ?? BOARD_TCP_PORT}` : T.wifiNo);
+    }));
+    $("bInfo").addEventListener("click", guard(async () =>
+    {
+        need();
+        const r = await b.info();
+        out(`chip ${r.chip} · free heap ${r.free_heap} B · min free stack ${r.min_free_stack} B · lines ${r.lines}`);
+    }));
+    $("bCheck").addEventListener("click", guard(async () =>
+    {
+        need();
+        const c = state.current;
+        state.spare.log = [];
+        const w = new World(c.config, c.requests, state.spare, { weightKg: c.weightKg, outOfService: c.outOfService, method: state.method, explain: true });
+        w.start();
+        w.advanceTo(Infinity);
+        const log = state.spare.log;
+        state.spare.log = null;
+        const r = await b.check(log, (d, n) => out(T.checking(d, n)));
+        if (r.equal === r.lines)
+        {
+            out(T.checkOk(r.lines, r.worstMs.toFixed(0), r.meanMs.toFixed(1)));
+        }
+        else
+        {
+            const f = r.firstDifference;
+            out(`${T.checkBad(r.equal, r.lines)}\n→ ${f.sent.slice(0, 160)}\npage:  ${f.want.slice(0, 200)}\nboard: ${f.got.slice(0, 200)}`);
+        }
+    }));
+    $("bClose").addEventListener("click", () => dlg.close());
+    dlg.showModal();
 }
 
 /** Asks which floor a new passenger leaves from, then where to (the "new passenger" button). */
@@ -925,13 +1019,20 @@ function save(key, value)
     }
 }
 
-/** Downloads the run's output.csv so far (contract section 9). */
+/** Downloads the run's output.csv (contract section 9) and stops.csv (one row per stop, sheet item 10). */
 function downloadOutput()
 {
-    const blob = new Blob([state.world.outputCsv()], { type: "text/csv" });
+    const name = `${state.current.name}.${state.method}`;
+    saveText(`${name}.output.csv`, state.world.outputCsv());
+    setTimeout(() => saveText(`${name}.stops.csv`, state.world.stopsCsv()), 400);
+}
+
+/** Saves a text as a file on the viewer's device. fileName: its name. text: its content. */
+function saveText(fileName, text)
+{
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = `${state.current.name}.${state.method}.output.csv`;
+    a.href = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
+    a.download = fileName;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
@@ -991,6 +1092,7 @@ function wireControls()
     });
     $("filesBtn").addEventListener("click", () => openFiles());
     $("addBtn").addEventListener("click", askFromFloor);
+    $("boardBtn").addEventListener("click", openBoard);
     $("breakBtn").addEventListener("click", askWhichElevator);
     $("sosBtn").addEventListener("click", askEmergency);
     $("compareBtn").addEventListener("click", openCompare);

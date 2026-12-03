@@ -957,6 +957,18 @@ export class World
         return lines.join("\n") + "\n";
     }
 
+    /** Returns stops.csv as text: one row per door opening, as sim/recording.py writes it (sheet item 10). */
+    stopsCsv()
+    {
+        const lines = ["elevator_id,floor,arrive_s,doors_open_s,closing_start_s,doors_closed_s,exits,boardings,left_behind"];
+        for (const s of this.stops)
+        {
+            const times = [s.arriveS, s.doorsOpenS, s.closingStartS, s.doorsClosedS].map((v) => v.toFixed(2));
+            lines.push([csvCell(s.elevatorId), s.floor, ...times, s.exits, s.boardings, s.leftBehind].join(","));
+        }
+        return lines.join("\n") + "\n";
+    }
+
     // -----------------------------------------------------------------------
     // HELPERS
     // -----------------------------------------------------------------------
