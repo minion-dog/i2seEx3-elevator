@@ -1,0 +1,54 @@
+{
+ "seed": 5,
+ "building": {
+  "name": "Seaside Hotel",
+  "floors": {
+   "min": 0,
+   "max": 14
+  },
+  "metadata": {
+   "building_type": "hotel",
+   "lobby_floor": 0
+  },
+  "elevators": [
+   {
+    "id": "E1",
+    "floors": {
+     "min": 0,
+     "max": 14
+    },
+    "initial_floor": 0,
+    "max_weight_kg": 1000,
+    "max_persons": 13,
+    "door_open_s": 2.0,
+    "door_close_s": 2.5,
+    "max_speed_floors_per_s": 1.0,
+    "acceleration_floors_per_s2": 0.4,
+    "boarding_time_s": {
+     "mean": 1.2,
+     "std": 0.3,
+     "min": 0.3
+    }
+   },
+   {
+    "id": "E2",
+    "floors": {
+     "min": 0,
+     "max": 14
+    },
+    "initial_floor": 7,
+    "max_weight_kg": 1000,
+    "max_persons": 13,
+    "door_open_s": 2.0,
+    "door_close_s": 2.5,
+    "max_speed_floors_per_s": 1.0,
+    "acceleration_floors_per_s2": 0.4,
+    "boarding_time_s": {
+     "mean": 1.2,
+     "std": 0.3,
+     "min": 0.3
+    }
+   }
+  ]
+ }
+}

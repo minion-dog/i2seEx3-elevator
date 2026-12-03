@@ -1,0 +1,15 @@
+{
+ "name": "seaside_hotel",
+ "title": {
+  "he": "מלון, ערב",
+  "en": "Hotel, evening"
+ },
+ "config": "seaside_hotel.config.json",
+ "traffic": {
+  "profile": "afternoon_down",
+  "requests": 140,
+  "mean_gap_s": 12.0,
+  "entry_share": 0.85,
+  "seed": 1
+ }
+}

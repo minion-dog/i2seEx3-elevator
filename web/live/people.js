@@ -75,7 +75,7 @@ export function roleOf(trip, theme)
     return {
         name,
         patience: base.patience,
-        speed: base.speed,
+        speed: base.speed * (0.8 + ((h >>> 11) % 41) / 100),   // each person walks a little faster or slower
         scale: base.scale,
         runs: base.runs === true,
         skin: SKIN[(h >>> 3) % SKIN.length],
@@ -130,8 +130,14 @@ export function drawPerson(parent, role, scale = 1)
     {
         make("path", { d: "M0 -18 l-1.4 3 1.4 6 1.4 -6 z", fill: "#e5484d" }, body);
     }
-    const armL = make("rect", { x: -7.5, y: -18, width: 2.6, height: 9, rx: 1.3, fill: shirt }, body);
-    const armR = make("rect", { x: 4.9, y: -18, width: 2.6, height: 9, rx: 1.3, fill: shirt }, body);
+    const sleeve = role.name === "doctor" ? "#f4f7fb" : shirt;     // sleeves are the outer layer's colour
+    const armL = make("g", {}, body);
+    const armR = make("g", {}, body);
+    for (const [arm, x] of [[armL, -7.5], [armR, 4.9]])
+    {
+        make("rect", { x, y: -18, width: 2.6, height: 8, rx: 1.3, fill: sleeve }, arm);
+        make("rect", { x, y: -10.6, width: 2.6, height: 2.4, rx: 1.1, fill: role.skin }, arm);   // the hand
+    }
     make("circle", { cx: 0, cy: -24, r: 5, fill: role.skin }, body);
     make("path", { d: "M-5 -25 a5 5 0 0 1 10 0 q-5 -3 -10 0", fill: role.hair }, body);
     accessory(body, role);

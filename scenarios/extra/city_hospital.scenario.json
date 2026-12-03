@@ -1,0 +1,15 @@
+{
+ "name": "city_hospital",
+ "title": {
+  "he": "בית חולים, יום עמוס",
+  "en": "Hospital, a busy day"
+ },
+ "config": "city_hospital.config.json",
+ "traffic": {
+  "profile": "mixed",
+  "requests": 160,
+  "mean_gap_s": 10.0,
+  "entry_share": 0.85,
+  "seed": 1
+ }
+}

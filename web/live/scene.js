@@ -180,7 +180,11 @@ export class Scene
         grad("warm", [[0, "#f2b27a", 0.85], [1, "#a8572f", 0.8]]);
         grad("soft", [[0, "#fff0d8", 0.82], [1, "#c9a27c", 0.72]]);
         grad("cool", [[0, "#e6f3ff", 0.75], [1, "#8fb0cf", 0.6]]);
-        grad("cab", [[0, "#fff6e8"], [1, "#e9dcc6"]]);
+        grad("cab", [[0, "#ffe9c4"], [1, "#d9a86a"]]);
+        grad("steel", [[0, "#dfe7f1"], [0.45, "#a9b6c8"], [0.55, "#c4cfdd"], [1, "#7f8ca3"]], false);
+        const works = this.el("pattern", { id: "works", width: 10, height: 10, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, d);
+        this.el("rect", { x: 0, y: 0, width: 5, height: 10, fill: "#f5a524" }, works);
+        this.el("rect", { x: 5, y: 0, width: 5, height: 10, fill: "#1a1a1a" }, works);
     }
 
     /** Draws the sky, the stars, the moon and the city behind. */
@@ -229,38 +233,82 @@ export class Scene
         const dx = DEPTH_X;
         const dy = DEPTH_Y;
         const right = this.bx + this.buildW;
-        this.el("ellipse", { cx: this.bx + this.buildW / 2 + dx, cy: this.base + 4, rx: this.buildW / 2 + 40, ry: 10, fill: "#000", opacity: 0.45 });
-        this.el("polygon", { points: `${right},${roofY} ${right + dx},${roofY - dy} ${right + dx},${this.base - dy} ${right},${this.base}`, fill: "#0b111d", stroke: "rgba(150,205,255,.18)" });
-        for (let f = this.minFloor; f <= this.maxFloor; f++)
+        // A tower with a step (D62): above the second-highest elevator only the taller shafts go on, so the
+        // building narrows there, like a real tower whose top holds fewer lifts.
+        const tops = this.config.elevators.map((e) => e.floors[e.floors.length - 1]);
+        const tallest = Math.max(...tops);
+        const others = tops.filter((v, i) => i !== tops.indexOf(tallest));
+        this.stepFloor = others.length > 0 && Math.max(...others) < tallest - 1 ? Math.max(...others) : this.maxFloor;
+        let narrow = right;
+        if (this.stepFloor < this.maxFloor)
         {
-            const yy = this.floorY(f);
-            this.el("line", { x1: right, y1: yy, x2: right + dx, y2: yy - dy, stroke: "rgba(150,205,255,.10)" });
-            if ((f * 7) % 3 !== 0)
+            narrow = this.bx + 12;
+            this.config.elevators.forEach((e, i) =>
             {
-                this.el("polygon", { points: `${right + 4},${yy - FH + 10} ${right + dx - 4},${yy - FH + 10 - dy + 4} ${right + dx - 4},${yy - 8 - dy + 4} ${right + 4},${yy - 8}`, fill: "#ffcf8f", opacity: 0.12 });
-            }
+                if (tops[i] > this.stepFloor)
+                {
+                    narrow = Math.max(narrow, this.shaftX(i) + SHAFT_W / 2 + 14);
+                }
+            });
+            narrow = Math.max(narrow, this.coreX + 20);
         }
-        this.el("polygon", { points: `${this.bx},${roofY} ${this.bx + dx},${roofY - dy} ${right + dx},${roofY - dy} ${right},${roofY}`, fill: "#1b2438", stroke: "rgba(150,205,255,.22)" });
-        this.el("rect", { x: this.bx, y: roofY, width: this.buildW, height: this.base - roofY, fill: "#111827", stroke: "rgba(150,205,255,.22)" });
+        this.narrowRight = narrow;
+        const stepY = this.stepFloor < this.maxFloor ? this.floorY(this.stepFloor) - FH - 6 : roofY;
+        this.el("ellipse", { cx: this.bx + this.buildW / 2 + dx, cy: this.base + 4, rx: this.buildW / 2 + 40, ry: 10, fill: "#000", opacity: 0.45 });
+        const face = (x, y0, y1) =>
+        {
+            this.el("polygon", { points: `${x},${y0} ${x + dx},${y0 - dy} ${x + dx},${y1 - dy} ${x},${y1}`, fill: "#0b111d", stroke: "rgba(150,205,255,.18)" });
+            for (let f = this.minFloor; f <= this.maxFloor; f++)
+            {
+                const yy = this.floorY(f);
+                if (yy - FH < y0 - 1 || yy > y1 + 1)
+                {
+                    continue;
+                }
+                this.el("line", { x1: x, y1: yy, x2: x + dx, y2: yy - dy, stroke: "rgba(150,205,255,.10)" });
+                if ((f * 7) % 3 !== 0)
+                {
+                    this.el("polygon", { points: `${x + 4},${yy - FH + 10} ${x + dx - 4},${yy - FH + 10 - dy + 4} ${x + dx - 4},${yy - 8 - dy + 4} ${x + 4},${yy - 8}`, fill: "#ffcf8f", opacity: 0.12 });
+                }
+            }
+        };
+        const roof = (x0, x1, y) =>
+        {
+            this.el("polygon", { points: `${x0},${y} ${x0 + dx},${y - dy} ${x1 + dx},${y - dy} ${x1},${y}`, fill: "#1b2438", stroke: "rgba(150,205,255,.22)" });
+        };
+        face(right, stepY, this.base);
+        roof(this.bx, right, stepY);
+        this.el("rect", { x: this.bx, y: stepY, width: this.buildW, height: this.base - stepY, fill: "#111827", stroke: "rgba(150,205,255,.22)" });
+        if (stepY !== roofY)
+        {
+            face(narrow, roofY, stepY);
+            roof(this.bx, narrow, roofY);
+            this.el("rect", { x: this.bx, y: roofY, width: narrow - this.bx, height: stepY - roofY + 2, fill: "#111827", stroke: "rgba(150,205,255,.22)" });
+        }
         this.el("rect", { x: this.bx + 40, y: roofY - 26, width: 170, height: 26, fill: "#111827", stroke: "rgba(150,205,255,.18)" });
         const sign = this.el("text", { x: this.bx + 125, y: roofY - 9, "text-anchor": "middle", "font-size": 11, "font-weight": 600, fill: "#9fdcff", "letter-spacing": "2px" });
         sign.textContent = this.config.name.toUpperCase().slice(0, 22);
-        const ax = this.bx + this.buildW - 120;
-        this.el("rect", { x: ax - 50, y: roofY - 40, width: 100, height: 40, fill: "#111827", stroke: "rgba(150,205,255,.18)" });
-        this.el("line", { x1: ax, y1: roofY - 40, x2: ax, y2: roofY - 105, stroke: "#5b6b85", "stroke-width": 2 });
-        this.beacon = this.el("circle", { cx: ax, cy: roofY - 107, r: 3.5, fill: "#ff4d5e" });
-        this.beaconGlow = this.el("circle", { cx: ax, cy: roofY - 107, r: 12, fill: "#ff4d5e", opacity: 0.18 });
+        const ax = Math.max(this.bx + 260, narrow - 80);
+        const antennaY = ax < narrow ? roofY : stepY;
+        this.el("rect", { x: ax - 40, y: antennaY - 34, width: 80, height: 34, fill: "#111827", stroke: "rgba(150,205,255,.18)" });
+        this.el("line", { x1: ax, y1: antennaY - 34, x2: ax, y2: antennaY - 100, stroke: "#5b6b85", "stroke-width": 2 });
+        this.beacon = this.el("circle", { cx: ax, cy: antennaY - 102, r: 3.5, fill: "#ff4d5e" });
+        this.beaconGlow = this.el("circle", { cx: ax, cy: antennaY - 102, r: 12, fill: "#ff4d5e", opacity: 0.18 });
         this.rooms = new Map();
         for (const f of rangeOf(this.minFloor, this.maxFloor))
         {
             const y = this.floorY(f) - FH;
-            const isFloor = this.floors.includes(f);
+            const inBuilding = this.floors.includes(f);
+            const served = this.config.elevators.some((e) => e.floorSet.has(f));
+            const isFloor = inBuilding && served;
+            const works = inBuilding && !served;      // no elevator stops here: shown as a floor still being built
             const left = { x: this.bx + 12, w: this.roomW };
             const right = { x: this.rightX + 8, w: this.bx + this.buildW - 12 - this.rightX - 8 };
+            const wings = f > this.stepFloor ? [[0, left]] : [[0, left], [1, right]];
             this.el("rect", { x: this.hallX, y, width: HALL_W, height: FH - 4, fill: "#151d2e" });
             this.el("rect", { x: this.hallX, y: y + 1, width: HALL_W, height: 2, fill: "#2a3550" });
             const lit = [];
-            for (const [k, side] of [[0, left], [1, right]])
+            for (const [k, side] of wings)
             {
                 this.el("rect", { x: side.x, y, width: side.w, height: FH - 4, fill: "#170f2b", rx: k ? 0 : 8 });
                 const glow = this.el("rect", { x: side.x, y, width: side.w, height: FH - 4, fill: `url(#${roomTint(this.theme, f, k)})`, rx: k ? 0 : 8, opacity: 0 }, this.layerRooms);
@@ -276,8 +324,13 @@ export class Scene
                 {
                     this.drawProps(side, y, f, k, things);
                 }
+                if (works)
+                {
+                    this.drawWorks(side, y);
+                }
             }
-            this.el("rect", { x: this.bx + 12, y: y + FH - 4, width: this.buildW - 24, height: 4, fill: "#2a1f45" });
+            const slabRight = f > this.stepFloor ? this.narrowRight - 12 : this.bx + this.buildW - 12;
+            this.el("rect", { x: this.bx + 12, y: y + FH - 4, width: slabRight - this.bx - 12, height: 4, fill: "#2a1f45" });
             this.rooms.set(f, lit);
             const label = this.group(this.layerTop, { cursor: isFloor ? "pointer" : "default" });
             this.el("rect", { x: this.hallX + 6, y: y + 5, width: 28, height: 16, rx: 5, fill: "rgba(20,12,40,.75)", stroke: "rgba(150,205,255,.25)" }, label);
@@ -291,6 +344,20 @@ export class Scene
                 hit.appendChild(document.createElementNS(SVG_NS, "title")).textContent = "+";
             }
         }
+    }
+
+    /** Draws a floor still being built: scaffolding, a striped barrier and a sign. side: {x, w}. y: top. */
+    drawWorks(side, y)
+    {
+        const g = this.layerRooms;
+        for (let x = side.x + 14; x < side.x + side.w - 10; x += 46)
+        {
+            this.el("line", { x1: x, y1: y + 2, x2: x, y2: y + FH - 6, stroke: "#8a97ad", "stroke-width": 1.5, opacity: 0.6 }, g);
+            this.el("line", { x1: x, y1: y + 2, x2: x + 46, y2: y + FH - 6, stroke: "#8a97ad", "stroke-width": 1, opacity: 0.35 }, g);
+        }
+        this.el("rect", { x: side.x + 8, y: y + FH - 16, width: side.w - 16, height: 6, fill: "url(#works)", opacity: 0.8 }, g);
+        const sign = this.el("text", { x: side.x + side.w / 2, y: y + 20, "text-anchor": "middle", "font-size": 12, fill: "#f5a524", "font-weight": 700 }, g);
+        sign.textContent = "🚧";
     }
 
     /** Draws the things that stand in one room, by theme. side: {x, w}. y: the room's top. f: floor. k: 0 left, 1 right. */
@@ -421,41 +488,53 @@ export class Scene
     /** Draws the shafts, their letters, and one cabin per elevator. */
     drawShafts()
     {
-        const top = this.floorY(this.maxFloor) - FH;
         this.cabins = [];
         this.config.elevators.forEach((e, i) =>
         {
             const x = this.shaftX(i) - SHAFT_W / 2;
-            this.el("rect", { x, y: top, width: SHAFT_W, height: this.base - top, fill: "rgba(150,205,255,.04)", stroke: "rgba(150,205,255,.3)" }, this.layerShafts);
-            for (const f of rangeOf(this.minFloor, this.maxFloor))
+            const top = this.floorY(e.floors[e.floors.length - 1]) - FH;
+            const bottom = this.floorY(e.floors[0]);
+            const shaft = this.layerShafts;
+            this.el("rect", { x, y: top, width: SHAFT_W, height: bottom - top, fill: "#0a101c", stroke: "rgba(150,205,255,.3)" }, shaft);
+            this.el("line", { x1: x + 4, y1: top, x2: x + 4, y2: bottom, stroke: "#3a4a66", "stroke-width": 1.5 }, shaft);
+            this.el("line", { x1: x + SHAFT_W - 4, y1: top, x2: x + SHAFT_W - 4, y2: bottom, stroke: "#3a4a66", "stroke-width": 1.5 }, shaft);
+            for (const f of rangeOf(e.floors[0], e.floors[e.floors.length - 1]))
             {
-                if (!e.floorSet.has(f))
+                const yy = this.floorY(f) - FH;
+                if (e.floorSet.has(f))
                 {
-                    const yy = this.floorY(f) - FH;
-                    this.el("rect", { x: x + 2, y: yy + 2, width: SHAFT_W - 4, height: FH - 6, fill: "rgba(10,14,24,.55)" }, this.layerShafts);
+                    this.el("rect", { x: x - 3, y: yy + 4, width: 3, height: FH - 10, fill: "#8fb0cf", opacity: 0.55 }, shaft);
+                }
+                else
+                {
+                    this.el("rect", { x: x + 6, y: yy + 3, width: SHAFT_W - 12, height: FH - 8, fill: "url(#works)", opacity: 0.35 }, shaft);
                 }
             }
-            const letter = this.el("text", { x: x + SHAFT_W / 2, y: top - 8, "text-anchor": "middle", "font-size": 15, "font-weight": 700, fill: "#5cc8ff" }, this.layerShafts);
+            this.el("rect", { x: x + 6, y: top - 10, width: SHAFT_W - 12, height: 10, rx: 2, fill: "#1b2438", stroke: "rgba(150,205,255,.3)" }, shaft);
+            this.el("circle", { cx: x + SHAFT_W / 2, cy: top - 5, r: 3.5, fill: "#3a4a66", stroke: "#8fb0cf" }, shaft);
+            const letter = this.el("text", { x: x + SHAFT_W / 2, y: top - 15, "text-anchor": "middle", "font-size": 15, "font-weight": 700, fill: "#5cc8ff" }, shaft);
             letter.textContent = e.id;
-            const cable = this.el("line", { x1: x + SHAFT_W / 2, y1: top, x2: x + SHAFT_W / 2, y2: top, stroke: "rgba(160,190,230,.35)", "stroke-width": 1 }, this.layerCabins);
+            const cable = this.el("line", { x1: x + SHAFT_W / 2, y1: top - 2, x2: x + SHAFT_W / 2, y2: top, stroke: "#9fb3c8", "stroke-width": 1.2, opacity: 0.6 }, this.layerCabins);
             const g = this.group(this.layerCabins, { cursor: "pointer" });
             g.addEventListener("click", () => this.handlers.onElevator(e.id));
-            const glow = this.el("rect", { x: -8, y: -8, width: SHAFT_W - 6 + 16, height: FH - 8 + 16, rx: 12, fill: "#5cc8ff", opacity: 0.1 }, g);
             const cw = SHAFT_W - 6;
-            this.el("polygon", { points: `${cw},2 ${cw + 5},-2 ${cw + 5},${FH - 12} ${cw},${FH - 8}`, fill: "#3fa5d8", opacity: 0.8 }, g);
-            this.el("polygon", { points: `2,0 6,-4 ${cw + 5},-4 ${cw},0`, fill: "#8adbff", opacity: 0.8 }, g);
-            const box = this.el("rect", { x: 0, y: 0, width: SHAFT_W - 6, height: FH - 8, rx: 5, fill: "url(#cab)", stroke: "#5cc8ff", "stroke-width": 2 }, g);
+            const ch = FH - 8;
+            const glow = this.el("rect", { x: -6, y: -6, width: cw + 12, height: ch + 12, rx: 10, fill: "#5cc8ff", opacity: 0.08 }, g);
+            this.el("rect", { x: -1, y: -1, width: cw + 2, height: ch + 2, rx: 3, fill: "#1c2436", stroke: "#8fb0cf", "stroke-width": 1.4 }, g);
+            this.el("rect", { x: 2, y: 2, width: cw - 4, height: ch - 4, rx: 2, fill: "url(#cab)" }, g);
+            this.el("rect", { x: 4, y: 3, width: cw - 8, height: 2, rx: 1, fill: "#fffbe8", opacity: 0.9 }, g);
             const inside = this.group(g);
-            const doorL = this.el("rect", { x: 1, y: 1, width: (SHAFT_W - 6) / 2 - 1, height: FH - 10, fill: "#cdbfe8", opacity: 0.92 }, g);
-            const doorR = this.el("rect", { x: (SHAFT_W - 6) / 2, y: 1, width: (SHAFT_W - 6) / 2 - 1, height: FH - 10, fill: "#cdbfe8", opacity: 0.92 }, g);
+            const doorL = this.el("rect", { x: 2, y: 2, width: cw / 2 - 2, height: ch - 4, fill: "url(#steel)" }, g);
+            const doorR = this.el("rect", { x: cw / 2, y: 2, width: cw / 2 - 2, height: ch - 4, fill: "url(#steel)" }, g);
+            this.el("rect", { x: cw / 2 - 1, y: -6, width: 2, height: 5, fill: "#9fb3c8" }, g);
             const tag = this.group(g);
-            this.el("rect", { x: (SHAFT_W - 6) / 2 - 20, y: -17, width: 40, height: 14, rx: 7, fill: "#5cc8ff" }, tag);
-            const tagText = this.el("text", { x: (SHAFT_W - 6) / 2, y: -6.5, "text-anchor": "middle", "font-size": 9.5, "font-weight": 700, fill: "#04121f" }, tag);
+            this.el("rect", { x: cw / 2 - 19, y: -19, width: 38, height: 13, rx: 3, fill: "#06101c", stroke: "#2a3a55" }, tag);
+            const tagText = this.el("text", { x: cw / 2, y: -9.5, "text-anchor": "middle", "font-size": 9, "font-weight": 700, fill: "#5cc8ff", "font-family": "ui-monospace, monospace" }, tag);
             const broken = this.group(g, { visibility: "hidden" });
-            this.el("rect", { x: -2, y: -2, width: SHAFT_W - 2, height: FH - 4, rx: 6, fill: "rgba(229,72,77,.25)", stroke: "#e5484d", "stroke-width": 2, "stroke-dasharray": "5 3" }, broken);
-            const bt = this.el("text", { x: (SHAFT_W - 6) / 2, y: FH / 2 + 2, "text-anchor": "middle", "font-size": 16, "font-weight": 700, fill: "#ff6b6b" }, broken);
+            this.el("rect", { x: -3, y: -3, width: cw + 6, height: ch + 6, rx: 5, fill: "rgba(229,72,77,.22)", stroke: "#e5484d", "stroke-width": 2, "stroke-dasharray": "5 3" }, broken);
+            const bt = this.el("text", { x: cw / 2, y: ch / 2 + 6, "text-anchor": "middle", "font-size": 16, "font-weight": 700, fill: "#ff6b6b" }, broken);
             bt.textContent = "✕";
-            this.cabins.push({ g, box, glow, inside, doorL, doorR, tagText, cable, broken, x: x + 3, top });
+            this.cabins.push({ g, glow, inside, doorL, doorR, tagText, cable, broken, x: x + 3, top });
         });
     }
 
@@ -482,7 +561,7 @@ export class Scene
             }
             const y = this.floorY(x) - FH + 2;
             c.g.setAttribute("transform", `translate(${c.x},${y})`);
-            c.cable.setAttribute("y2", y);
+            c.cable.setAttribute("y2", y - 6);
             let open = 0;
             const since = t - m.segmentT0;
             if (m.phase === OPENING)
@@ -497,15 +576,15 @@ export class Scene
             {
                 open = 1 - clamp(since / Math.max(m.model.doorClose, 0.01));
             }
-            const half = (SHAFT_W - 6) / 2 - 1;
-            const w = Math.max(2, half * (1 - open * 0.92));
+            const half = (SHAFT_W - 6) / 2 - 2;
+            const w = Math.max(1.5, half * (1 - open * 0.94));
             c.doorL.setAttribute("width", w);
-            c.doorR.setAttribute("x", SHAFT_W - 6 - 1 - w);
+            c.doorR.setAttribute("x", SHAFT_W - 6 - 2 - w);
             c.doorR.setAttribute("width", w);
             c.tagText.textContent = `${arrow} ${m.riders.length}/${m.model.maxPersons}`;
             const out = world.outOfService.has(m.model.id);
             c.broken.setAttribute("visibility", out ? "visible" : "hidden");
-            c.glow.setAttribute("opacity", out ? 0 : 0.1);
+            c.glow.setAttribute("opacity", out ? 0 : (m.phase === MOVING ? 0.16 : 0.08));
             const riders = m.riders.filter((p) => p.boardedS !== null && p.boardedS <= t);
             if (c.shown !== riders.length)
             {

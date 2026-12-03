@@ -79,5 +79,32 @@
   },
   "theme": "house",
   "requests": 12
+ },
+ {
+  "name": "city_hospital",
+  "title": {
+   "he": "בית חולים, יום עמוס",
+   "en": "Hospital, a busy day"
+  },
+  "theme": "hospital",
+  "requests": 160
+ },
+ {
+  "name": "seaside_hotel",
+  "title": {
+   "he": "מלון, ערב",
+   "en": "Hotel, evening"
+  },
+  "theme": "hotel",
+  "requests": 140
+ },
+ {
+  "name": "stepped_tower",
+  "title": {
+   "he": "מגדל מדורג, בוקר",
+   "en": "Stepped tower, morning"
+  },
+  "theme": "office",
+  "requests": 160
  }
 ]

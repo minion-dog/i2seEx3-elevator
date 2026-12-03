@@ -1,0 +1,74 @@
+{
+ "seed": 7,
+ "building": {
+  "name": "Stepped Tower",
+  "floors": {
+   "min": -2,
+   "max": 24
+  },
+  "metadata": {
+   "building_type": "office",
+   "lobby_floor": 0,
+   "notes": "A tower with a step: the high-rise elevator runs above the others. Floor -2 is still being built."
+  },
+  "elevators": [
+   {
+    "id": "E1",
+    "floors": {
+     "min": -1,
+     "max": 12
+    },
+    "initial_floor": 0,
+    "max_weight_kg": 1000,
+    "max_persons": 13,
+    "door_open_s": 2.0,
+    "door_close_s": 2.5,
+    "max_speed_floors_per_s": 1.0,
+    "acceleration_floors_per_s2": 0.4,
+    "boarding_time_s": {
+     "mean": 1.2,
+     "std": 0.3,
+     "min": 0.3
+    }
+   },
+   {
+    "id": "E2",
+    "floors": {
+     "min": -1,
+     "max": 12
+    },
+    "initial_floor": 0,
+    "max_weight_kg": 1000,
+    "max_persons": 13,
+    "door_open_s": 2.0,
+    "door_close_s": 2.5,
+    "max_speed_floors_per_s": 1.0,
+    "acceleration_floors_per_s2": 0.4,
+    "boarding_time_s": {
+     "mean": 1.2,
+     "std": 0.3,
+     "min": 0.3
+    }
+   },
+   {
+    "id": "E3",
+    "floors": {
+     "min": 0,
+     "max": 24
+    },
+    "initial_floor": 0,
+    "max_weight_kg": 1000,
+    "max_persons": 16,
+    "door_open_s": 2.0,
+    "door_close_s": 2.5,
+    "max_speed_floors_per_s": 1.6,
+    "acceleration_floors_per_s2": 0.5,
+    "boarding_time_s": {
+     "mean": 1.2,
+     "std": 0.3,
+     "min": 0.3
+    }
+   }
+  ]
+ }
+}

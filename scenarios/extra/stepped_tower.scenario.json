@@ -1,0 +1,15 @@
+{
+ "name": "stepped_tower",
+ "title": {
+  "he": "מגדל מדורג, בוקר",
+  "en": "Stepped tower, morning"
+ },
+ "config": "stepped_tower.config.json",
+ "traffic": {
+  "profile": "morning_up",
+  "requests": 160,
+  "mean_gap_s": 9.0,
+  "entry_share": 0.85,
+  "seed": 1
+ }
+}

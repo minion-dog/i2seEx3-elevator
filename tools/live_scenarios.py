@@ -37,7 +37,11 @@ THEMES = {  # the look of each building on the page (decision D58); unknown buil
     "byhand_4_floors": "house",
     "check_7_floors": "school",
     "video_4_floors": "house",
+    "stepped_tower": "office",
+    "city_hospital": "hospital",
+    "seaside_hotel": "hotel",
 }
+EXTRA_DIR = REPO_ROOT / "scenarios" / "extra"  # page-only scenarios: themes and shapes the class set lacks (D62)
 
 # ---------------------------------------------------------------------------
 # PUBLIC
@@ -70,7 +74,7 @@ def main(argv: list[str] | None = None) -> int:
     out.mkdir(parents=True, exist_ok=True)
     items: list[Scenario] = []
     try:
-        for path in scenario_mod.scenario_files():
+        for path in scenario_mod.scenario_files() + scenario_mod.scenario_files(EXTRA_DIR):
             items.append(scenario_mod.load_scenario(path))
         if args.comparison:
             items.extend(scenario_mod.load_comparison_set())
