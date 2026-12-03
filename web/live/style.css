@@ -86,6 +86,19 @@ button { cursor: pointer; background: none; border: none; }
   box-shadow: 0 0 0 6px rgba(92,200,255,.16), 0 8px 26px rgba(92,200,255,.4);
 }
 
+/* ---------- settings menu (D74): language, music, board and downloads in one place ---------- */
+.menuWrap { position: relative; }
+.menu {
+  position: absolute; inset-inline-end: 0; top: 54px; z-index: 50; width: 300px; padding: 14px;
+  display: grid; gap: 10px; border-radius: 18px; background: var(--menu); border: 1px solid var(--line);
+  box-shadow: 0 24px 60px rgba(2,4,12,.6);
+}
+.menu[hidden] { display: none; }
+.menu h3 { margin: 0 0 2px; font-size: 16px; }
+.mrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--muted); }
+.mbtn { justify-content: flex-start; width: 100%; }
+#setBtn[aria-expanded="true"] { border-color: rgba(92,200,255,.7); }
+
 /* ---------- the building ---------- */
 .stage {
   grid-area: stage; position: relative; border-radius: 26px; overflow: auto; background: #03060e;

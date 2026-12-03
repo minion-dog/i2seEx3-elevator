@@ -18,7 +18,7 @@
     </label>
     <button class="pill ghost" id="filesBtn" type="button"><span>📂</span><span data-t="loadFiles"></span></button>
     <label class="pick pill" title="method">
-      <span aria-hidden="true">⚙</span>
+      <span aria-hidden="true">⇄</span>
       <select id="method" aria-label="method"></select>
     </label>
     <span class="sp"></span>
@@ -30,11 +30,23 @@
     </div>
     <button class="play" id="play" type="button" aria-label="play"></button>
     <button class="pill ghost round" id="restart" type="button" aria-label="restart">↺</button>
-    <button class="pill ghost" id="fxBtn" type="button" title="fire, emergency, Shabbat elevator, patience bars">✨ <span></span></button>
-    <button class="pill ghost" id="boardBtn" type="button">📟 <span data-t="boardTitle"></span></button>
-    <div class="seg pill" id="lang" role="group">
-      <button type="button" data-lang="he">עב</button>
-      <button type="button" data-lang="en">EN</button>
+    <div class="menuWrap">
+      <button class="pill ghost round" id="setBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="settings">⚙</button>
+      <div class="menu" id="settings" role="dialog" hidden>
+        <h3 data-t="settings"></h3>
+        <div class="mrow"><span data-t="langLabel"></span>
+          <div class="seg pill" id="lang" role="group">
+            <button type="button" data-lang="he">עב</button>
+            <button type="button" data-lang="en">EN</button>
+          </div>
+        </div>
+        <label class="mrow"><span>🎵 <span data-t="musicLabel"></span></span>
+          <span class="pick pill"><select id="music" aria-label="music"></select></span></label>
+        <button class="pill ghost mbtn" id="fxBtn" type="button" title="fire, emergency, Shabbat elevator, patience bars">✨ <span></span></button>
+        <button class="pill ghost mbtn" id="boardBtn" type="button">📟 <span data-t="boardTitle"></span></button>
+        <button class="pill ghost mbtn" id="logBtn" type="button">📜 <span data-t="runLog"></span></button>
+        <button class="pill ghost mbtn" id="downloadBtn" type="button">⬇ <span data-t="download"></span></button>
+      </div>
     </div>
   </header>
 
@@ -73,9 +85,6 @@
     <canvas id="timeline" height="60"></canvas>
     <div class="actions">
       <button class="pill ghost" id="compareBtn" type="button" data-t="compare"></button>
-      <button class="pill ghost" id="downloadBtn" type="button">⬇ <span data-t="download"></span></button>
-      <button class="pill ghost" id="logBtn" type="button">📜 <span data-t="runLog"></span></button>
-      <label class="pick pill"><span aria-hidden="true">🎵</span><select id="music" aria-label="music"></select></label>
       <button class="pill ghost" id="shareBtn" type="button">▦ <span data-t="share"></span></button>
     </div>
   </footer>

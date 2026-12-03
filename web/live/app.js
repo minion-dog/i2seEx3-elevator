@@ -851,6 +851,13 @@ function t()
     return TEXTS[state.lang];
 }
 
+/** Opens or closes the settings menu (D74). open: true to open it. */
+function showSettings(open)
+{
+    $("settings").hidden = !open;
+    $("setBtn").setAttribute("aria-expanded", String(open));
+}
+
 /** Writes every fixed text and the direction of the page in the language in use. */
 const music = new Music();   // background music, made in code (D69)
 
@@ -871,6 +878,8 @@ function fillMusicMenu()
 
 function applyLanguage()
 {
+    $("setBtn").title = t().settings;
+    $("setBtn").setAttribute("aria-label", t().settings);
     const T = t();
     fillMusicMenu();
     if ($("fxBtn"))
@@ -1213,6 +1222,19 @@ function wireControls()
         }
     });
     $("filesBtn").addEventListener("click", () => openFiles());
+    $("setBtn").addEventListener("click", () => showSettings($("settings").hidden));
+    document.addEventListener("pointerdown", (e) =>
+    {
+        if (!e.target.closest(".menuWrap"))
+        {
+            showSettings(false);
+        }
+    });
+    for (const id of ["boardBtn", "logBtn", "downloadBtn"])
+    {
+        // these open a dialog or save a file, so the menu steps aside
+        $(id).addEventListener("click", () => showSettings(false));
+    }
     $("boardBtn").addEventListener("click", openBoard);
     $("compareBtn").addEventListener("click", openCompare);
     $("downloadBtn").addEventListener("click", downloadOutput);
@@ -1229,6 +1251,7 @@ function wireControls()
         {
             hidePop();
             cancelPick();
+            showSettings(false);
         }
     });
     let resizeTimer = 0;
