@@ -13,6 +13,7 @@ import { Scene } from "./scene.js";
 import { TEXTS } from "./texts.js";
 import { makeTraffic } from "./traffic.js";
 import { Board, canUseSerial, DEFAULT_BAUD, BOARD_TCP_PORT } from "./board.js";
+import { Music, STYLES } from "./music.js";
 
 // ---------------------------------------------------------------------------
 // CONSTANTS
@@ -700,9 +701,27 @@ function t()
 }
 
 /** Writes every fixed text and the direction of the page in the language in use. */
+const music = new Music();   // background music, made in code (D69)
+
+/** Fills the music menu in the current language and keeps the style that plays. */
+function fillMusicMenu()
+{
+    const sel = $("music");
+    sel.innerHTML = "";
+    for (const s of STYLES)
+    {
+        const o = document.createElement("option");
+        o.value = s;
+        o.textContent = t().music[s];
+        sel.appendChild(o);
+    }
+    sel.value = music.style === "off" ? Music.saved() : music.style;
+}
+
 function applyLanguage()
 {
     const T = t();
+    fillMusicMenu();
     document.documentElement.lang = state.lang;
     document.documentElement.dir = T.dir;
     document.querySelectorAll("[data-t]").forEach((e) =>
@@ -981,6 +1000,12 @@ function wireControls()
             openScenario(e.target.value);
         }
     });
+    $("music").addEventListener("change", (e) => music.play(e.target.value));
+    if (Music.saved() !== "off")
+    {
+        // browsers start sound only after a tap, so a remembered style waits for the first one
+        window.addEventListener("pointerdown", () => music.play(Music.saved()), { once: true });
+    }
     $("method").addEventListener("change", (e) =>
     {
         state.method = e.target.value;
