@@ -12,7 +12,7 @@ import { WasmAllocator } from "./allocator.js";
 import { Scene } from "./scene.js";
 import { TEXTS } from "./texts.js";
 import { makeTraffic } from "./traffic.js";
-import { Board, canUseSerial, DEFAULT_BAUD, BOARD_TCP_PORT } from "./board.js";
+import { Board, canUseSerial, DEFAULT_BAUD, BOARD_TCP_PORT, UNPLUGGED } from "./board.js";
 import { Music, STYLES } from "./music.js";
 
 // ---------------------------------------------------------------------------
@@ -364,7 +364,31 @@ function openBoard()
       <div class="buttons"><button type="button" class="primary" id="bClose">${T.close}</button></div>`;
     const out = (text) => { $("bOut").textContent = text; };
     const need = () => { if (!b.connected()) { throw new Error(T.notConnected); } };
-    const guard = (fn) => async () => { try { await fn(); } catch (error) { out(`${T.error}: ${error.message}`); } };
+    const showState = () =>
+    {
+        $("bConnect").textContent = b.connected() ? T.disconnect : T.connect;
+        $("bState").textContent = b.connected() ? "🟢 " + T.connected : "⚪ " + T.notConnected;
+    };
+    b.onLost = () =>
+    {
+        if ($("bState"))
+        {
+            showState();
+            out(T.unplugged);
+        }
+    };
+    const guard = (fn) => async () =>
+    {
+        try
+        {
+            await fn();
+        }
+        catch (error)
+        {
+            out(error.message === UNPLUGGED ? T.unplugged : `${T.error}: ${error.message}`);
+            showState();
+        }
+    };
     const enabled = canUseSerial();
     for (const id of ["bConnect", "bWifi", "bInfo", "bCheck"])
     {
@@ -382,8 +406,7 @@ function openBoard()
             save("baud", v);
             await b.connect(v);
         }
-        $("bConnect").textContent = b.connected() ? T.disconnect : T.connect;
-        $("bState").textContent = b.connected() ? "🟢 " + T.connected : "⚪ " + T.notConnected;
+        showState();
     }));
     $("bWifi").addEventListener("click", guard(async () =>
     {

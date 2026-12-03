@@ -28,6 +28,9 @@ export function canUseSerial()
     return typeof navigator !== "undefined" && "serial" in navigator;
 }
 
+export const UNPLUGGED = "unplugged";   // the error message when the cable was pulled out
+const TIMEOUT = "the board did not answer in time";
+
 export class Board
 {
     constructor()
@@ -38,6 +41,7 @@ export class Board
         this.buffer = "";
         this.decoder = new TextDecoder();
         this.encoder = new TextEncoder();
+        this.onLost = null;   // called when the board is unplugged while open
     }
 
     /** Asks the person to pick the board's port, and opens it. baud: bits per second. */
@@ -48,6 +52,19 @@ export class Board
         this.writer = this.port.writable.getWriter();
         this.reader = this.port.readable.getReader();
         this.buffer = "";
+        const mine = this.port;
+        mine.addEventListener("disconnect", () => this.lose(mine));
+    }
+
+    /** Forgets a port that was unplugged, and tells the page. port: the port that went away. */
+    async lose(port)
+    {
+        if (this.port !== port)
+        {
+            return;
+        }
+        await this.close();
+        this.onLost?.();
     }
 
     /** Closes the port, if open. */
@@ -79,10 +96,32 @@ export class Board
     async ask(line, waitMs = REPLY_WAIT_MS)
     {
         const start = performance.now();
-        await this.writer.write(this.encoder.encode(line + "\n"));
+        try
+        {
+            await this.writer.write(this.encoder.encode(line + "\n"));
+        }
+        catch (error)
+        {
+            // the browser's own words here are "an unknown system error": the cable is the usual cause
+            await this.lose(this.port);
+            throw new Error(UNPLUGGED);
+        }
         while (true)
         {
-            const reply = await this.readLine(start + waitMs);
+            let reply = "";
+            try
+            {
+                reply = await this.readLine(start + waitMs);
+            }
+            catch (error)
+            {
+                if (error.message === TIMEOUT)
+                {
+                    throw error;
+                }
+                await this.lose(this.port);
+                throw new Error(UNPLUGGED);
+            }
             if (reply.startsWith("{"))
             {
                 try
@@ -172,13 +211,13 @@ export class Board
             const left = deadline - performance.now();
             if (left <= 0)
             {
-                throw new Error("the board did not answer in time");
+                throw new Error(TIMEOUT);
             }
             const timer = new Promise((resolve) => setTimeout(() => resolve({ timeout: true }), left));
             const chunk = await Promise.race([this.reader.read(), timer]);
             if (chunk.timeout)
             {
-                throw new Error("the board did not answer in time");
+                throw new Error(TIMEOUT);
             }
             if (chunk.done)
             {
