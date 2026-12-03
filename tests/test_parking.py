@@ -1,4 +1,4 @@
-"""Tests of the third method, least_added_time_parking (decision D61): idle elevators park where calls come from.
+"""Tests of the third method, least_added_time_parking (D61): idle elevators park where calls come from.
 
 The machine's parking leg (sim/elevator_machine.py), the allocator's choice of the floor (the twin; the C
 core gives the same answers, TC-PARK-9), the engine that asks only under this method, and the gain.
@@ -33,7 +33,10 @@ COMPARISON_STEP = 4  # TC-PARK-8 runs every 4th scenario of the comparison set: 
 
 
 def twin_line(twin: TwinAllocator, kind: str, body: object) -> dict[str, object]:
-    """Sends one line to the twin and returns its parsed reply. twin: the allocator. kind, body: the message."""
+    """Sends one line to the twin and returns its parsed reply.
+
+    twin: the allocator. kind, body: the message type and its body.
+    """
     reply: dict[str, object] = json.loads(twin.handle_line(json.dumps({"type": kind, "body": body})))
     return reply
 
@@ -87,7 +90,7 @@ def test_tc_park_3_a_passenger_ahead_turns_the_parking_into_service() -> None:
 
 
 def test_tc_park_4_a_passenger_behind_makes_it_stop_at_the_nearest_floor() -> None:
-    """TC-PARK-4: a call behind the parking leg: it stops at the nearest floor it can brake for, then turns."""
+    """TC-PARK-4: a call behind the parking leg stops it at the nearest floor it can brake for, then turns."""
     machine = fresh(initial_floor=0)
     machine.park(9, 0.0)
     p = ask(1, 6.0, 0, 4)  # at 6 s it is near floor 3.2 at top speed: floor 0 lies behind it
@@ -147,7 +150,7 @@ def test_tc_park_7_other_methods_never_park_and_bad_bodies_are_refused() -> None
 
 @pytest.mark.slow
 def test_tc_park_8_parking_is_faster_on_the_comparison_set() -> None:
-    """TC-PARK-8: every passenger arrives, and parking lowers the mean total time; other methods never park."""
+    """TC-PARK-8: every passenger arrives, parking lowers the mean total time, other methods never park."""
     picked = scenario_mod.load_comparison_set()[::COMPARISON_STEP]
     means: dict[str, list[float]] = {LEAST: [], PARKING: []}
     for loaded in picked:
