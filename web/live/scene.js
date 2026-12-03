@@ -8,7 +8,8 @@
 
 import { MOVING, OPENING, OPEN, CLOSING } from "./sim.js";
 import { ShabbatLift } from "./shabbat.js";
-import { builderRole, shabbatRole, roleOf, justMissed, walkSpeed, drawPerson, animatePerson, showPatience, makePatience } from "./people.js";
+import { fireOf } from "./fire.js";
+import { builderRole, crewRole, shabbatRole, roleOf, justMissed, walkSpeed, drawPerson, animatePerson, showPatience, makePatience } from "./people.js";
 
 // ---------------------------------------------------------------------------
 // CONSTANTS
@@ -73,6 +74,7 @@ export class Scene
     layout(aspect)
     {
         const svg = this.svg;
+        this.effects = this.handlers.effects ? this.handlers.effects() : true;  // outside effects on (D71)
         this.roomW = aspect > 0 ? ROOM_W_WIDE : ROOM_W_NARROW;
         this.buildW = this.roomW + HALL_W + this.coreW + this.roomW + 24;
         const side = Math.max(SIDE, (this.height * aspect - this.buildW) / 2);
@@ -359,7 +361,7 @@ export class Scene
                 label.addEventListener("click", () => this.handlers.onFloor(f));
                 hit.appendChild(document.createElementNS(SVG_NS, "title")).textContent = "+";
                 this.drawControl(this.hallX + 47, y + 13, "+", () => this.handlers.onFloor(f));  // add a passenger here
-                if (this.theme === "hospital" && this.handlers.onSos)
+                if (this.effects && this.theme === "hospital" && this.handlers.onSos)
                 {
                     this.drawControl(this.hallX + 67, y + 13, "✚", () => this.handlers.onSos(f), "#ff4d5e");  // a stretcher (D63)
                 }
@@ -476,7 +478,7 @@ export class Scene
         const t = this.el("text", { x: x0 + STAIR_W / 2, y: topY - 6, "text-anchor": "middle", "font-size": 8, "font-weight": 700, fill: "#1fbf5f" });
         t.textContent = "EXIT";
         this.stairWalkers = [];
-        for (let i = 0; i < STAIR_WALKERS; i++)
+        for (let i = 0; i < (this.effects ? STAIR_WALKERS : 0); i++)
         {
             const g = this.group(this.layerPeople);
             const parts = drawPerson(g, roleOf({ firstId: `stairs-${i}` }, this.theme), 0.7);
@@ -491,7 +493,7 @@ export class Scene
     drawShabbat()
     {
         this.shabbat = null;
-        if (this.theme !== "hotel")
+        if (this.theme !== "hotel" || !this.effects)
         {
             return;
         }
@@ -587,6 +589,29 @@ export class Scene
                 this.shabbatGuests.delete(id);
             }
         }
+    }
+
+    /**
+     * Shows a cabin's fire and the crew beside it (D71). c: the cabin drawing. m: its machine.
+     * stage: the fire's stage or null. t: seconds of the run.
+     */
+    drawFire(c, m, stage, t)
+    {
+        const burning = stage === "burning" || stage === "rescue";
+        c.fire.setAttribute("visibility", burning ? "visible" : "hidden");
+        c.fire.setAttribute("opacity", stage === "rescue" ? "0.45" : "1");
+        const crewOn = stage === "rescue" || stage === "fixing";
+        c.crew.setAttribute("visibility", crewOn ? "visible" : "hidden");
+        if (!crewOn)
+        {
+            return;
+        }
+        c.fighter.setAttribute("visibility", stage === "rescue" ? "visible" : "hidden");
+        c.mechanic.setAttribute("visibility", stage === "fixing" ? "visible" : "hidden");
+        c.crew.setAttribute("transform", `translate(${this.coreX - 18},${this.floorY(m.floor) - 6}) scale(1.15)`);  // in the hall, by the shafts
+        const reach = (c.x + SHAFT_W / 2 - this.coreX + 18) / 1.15;      // from the hall to the burning cabin
+        c.spray.setAttribute("d", `M8 -16 Q${reach / 2} ${-16 - reach * 0.15} ${reach} -12`);
+        animatePerson(stage === "rescue" ? c.fParts : c.mParts, performance.now() / 1000, false, false, 1);
     }
 
     /** Moves the people on the stairs: each climbs or walks down one flight after another, by the run's clock. t: s. */
@@ -766,7 +791,10 @@ export class Scene
             this.el("circle", { cx: x + SHAFT_W / 2, cy: top - 5, r: 3.5, fill: "#3a4a66", stroke: "#8fb0cf" }, shaft);
             const letter = this.el("text", { x: x + SHAFT_W / 2, y: top - 15, "text-anchor": "middle", "font-size": 15, "font-weight": 700, fill: "#5cc8ff" }, shaft);
             letter.textContent = e.id;
-            this.drawControl(x + SHAFT_W / 2 + 19, top - 20, "!", () => this.handlers.onElevator(e.id), true);  // break or mend
+            if (this.effects)
+            {
+                this.drawControl(x + SHAFT_W / 2 + 19, top - 20, "!", () => this.handlers.onElevator(e.id), true);  // break, burn or mend
+            }
             const cable = this.el("line", { x1: x + SHAFT_W / 2, y1: top - 2, x2: x + SHAFT_W / 2, y2: top, stroke: "#9fb3c8", "stroke-width": 1.2, opacity: 0.6 }, this.layerCabins);
             const g = this.group(this.layerCabins, { cursor: "pointer" });
             g.addEventListener("click", () => this.handlers.onElevator(e.id));
@@ -790,7 +818,27 @@ export class Scene
             const siren = this.group(g, { visibility: "hidden" });     // an elevator reserved for a stretcher (D63)
             this.el("rect", { x: -3, y: -3, width: cw + 6, height: ch + 6, rx: 5, fill: "none", stroke: "#ff4d5e", "stroke-width": 2.5 }, siren);
             const lamp = this.el("circle", { cx: cw - 6, cy: -24, r: 4, fill: "#ff4d5e" }, siren);
-            this.cabins.push({ g, glow, inside, doorL, doorR, tagText, cable, broken, siren, lamp, x: x + 3, top });
+            const fire = this.group(g, { visibility: "hidden" });     // a burning elevator (D71)
+            for (const [fx, fh, dur] of [[cw * 0.22, 34, "0.5s"], [cw * 0.5, 48, "0.4s"], [cw * 0.78, 30, "0.6s"]])
+            {
+                const flame = this.el("path", { d: `M${fx - 8} ${ch} q0 -${fh * 0.6} 8 -${fh} q8 ${fh * 0.4} 8 ${fh} z`, fill: "#ff7a1a", opacity: 0.9 }, fire);
+                this.el("path", { d: `M${fx - 4} ${ch} q0 -${fh * 0.35} 4 -${fh * 0.6} q4 ${fh * 0.25} 4 ${fh * 0.6} z`, fill: "#ffd21f" }, fire);
+                this.el("animateTransform", { attributeName: "transform", type: "scale", values: "1 1; 1 1.15; 1 0.92; 1 1", dur, repeatCount: "indefinite", additive: "sum" }, flame);
+            }
+            for (let k = 0; k < 3; k++)
+            {
+                const puff = this.el("circle", { cx: cw / 2 - 8 + k * 8, cy: -6, r: 6, fill: "#6b6f7a", opacity: 0.5 }, fire);
+                this.el("animate", { attributeName: "cy", values: "-2;-40", dur: `${1.6 + k * 0.4}s`, repeatCount: "indefinite" }, puff);
+                this.el("animate", { attributeName: "opacity", values: "0.55;0", dur: `${1.6 + k * 0.4}s`, repeatCount: "indefinite" }, puff);
+            }
+            const crew = this.group(this.layerPeople, { visibility: "hidden" });
+            const fighter = this.group(crew);
+            const fParts = drawPerson(fighter, crewRole("firefighter", e.id));
+            const spray = this.el("path", { stroke: "#cfe8ff", "stroke-width": 3, fill: "none", "stroke-dasharray": "4 3", opacity: 0.85 }, fighter);  // the hose
+            const mechanic = this.group(crew);
+            const mParts = drawPerson(mechanic, crewRole("mechanic", e.id));
+            this.el("rect", { x: 6, y: -15, width: 8, height: 2, rx: 1, fill: "#9aa4b2" }, mParts.armR);   // the wrench
+            this.cabins.push({ g, glow, inside, doorL, doorR, tagText, cable, broken, siren, lamp, fire, crew, fighter, mechanic, fParts, mParts, spray, x: x + 3, top });
         });
     }
 
@@ -842,6 +890,7 @@ export class Scene
             const out = world.outOfService.has(m.model.id) && !rescue;
             c.broken.setAttribute("visibility", out ? "visible" : "hidden");
             c.siren.setAttribute("visibility", rescue ? "visible" : "hidden");
+            this.drawFire(c, m, fireOf(world, m.model.id), t);
             if (rescue)
             {
                 c.lamp.setAttribute("fill", Math.floor(performance.now() / 250) % 2 ? "#ff4d5e" : "#3f8cff");
@@ -967,7 +1016,7 @@ export class Scene
             d.fig.setAttribute("transform", facing < 0 ? "scale(-1,1)" : "");
             animatePerson(d.parts, t, moving, d.running && moving, facing);
             d.dust.setAttribute("visibility", d.running && moving ? "visible" : "hidden");
-            d.patience.g.setAttribute("visibility", v.mode === "wait" && p.emergency !== true ? "visible" : "hidden");
+            d.patience.g.setAttribute("visibility", this.effects && v.mode === "wait" && p.emergency !== true ? "visible" : "hidden");
             d.ring.setAttribute("visibility", this.selected && (this.selected === p || this.selected.firstId === p.firstId) ? "visible" : "hidden");
         }
         for (const [p, d] of this.people)

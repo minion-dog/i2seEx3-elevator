@@ -97,6 +97,13 @@ export function builderRole(seed)
     return { name: "builder", patience: 0, speed: 0.9, scale: 1.0, runs: false, skin: SKIN[(h >>> 3) % SKIN.length], hair: HAIR[(h >>> 5) % HAIR.length], shirt: "#ff7a1a" };
 }
 
+/** Returns the look of a firefighter or a mechanic who comes to a burning elevator (D71). kind: "firefighter" or "mechanic". */
+export function crewRole(kind, seed)
+{
+    const h = hash(seed);
+    return { name: kind, patience: 0, speed: 1.0, scale: 1.0, runs: false, skin: SKIN[(h >>> 3) % SKIN.length], hair: HAIR[(h >>> 5) % HAIR.length], shirt: kind === "firefighter" ? "#3a3020" : "#2f5fa8" };
+}
+
 /** Returns the look of a hotel guest who keeps Shabbat: a dark suit and a black hat. seed: any text. */
 export function shabbatRole(seed)
 {
@@ -260,7 +267,7 @@ function drawStretcher(g, role)
 /** Returns the shirt colour of a role: a uniform for some roles, the person's own colour for the rest. */
 function roleShirt(role)
 {
-    const uniform = { shabbat: "#1d1f26", builder: "#ff7a1a", courier: "#f5a524", cleaner: "#4f8a5a", nurse: "#3fb6a8", patient: "#a9c6dc", staff: "#8a2a3a", manager: "#2a3550", doctor: "#5cc8ff" };
+    const uniform = { firefighter: "#3a3020", mechanic: "#2f5fa8", shabbat: "#1d1f26", builder: "#ff7a1a", courier: "#f5a524", cleaner: "#4f8a5a", nurse: "#3fb6a8", patient: "#a9c6dc", staff: "#8a2a3a", manager: "#2a3550", doctor: "#5cc8ff" };
     return uniform[role.name] ?? role.shirt;
 }
 
@@ -305,6 +312,16 @@ function accessory(g, role)
         break;
     case "staff":
         make("rect", { x: -5, y: -31, width: 10, height: 3, rx: 1, fill: "#1a1a1a" }, g);
+        break;
+    case "firefighter":
+        make("rect", { x: -5.5, y: -14, width: 11, height: 1.6, fill: "#e8ff3a" }, g);                  // reflective stripes
+        make("rect", { x: -5.5, y: -10, width: 11, height: 1.6, fill: "#e8ff3a" }, g);
+        make("path", { d: "M-6.5 -26 a6.5 6 0 0 1 13 0 l2.5 1 h-18 z", fill: "#d62828" }, g);          // the helmet
+        break;
+    case "mechanic":
+        make("rect", { x: -5, y: -30.5, width: 10, height: 3, rx: 1.2, fill: "#2f5fa8" }, g);           // the cap
+        make("rect", { x: 0, y: -31, width: 7, height: 1.6, rx: 0.8, fill: "#2f5fa8" }, g);
+        make("rect", { x: -2.5, y: -17, width: 5, height: 6, rx: 1, fill: "#284f8c" }, g);              // the bib
         break;
     case "shabbat":
         make("path", { d: "M-2.4 -19 L0 -15 L2.4 -19 z", fill: "#f4f4f4" }, g);                          // the white shirt

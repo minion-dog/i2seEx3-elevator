@@ -94,6 +94,7 @@ button { cursor: pointer; background: none; border: none; }
 }
 .stage svg { display: block; width: 100%; height: 100%; direction: ltr; user-select: none; }
 #stage .ctl { opacity: .8; transition: opacity .15s; }
+#fxBtn.on { border-color: rgba(255,207,90,.55); color: #ffe08a; }
 #stage .ctl:hover { opacity: 1; }
 .pop .row { display: flex; flex-wrap: wrap; gap: 6px; }
 .pop .elev { min-height: 44px; min-width: 64px; border-radius: 12px; background: var(--field); border: 1px solid var(--line); font-weight: 700; padding: 0 12px; }

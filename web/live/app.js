@@ -15,6 +15,7 @@ import { makeTraffic } from "./traffic.js";
 import { Board, canUseSerial, DEFAULT_BAUD, BOARD_TCP_PORT } from "./board.js";
 import { Music, STYLES } from "./music.js";
 import { startEmergency, endEmergency } from "./emergency.js";
+import { startFire, updateFires } from "./fire.js";
 
 // ---------------------------------------------------------------------------
 // CONSTANTS
@@ -41,6 +42,7 @@ const TYPE_THEME = { office: "office", residential: "house", hotel: "hotel", hos
 const $ = (id) => document.getElementById(id);
 const state = {
     lang: readSaved("lang", "he"),
+    effects: readSaved("effects", "on") === "on",   // outside effects: fire, emergency, Shabbat, patience bars (D71)
     speed: 10,
     playing: false,
     index: [],              // the scenario list of scenarios/index.json
@@ -129,6 +131,7 @@ function startRun()
         onFloor: askNewPassenger,
         onElevator: askService,
         onSos: askEmergency,
+        effects: () => state.effects,
         onShabbat: () => showToast(t().shabbatInfo),
         aspect: stageAspect(),
     });
@@ -186,6 +189,7 @@ function frame(now)
         try
         {
             w.advanceTo(w.timeS + real * state.speed);
+            updateFires(w);
         }
         catch (error)
         {
@@ -271,6 +275,11 @@ function onWorldEvent(kind, data)
     else if (kind === "service")
     {
         addFeed(data.id, data.inService ? "feedBack" : "feedOut", [data.id]);
+    }
+    else if (kind === "fire")
+    {
+        const icon = { pending: "🔥", burning: "🔥", rescue: "🚒", fixing: "🔧", done: "✅" }[data.phase];
+        addFeed(icon, "feedFire", [data.id, data.phase], true);
     }
 }
 
@@ -461,8 +470,24 @@ function askService(id)
     const T = t();
     const pop = $("pop");
     const out = state.world.outOfService.has(id);
-    pop.innerHTML = `<h4>${T.elevatorTitle(id)}</h4><button class="act primary" type="button" data-go>${out ? T.bringBack : T.takeOut}</button><button class="act" type="button" data-x>${T.cancel}</button>`;
-    pop.querySelector("[data-go]").addEventListener("click", () =>
+    const burning = state.world.fires?.has(id) === true;
+    const fireBtn = !out && state.effects ? `<button class="act" type="button" data-fire>🔥 ${T.fireBtn}</button>` : "";
+    pop.innerHTML = burning
+        ? `<h4>${T.elevatorTitle(id)}</h4><p>${T.fireBusy}</p><button class="act" type="button" data-x>${T.cancel}</button>`
+        : `<h4>${T.elevatorTitle(id)}</h4><button class="act primary" type="button" data-go>${out ? T.bringBack : T.takeOut}</button>${fireBtn}<button class="act" type="button" data-x>${T.cancel}</button>`;
+    pop.querySelector("[data-fire]")?.addEventListener("click", () =>
+    {
+        hidePop();
+        try
+        {
+            startFire(state.world, id);
+        }
+        catch (error)
+        {
+            showToast(error.message === "at least one elevator must stay in service" ? T.lastOne : error.message);
+        }
+    });
+    pop.querySelector("[data-go]")?.addEventListener("click", () =>
     {
         hidePop();
         try
@@ -475,6 +500,15 @@ function askService(id)
         }
     });
     showPop();
+}
+
+/** Shows whether the outside effects are on, on their button (D71). */
+function renderEffects()
+{
+    const b = $("fxBtn");
+    b.classList.toggle("on", state.effects);
+    b.setAttribute("aria-pressed", String(state.effects));
+    b.querySelector("span").textContent = state.effects ? t().fxOn : t().fxOff;
 }
 
 /** Shows the pop-up near the last pointer position. */
@@ -760,6 +794,10 @@ function applyLanguage()
 {
     const T = t();
     fillMusicMenu();
+    if ($("fxBtn"))
+    {
+        renderEffects();
+    }
     document.documentElement.lang = state.lang;
     document.documentElement.dir = T.dir;
     document.querySelectorAll("[data-t]").forEach((e) =>
@@ -1074,6 +1112,17 @@ function wireControls()
         renderControls();
     });
     $("restart").addEventListener("click", () => startRun());
+    $("fxBtn").addEventListener("click", () =>
+    {
+        state.effects = !state.effects;
+        save("effects", state.effects ? "on" : "off");
+        renderEffects();
+        if (state.scene)
+        {
+            state.scene.layout(stageAspect());
+        }
+    });
+    renderEffects();
     $("lang").addEventListener("click", (e) =>
     {
         const b = e.target.closest("button");
