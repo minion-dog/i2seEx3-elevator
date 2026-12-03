@@ -14,6 +14,7 @@ import { TEXTS } from "./texts.js";
 import { makeTraffic } from "./traffic.js";
 import { Board, canUseSerial, DEFAULT_BAUD, BOARD_TCP_PORT } from "./board.js";
 import { Music, STYLES } from "./music.js";
+import { startEmergency, endEmergency } from "./emergency.js";
 
 // ---------------------------------------------------------------------------
 // CONSTANTS
@@ -127,6 +128,7 @@ function startRun()
         onPick: pickTrip,
         onFloor: askNewPassenger,
         onElevator: askService,
+        onSos: askEmergency,
         aspect: stageAspect(),
     });
     state.timelineBins = binRequests(c.requests);
@@ -222,6 +224,15 @@ function onWorldEvent(kind, data)
     else if (kind === "EXITED")
     {
         data.trip.exitStart = w ? w.timeS : data.time;
+        if (data.trip.emergency === true && w)
+        {
+            endEmergency(w, data.trip);
+        }
+    }
+    else if (kind === "emergency")
+    {
+        addFeed("🚑", "feedSos", [data.trip.requestId, data.id, data.trip.src, data.trip.dst], true);
+        pickTrip(data.trip);
     }
     else if (kind === "assign")
     {
@@ -293,6 +304,32 @@ function pickTrip(trip)
 }
 
 /** Asks where a new passenger from a floor goes, then adds them now. floor: where they wait. */
+/** Asks where a stretcher from this floor goes, then reserves an elevator for it (hospital only, D63). floor: the floor. */
+function askEmergency(floor)
+{
+    const T = t();
+    const pop = $("pop");
+    const c = state.current.config;
+    const targets = c.floors.filter((f) => f !== floor && c.elevators.some((e) => e.floorSet.has(floor) && e.floorSet.has(f)));
+    pop.innerHTML = `<h4>${T.sosTo(floor)}</h4><div class="floors">${targets.map((f) => `<button type="button" data-f="${f}">${f}</button>`).join("")}</div><button class="act" type="button" data-x>${T.cancel}</button>`;
+    pop.querySelectorAll("[data-f]").forEach((b) => b.addEventListener("click", () =>
+    {
+        hidePop();
+        try
+        {
+            startEmergency(state.world, floor, parseInt(b.dataset.f, 10));
+            state.playing = true;
+            renderControls();
+        }
+        catch (error)
+        {
+            showToast(error.message === "at least one elevator must stay in service" ? T.lastOne : error.message);
+        }
+    }));
+    pop.querySelector("[data-x]").addEventListener("click", hidePop);
+    showPop();
+}
+
 function askNewPassenger(floor)
 {
     const T = t();
@@ -826,6 +863,11 @@ function renderWhy()
     $("whyId").textContent = p.requestId;
     const x = p.explain;
     let html = `<div class="who"><span class="dot" style="background:var(--accent)">${p.dst}</span>${T.rides(p.src, p.dst)}</div>`;
+    if (p.emergency === true)
+    {
+        $("whyBody").innerHTML = html + `<p>${T.whySos(p.elevatorId)}</p>`;
+        return;
+    }
     if (!x || !x.candidates)
     {
         $("whyBody").innerHTML = html + `<p>${T.whyNone}</p>`;
