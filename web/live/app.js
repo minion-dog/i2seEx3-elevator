@@ -129,6 +129,7 @@ function startRun()
         onFloor: askNewPassenger,
         onElevator: askService,
         onSos: askEmergency,
+        onShabbat: () => showToast(t().shabbatInfo),
         aspect: stageAspect(),
     });
     state.timelineBins = binRequests(c.requests);

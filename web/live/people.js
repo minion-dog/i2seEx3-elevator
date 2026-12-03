@@ -37,6 +37,7 @@ const ROLES = {
     tourist: { patience: 90, speed: 0.85, scale: 1.0 },
     staff: { patience: 50, speed: 1.15, scale: 1.0 },
     builder: { patience: 0, speed: 0.9, scale: 1.0 },     // works on a floor under construction, never rides (D68)
+    shabbat: { patience: 0, speed: 0.85, scale: 1.0 },    // a guest of the hotel's Shabbat elevator, never in the run (D70)
 };
 
 const CAST = {          // which roles a theme's building has, with weights
@@ -94,6 +95,13 @@ export function builderRole(seed)
 {
     const h = hash(seed);
     return { name: "builder", patience: 0, speed: 0.9, scale: 1.0, runs: false, skin: SKIN[(h >>> 3) % SKIN.length], hair: HAIR[(h >>> 5) % HAIR.length], shirt: "#ff7a1a" };
+}
+
+/** Returns the look of a hotel guest who keeps Shabbat: a dark suit and a black hat. seed: any text. */
+export function shabbatRole(seed)
+{
+    const h = hash(seed);
+    return { name: "shabbat", patience: 0, speed: 0.85, scale: 1.0, runs: false, skin: SKIN[(h >>> 3) % SKIN.length], hair: "#2b2118", shirt: "#1d1f26" };
 }
 
 /**
@@ -252,7 +260,7 @@ function drawStretcher(g, role)
 /** Returns the shirt colour of a role: a uniform for some roles, the person's own colour for the rest. */
 function roleShirt(role)
 {
-    const uniform = { builder: "#ff7a1a", courier: "#f5a524", cleaner: "#4f8a5a", nurse: "#3fb6a8", patient: "#a9c6dc", staff: "#8a2a3a", manager: "#2a3550", doctor: "#5cc8ff" };
+    const uniform = { shabbat: "#1d1f26", builder: "#ff7a1a", courier: "#f5a524", cleaner: "#4f8a5a", nurse: "#3fb6a8", patient: "#a9c6dc", staff: "#8a2a3a", manager: "#2a3550", doctor: "#5cc8ff" };
     return uniform[role.name] ?? role.shirt;
 }
 
@@ -297,6 +305,12 @@ function accessory(g, role)
         break;
     case "staff":
         make("rect", { x: -5, y: -31, width: 10, height: 3, rx: 1, fill: "#1a1a1a" }, g);
+        break;
+    case "shabbat":
+        make("path", { d: "M-2.4 -19 L0 -15 L2.4 -19 z", fill: "#f4f4f4" }, g);                          // the white shirt
+        make("ellipse", { cx: 0, cy: -27.5, rx: 8, ry: 1.6, fill: "#0b0b0e" }, g);                      // the brim
+        make("rect", { x: -4.6, y: -33, width: 9.2, height: 5.8, rx: 2, fill: "#0b0b0e" }, g);          // the crown
+        make("path", { d: "M-4 -21 q4 5 8 0 q-4 2.5 -8 0", fill: "#2b2118" }, g);                     // the beard
         break;
     case "builder":
         make("rect", { x: -5.5, y: -15, width: 11, height: 1.6, fill: "#e8f4ff", opacity: 0.85 }, g);    // the vest's stripe
