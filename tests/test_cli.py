@@ -237,6 +237,30 @@ def test_tc_cli_11_compare_and_demo_check_their_out_before_any_run(
         assert Path(lines[2].removeprefix("Details: ")).is_file(), lines[2]
 
 
+def test_tc_cli_12_check_says_valid_or_names_the_broken_rule(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """TC-CLI-12: `check` reads a building file (and a requests.csv) the way every run reads it (D73):
+    the contract's example is VALID with its building, floors and elevators named; a config with a
+    key the contract does not know, and a request no elevator can serve, are NOT VALID with the
+    reason (the line and the contract rule), and the exit code is 1."""
+    example = REPO_ROOT / "contract" / "example.config.json"
+    assert cli.main(["check", str(example)]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("VALID:"), out
+    broken = tmp_path / "broken.json"
+    text = example.read_text(encoding="utf-8").replace('"seed"', '"seeed"', 1)
+    broken.write_text(text, encoding="utf-8")
+    assert cli.main(["check", str(broken)]) == 1
+    out = capsys.readouterr().out
+    assert out.startswith("NOT VALID:") and "seeed" in out, out
+    requests = tmp_path / "requests.csv"
+    requests.write_text("request_id,time_s,src,dst\nR1,0.0,0,9999\n", encoding="utf-8")
+    assert cli.main(["check", str(example), "--requests", str(requests)]) == 1
+    out = capsys.readouterr().out
+    assert "NOT VALID:" in out and "line 2" in out and "rule 6" in out, out
+
+
 # ---------------------------------------------------------------------------
 # TESTS: the serial transport and explain over the wire
 # ---------------------------------------------------------------------------

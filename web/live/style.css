@@ -234,3 +234,7 @@ dialog .link { direction: ltr; background: var(--field); border-radius: 12px; pa
   .legend { display: none; }
 }
 @keyframes hintAway { to { opacity: 0; visibility: hidden; } }
+.report { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; font-size: 14px; }
+.report li { padding: 8px 10px; border-radius: 10px; background: var(--field); border: 1px solid var(--line); }
+.report li.ok { border-color: rgba(61,220,151,.5); }
+.report li.bad { border-color: rgba(255,107,107,.55); }
