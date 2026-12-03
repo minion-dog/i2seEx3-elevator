@@ -106,5 +106,14 @@
   },
   "theme": "office",
   "requests": 160
+ },
+ {
+  "name": "tower_full_day",
+  "title": {
+   "he": "מגדל 20 קומות, 1,000 בקשות",
+   "en": "20-floor tower, 1,000 requests"
+  },
+  "theme": "office",
+  "requests": 1000
  }
 ]

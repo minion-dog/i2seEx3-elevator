@@ -40,6 +40,7 @@ THEMES = {  # the look of each building on the page (decision D58); unknown buil
     "stepped_tower": "office",
     "city_hospital": "hospital",
     "seaside_hotel": "hotel",
+    "tower_full_day": "office",
 }
 EXTRA_DIR = REPO_ROOT / "scenarios" / "extra"  # page-only scenarios: themes and shapes the class set lacks (D62)
 

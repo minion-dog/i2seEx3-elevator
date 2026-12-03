@@ -1,0 +1,14 @@
+{
+ "name": "tower_full_day",
+ "title": {
+  "he": "מגדל 20 קומות, 1,000 בקשות",
+  "en": "20-floor tower, 1,000 requests"
+ },
+ "config": "tower_20_floors.config.json",
+ "traffic": {
+  "profile": "mixed",
+  "requests": 1000,
+  "mean_gap_s": 7.0,
+  "seed": 3
+ }
+}

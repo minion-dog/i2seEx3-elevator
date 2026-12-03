@@ -104,6 +104,7 @@ function startRun()
     const c = state.current;
     state.feed = [];
     state.picked = null;
+    state.allocator.log = [];       // every line sent and received, for the run log (teacher: a simulator needs a log)
     try
     {
         state.world = new World(c.config, c.requests, state.allocator, {
@@ -980,6 +981,13 @@ function downloadOutput()
     setTimeout(() => saveText(`${name}.stops.csv`, state.world.stopsCsv()), 400);
 }
 
+/** Downloads the run log: every line the page sent to the allocator and every reply, as session.jsonl. */
+function downloadLog()
+{
+    const lines = (state.allocator.log ?? []).map((row) => JSON.stringify(row));
+    saveText(`${state.current.name}.${state.method}.session.jsonl`, lines.join("\n") + "\n");
+}
+
 /** Saves a text as a file on the viewer's device. fileName: its name. text: its content. */
 function saveText(fileName, text)
 {
@@ -1049,6 +1057,7 @@ function wireControls()
     $("breakBtn").addEventListener("click", askWhichElevator);
     $("compareBtn").addEventListener("click", openCompare);
     $("downloadBtn").addEventListener("click", downloadOutput);
+    $("logBtn").addEventListener("click", downloadLog);
     $("shareBtn").addEventListener("click", openShare);
     window.addEventListener("keydown", (e) =>
     {
