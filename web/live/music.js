@@ -8,7 +8,7 @@
 // CONSTANTS
 // ---------------------------------------------------------------------------
 
-export const STYLES = ["off", "lounge", "chip", "night"];   // the order in the menu
+export const STYLES = ["off", "lounge", "jazz", "chip", "synth", "musicbox", "tropical", "night"];   // the menu order
 const MASTER_GAIN = 0.8;       // about -29 dBFS on average: it plays behind the page, not over it
 const LOOK_AHEAD_S = 0.35;     // notes are scheduled this far ahead, so a busy frame never cuts the music
 const TICK_MS = 120;           // how often the scheduler wakes up, milliseconds
@@ -27,7 +27,7 @@ const TRACKS = {
     chip: {
         bpm: 140,
         chords: [[45, 52, 57, 60], [41, 48, 53, 57], [48, 55, 60, 64], [43, 50, 55, 59]],
-        lead: "square", pad: "square", bass: "square", swing: 0, hats: 0.025,
+        lead: "square", pad: "square", bass: "square", swing: 0, hats: 0.025, level: 0.75,
         melody: [69, 72, 76, 72, 74, 72, 69, -1, 67, 69, 72, 69, 71, -1, 67, -1],
     },
     // Night: slow, a warm pad and a quiet pluck, to match the night look.
@@ -36,6 +36,34 @@ const TRACKS = {
         chords: [[45, 52, 55, 60], [41, 48, 52, 57], [43, 50, 53, 59], [40, 47, 52, 55]],
         lead: "sine", pad: "sine", bass: "sine", swing: 0, hats: 0,
         melody: [72, -1, -1, 71, -1, 67, -1, -1, 69, -1, -1, 64, -1, -1, -1, -1],
+    },
+    // Swing jazz: a ii-V-I, long swing on the off-beats, a triangle piano.
+    jazz: {
+        bpm: 126,
+        chords: [[50, 53, 57, 60], [43, 47, 50, 53], [48, 52, 55, 59], [45, 49, 52, 55]],
+        lead: "triangle", pad: "triangle", bass: "sine", swing: 0.33, hats: 0.035,
+        melody: [74, 77, -1, 76, 74, -1, 71, -1, 72, -1, 76, 79, -1, 76, -1, -1],
+    },
+    // Synthwave: the 80s, saw chords in a minor key, a driving bass on every eighth.
+    synth: {
+        bpm: 112,
+        chords: [[45, 48, 52, 55], [41, 45, 48, 52], [43, 47, 50, 55], [40, 44, 47, 52]],
+        lead: "sawtooth", pad: "sawtooth", bass: "sawtooth", swing: 0, hats: 0.03, level: 0.95, drive: true,
+        melody: [76, -1, 76, 79, -1, 76, 74, -1, 72, -1, 74, -1, 71, -1, -1, -1],
+    },
+    // A music box: a waltz-like tune up high, short bell notes, no drums.
+    musicbox: {
+        bpm: 96,
+        chords: [[48, 55, 64, 67], [53, 57, 65, 69], [43, 55, 62, 65], [48, 55, 64, 67]],
+        lead: "sine", pad: "sine", bass: "sine", swing: 0, hats: 0, lift: 12, pluck: 0.9,
+        melody: [72, 76, 79, 76, 77, -1, 74, -1, 71, 74, 77, 74, 72, -1, -1, -1],
+    },
+    // Tropical: marimba plucks, a bright major key, light shakers.
+    tropical: {
+        bpm: 118,
+        chords: [[48, 52, 55, 60], [53, 57, 60, 65], [55, 59, 62, 67], [53, 57, 60, 65]],
+        lead: "sine", pad: "triangle", bass: "triangle", swing: 0.08, hats: 0.04, pluck: 0.6,
+        melody: [72, 76, 79, 76, -1, 74, 77, -1, 79, 77, 76, 74, 72, -1, 67, -1],
     },
 };
 
@@ -133,12 +161,12 @@ export class Music
             {
                 for (const n of chord.slice(1))
                 {
-                    this.note(n, at, eighth * 7.5, tr.pad, 0.05);
+                    this.note(n, at, eighth * 7.5, tr.pad, 0.05 * (tr.level ?? 1));
                 }
             }
-            if (s % 4 === 0 || (tr === TRACKS.lounge && s % 8 === 3))
+            if (s % 4 === 0 || tr.drive || (tr === TRACKS.lounge && s % 8 === 3))
             {
-                this.note(chord[0] - 12 + (s % 8 === 4 ? 7 : 0), at, eighth * 1.6, tr.bass, 0.22);
+                this.note(chord[0] - 12 + (s % 8 === 4 ? 7 : 0), at, eighth * (tr.drive ? 0.8 : 1.6), tr.bass, 0.22 * (tr.level ?? 1));
             }
             if (tr === TRACKS.chip)
             {
@@ -147,7 +175,7 @@ export class Music
             const m = tr.melody[s % tr.melody.length];
             if (m > 0 && Math.floor(s / 16) % 2 === 1)
             {
-                this.note(m, at, eighth * 1.8, tr.lead, 0.09);
+                this.note(m + (tr.lift ?? 0), at, eighth * 1.8 * (tr.pluck ?? 1), tr.lead, 0.09 * (tr.level ?? 1));
             }
             if (tr.hats > 0 && s % 2 === 1)
             {
