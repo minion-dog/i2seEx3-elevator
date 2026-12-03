@@ -191,7 +191,7 @@ export class Scene
         this.el("rect", { x: 0, y: 0, width: 5, height: 10, fill: "#f5a524" }, works);
         this.el("rect", { x: 5, y: 0, width: 5, height: 10, fill: "#1a1a1a" }, works);
         const lamp = this.el("radialGradient", { id: "lampGlow", cx: 0.62, cy: 0.3, r: 0.6 }, d);   // a work lamp's light
-        this.el("stop", { offset: 0, "stop-color": "#ffe08a", "stop-opacity": 0.75 }, lamp);
+        this.el("stop", { offset: 0, "stop-color": "#ffe9a8", "stop-opacity": 0.95 }, lamp);
         this.el("stop", { offset: 1, "stop-color": "#3a2a10", "stop-opacity": 0.2 }, lamp);
     }
 
@@ -387,7 +387,7 @@ export class Scene
     {
         const g = this.layerRooms;
         const floorLine = y + FH - 6;
-        this.el("rect", { x: side.x, y, width: side.w, height: FH - 4, fill: "url(#lampGlow)", opacity: 0.55 }, g);
+        this.el("rect", { x: side.x, y, width: side.w, height: FH - 4, fill: "url(#lampGlow)", opacity: 0.85 }, g);
         for (let x = side.x + 14; x < side.x + side.w - 10; x += 46)
         {
             this.el("line", { x1: x, y1: y + 6, x2: x, y2: floorLine, stroke: "#8a97ad", "stroke-width": 1.5, opacity: 0.55 }, g);

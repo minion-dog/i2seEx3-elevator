@@ -9,15 +9,26 @@
   "metadata": {
    "building_type": "office",
    "lobby_floor": 0,
-   "notes": "A tower with a step: the high-rise elevator runs above the others. Floor -2 is still being built."
+   "notes": "A tower with a step: the high-rise elevator E3 runs above the others. Floors -2, 8 and 19 are still being built, so no elevator stops there."
   },
   "elevators": [
    {
     "id": "E1",
-    "floors": {
-     "min": -1,
-     "max": 12
-    },
+    "floors": [
+     -1,
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     9,
+     10,
+     11,
+     12
+    ],
     "initial_floor": 0,
     "max_weight_kg": 1000,
     "max_persons": 13,
@@ -33,10 +44,21 @@
    },
    {
     "id": "E2",
-    "floors": {
-     "min": -1,
-     "max": 12
-    },
+    "floors": [
+     -1,
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     9,
+     10,
+     11,
+     12
+    ],
     "initial_floor": 0,
     "max_weight_kg": 1000,
     "max_persons": 13,
@@ -52,10 +74,31 @@
    },
    {
     "id": "E3",
-    "floors": {
-     "min": 0,
-     "max": 24
-    },
+    "floors": [
+     0,
+     1,
+     2,
+     3,
+     4,
+     5,
+     6,
+     7,
+     9,
+     10,
+     11,
+     12,
+     13,
+     14,
+     15,
+     16,
+     17,
+     18,
+     20,
+     21,
+     22,
+     23,
+     24
+    ],
     "initial_floor": 0,
     "max_weight_kg": 1000,
     "max_persons": 16,
