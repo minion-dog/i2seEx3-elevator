@@ -102,6 +102,7 @@ button { cursor: pointer; background: none; border: none; }
   position: sticky; bottom: 12px; margin: -44px auto 12px; width: max-content; max-width: 92%;
   font-size: 13px; color: var(--muted); background: rgba(7,10,18,.72); border: 1px solid var(--line);
   border-radius: 999px; padding: 6px 14px; pointer-events: none;
+  animation: hintAway .8s ease 12s forwards;   /* it covers the lowest floor, so it leaves once read */
   animation: hintAway 1s ease 9s forwards;
 }
 @keyframes hintAway { to { opacity: 0; visibility: hidden; } }
@@ -231,3 +232,4 @@ dialog .link { direction: ltr; background: var(--field); border-radius: 12px; pa
   .actions { flex-wrap: wrap; }
   .legend { display: none; }
 }
+@keyframes hintAway { to { opacity: 0; visibility: hidden; } }

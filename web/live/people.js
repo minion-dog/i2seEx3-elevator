@@ -36,6 +36,7 @@ const ROLES = {
     elder: { patience: 140, speed: 0.6, scale: 0.97 },
     tourist: { patience: 90, speed: 0.85, scale: 1.0 },
     staff: { patience: 50, speed: 1.15, scale: 1.0 },
+    builder: { patience: 0, speed: 0.9, scale: 1.0 },     // works on a floor under construction, never rides (D68)
 };
 
 const CAST = {          // which roles a theme's building has, with weights
@@ -82,6 +83,13 @@ export function roleOf(trip, theme)
         hair: name === "elder" ? GRAY_HAIR : HAIR[(h >>> 5) % HAIR.length],
         shirt: ["#5cc8ff", "#b58cff", "#ff8f6b", "#7be0b4", "#ffd27a", "#ff6b9a"][(h >>> 7) % 6],
     };
+}
+
+/** Returns the look of a builder on a floor under construction; seed: any text, the same text gives the same builder. */
+export function builderRole(seed)
+{
+    const h = hash(seed);
+    return { name: "builder", patience: 0, speed: 0.9, scale: 1.0, runs: false, skin: SKIN[(h >>> 3) % SKIN.length], hair: HAIR[(h >>> 5) % HAIR.length], shirt: "#ff7a1a" };
 }
 
 /**
@@ -208,7 +216,7 @@ function make(tag, attrs, parent)
 /** Returns the shirt colour of a role: a uniform for some roles, the person's own colour for the rest. */
 function roleShirt(role)
 {
-    const uniform = { courier: "#f5a524", cleaner: "#4f8a5a", nurse: "#3fb6a8", patient: "#a9c6dc", staff: "#8a2a3a", manager: "#2a3550", doctor: "#5cc8ff" };
+    const uniform = { builder: "#ff7a1a", courier: "#f5a524", cleaner: "#4f8a5a", nurse: "#3fb6a8", patient: "#a9c6dc", staff: "#8a2a3a", manager: "#2a3550", doctor: "#5cc8ff" };
     return uniform[role.name] ?? role.shirt;
 }
 
@@ -253,6 +261,11 @@ function accessory(g, role)
         break;
     case "staff":
         make("rect", { x: -5, y: -31, width: 10, height: 3, rx: 1, fill: "#1a1a1a" }, g);
+        break;
+    case "builder":
+        make("rect", { x: -5.5, y: -15, width: 11, height: 1.6, fill: "#e8f4ff", opacity: 0.85 }, g);    // the vest's stripe
+        make("path", { d: "M-6.5 -26 a6.5 5.5 0 0 1 13 0 z", fill: "#ffd21f" }, g);                     // the hard hat
+        make("rect", { x: -7.5, y: -26.5, width: 15, height: 1.8, rx: 0.9, fill: "#e6b800" }, g);
         break;
     default:
         break;

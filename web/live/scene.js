@@ -7,7 +7,7 @@
 // Not run on its own: web/live/app.js makes one Scene per run and calls draw(world) every frame.
 
 import { MOVING, OPENING, OPEN, CLOSING } from "./sim.js";
-import { roleOf, justMissed, walkSpeed, drawPerson, animatePerson, showPatience, makePatience } from "./people.js";
+import { builderRole, roleOf, justMissed, walkSpeed, drawPerson, animatePerson, showPatience, makePatience } from "./people.js";
 
 // ---------------------------------------------------------------------------
 // CONSTANTS
@@ -27,6 +27,9 @@ const DEPTH_X = 26;             // the building's depth drawn to the right, draw
 const DEPTH_Y = 13;             // and upward
 const PERSON_W = 18;             // the space one waiting person takes in a line, drawing units
 const WALK_S = 2.5;             // how long an arrived passenger is seen walking into the room, seconds
+const STAIR_W = 40;             // the emergency staircase on the building's left side, drawing units (D68)
+const STAIR_WALKERS = 3;        // people seen on the stairs at once; only a picture, never in the run (D68)
+const STAIR_FLOOR_S = 9;        // how long a walker takes for one flight of stairs, seconds of the run
 const LIT_SHARE = 3;            // people on a floor at which every room of it is lit
 
 // ---------------------------------------------------------------------------
@@ -89,6 +92,7 @@ export class Scene
         this.layerTop = this.group(svg);
         this.drawSky();
         this.drawBuilding();
+        this.drawStairs();
         this.drawStreet();
         this.drawShafts();
         for (const [f, lit] of this.rooms)
@@ -124,6 +128,7 @@ export class Scene
         this.drawPeople(world, t);
         this.drawLights(t);
         this.animateStreet(t);
+        this.moveStairWalkers(t);
     }
 
     /** Notes a passenger event for the lights. kind: PICKUP or DROPOFF. trip: the passenger. */
@@ -185,6 +190,9 @@ export class Scene
         const works = this.el("pattern", { id: "works", width: 10, height: 10, patternUnits: "userSpaceOnUse", patternTransform: "rotate(45)" }, d);
         this.el("rect", { x: 0, y: 0, width: 5, height: 10, fill: "#f5a524" }, works);
         this.el("rect", { x: 5, y: 0, width: 5, height: 10, fill: "#1a1a1a" }, works);
+        const lamp = this.el("radialGradient", { id: "lampGlow", cx: 0.62, cy: 0.3, r: 0.6 }, d);   // a work lamp's light
+        this.el("stop", { offset: 0, "stop-color": "#ffe08a", "stop-opacity": 0.75 }, lamp);
+        this.el("stop", { offset: 1, "stop-color": "#3a2a10", "stop-opacity": 0.2 }, lamp);
     }
 
     /** Draws the sky, the stars, the moon and the city behind. */
@@ -326,7 +334,7 @@ export class Scene
                 }
                 if (works)
                 {
-                    this.drawWorks(side, y);
+                    this.drawWorks(side, y, `${f}:${k}`);
                 }
             }
             const slabRight = f > this.stepFloor ? this.narrowRight - 12 : this.bx + this.buildW - 12;
@@ -336,6 +344,10 @@ export class Scene
             this.el("rect", { x: this.hallX + 6, y: y + 5, width: 28, height: 16, rx: 5, fill: "rgba(20,12,40,.75)", stroke: "rgba(150,205,255,.25)" }, label);
             const tx = this.el("text", { x: this.hallX + 20, y: y + 17, "text-anchor": "middle", "font-size": 11, "font-weight": 600, fill: isFloor ? "#c7d6f0" : "#56627a" }, label);
             tx.textContent = String(f);
+            if (works)
+            {
+                this.drawHallBarrier(y, f);
+            }
             if (isFloor)
             {
                 const hit = this.el("rect", { x: this.hallX, y, width: HALL_W, height: FH - 4, fill: "transparent", cursor: "pointer" }, this.layerTop);
@@ -366,18 +378,125 @@ export class Scene
         });
     }
 
-    /** Draws a floor still being built: scaffolding, a striped barrier and a sign. side: {x, w}. y: top. */
-    drawWorks(side, y)
+    /**
+     * Draws a room of a floor still being built (no elevator stops there, D62, D68): a work lamp, bare
+     * scaffolding, yellow and black tape along the ceiling and the floor, cones, a ladder, and a builder at work.
+     * side: {x, w}. y: the room's top. seed: text that picks the builder's look.
+     */
+    drawWorks(side, y, seed)
     {
         const g = this.layerRooms;
+        const floorLine = y + FH - 6;
+        this.el("rect", { x: side.x, y, width: side.w, height: FH - 4, fill: "url(#lampGlow)", opacity: 0.55 }, g);
         for (let x = side.x + 14; x < side.x + side.w - 10; x += 46)
         {
-            this.el("line", { x1: x, y1: y + 2, x2: x, y2: y + FH - 6, stroke: "#8a97ad", "stroke-width": 1.5, opacity: 0.6 }, g);
-            this.el("line", { x1: x, y1: y + 2, x2: x + 46, y2: y + FH - 6, stroke: "#8a97ad", "stroke-width": 1, opacity: 0.35 }, g);
+            this.el("line", { x1: x, y1: y + 6, x2: x, y2: floorLine, stroke: "#8a97ad", "stroke-width": 1.5, opacity: 0.55 }, g);
+            this.el("line", { x1: x, y1: y + 6, x2: x + 46, y2: floorLine, stroke: "#8a97ad", "stroke-width": 1, opacity: 0.3 }, g);
         }
-        this.el("rect", { x: side.x + 8, y: y + FH - 16, width: side.w - 16, height: 6, fill: "url(#works)", opacity: 0.8 }, g);
-        const sign = this.el("text", { x: side.x + side.w / 2, y: y + 20, "text-anchor": "middle", "font-size": 12, fill: "#f5a524", "font-weight": 700 }, g);
-        sign.textContent = "🚧";
+        this.el("rect", { x: side.x + 4, y: y + 2, width: side.w - 8, height: 5, fill: "url(#works)" }, g);
+        this.el("rect", { x: side.x + 4, y: floorLine - 1, width: side.w - 8, height: 4, fill: "url(#works)" }, g);
+        const lampX = side.x + side.w * 0.62;
+        this.el("line", { x1: lampX, y1: y + 7, x2: lampX, y2: y + 13, stroke: "#333", "stroke-width": 1 }, g);
+        this.el("path", { d: `M${lampX - 5} ${y + 17} l2 -4 h6 l2 4 z`, fill: "#ffd21f" }, g);
+        for (const cx of [side.x + 22, side.x + side.w - 30])
+        {
+            this.el("path", { d: `M${cx - 5} ${floorLine} l5 -13 l5 13 z`, fill: "#ff7a1a" }, g);
+            this.el("rect", { x: cx - 3, y: floorLine - 8, width: 6, height: 2, fill: "#fff", opacity: 0.85 }, g);
+        }
+        const lx = side.x + side.w * 0.3;
+        this.el("path", { d: `M${lx} ${floorLine} l8 -30 M${lx + 9} ${floorLine} l8 -30`, stroke: "#c9a27c", "stroke-width": 1.4, fill: "none" }, g);
+        for (let r = 1; r <= 4; r++)
+        {
+            this.el("line", { x1: lx + r * 1.8, y1: floorLine - r * 6.8, x2: lx + 9 + r * 1.8, y2: floorLine - r * 6.8, stroke: "#c9a27c", "stroke-width": 1.2 }, g);
+        }
+        this.el("rect", { x: side.x + side.w * 0.78, y: floorLine - 7, width: 16, height: 7, rx: 2, fill: "#b9b2a4" }, g);
+        const builder = this.group(g, { transform: `translate(${side.x + side.w * 0.5},${floorLine})` });
+        const parts = drawPerson(builder, builderRole(seed));
+        this.el("rect", { x: 5, y: -14, width: 2, height: 7, fill: "#6b4a2a" }, parts.armR);        // the hammer
+        this.el("rect", { x: 3, y: -15.5, width: 6, height: 3, rx: 0.8, fill: "#9aa4b2" }, parts.armR);
+        const swing = this.el("animateTransform", { attributeName: "transform", type: "rotate", values: "0 6 -18; -55 6 -18; 0 6 -18", dur: "0.9s", repeatCount: "indefinite" }, parts.armR);
+        swing.setAttribute("begin", `${(seed.length % 5) * 0.17}s`);
+    }
+
+    /** Closes a hallway under construction with striped tape and a sign. y: the floor's top. f: the floor. */
+    drawHallBarrier(y, f)
+    {
+        const g = this.layerTop;
+        const floorLine = y + FH - 6;
+        this.el("rect", { x: this.hallX + 4, y: y + 20, width: HALL_W - 8, height: 5, fill: "url(#works)" }, g);
+        for (const px of [this.hallX + 8, this.hallX + HALL_W - 10])
+        {
+            this.el("rect", { x: px, y: y + 18, width: 2, height: floorLine - y - 18, fill: "#d7dbe3" }, g);
+        }
+        this.el("rect", { x: this.hallX + HALL_W / 2 - 22, y: y + 28, width: 44, height: 11, rx: 2, fill: "#ffd21f" }, g);
+        const t = this.el("text", { x: this.hallX + HALL_W / 2, y: y + 36.5, "text-anchor": "middle", "font-size": 7.5, "font-weight": 800, fill: "#1a1a1a" }, g);
+        t.textContent = f % 2 ? "UNDER CONSTRUCTION" : "WORK ZONE";
+        t.setAttribute("textLength", "40");
+        t.setAttribute("lengthAdjust", "spacingAndGlyphs");
+    }
+
+    /**
+     * Draws the emergency staircase on the building's left side: one zigzag flight per floor, a landing,
+     * a green exit sign, and a few people walking it. Only a picture: the run never sends anyone there (D68).
+     */
+    drawStairs()
+    {
+        const x0 = this.bx - STAIR_W - 2;
+        const topY = this.floorY(this.maxFloor) - FH;
+        this.el("rect", { x: x0, y: topY, width: STAIR_W, height: this.base - topY, fill: "#0d1424", stroke: "rgba(150,205,255,.2)" });
+        this.flights = [];
+        for (const f of rangeOf(this.minFloor, this.maxFloor))
+        {
+            const yB = this.floorY(f);
+            const yT = yB - FH;
+            const up = (f - this.minFloor) % 2 === 0;
+            const xa = up ? x0 + 5 : x0 + STAIR_W - 5;
+            const xb = up ? x0 + STAIR_W - 5 : x0 + 5;
+            this.flights.push({ xa, ya: yB - 2, xb, yb: yT - 2 });
+            this.el("line", { x1: x0, y1: yB - 1, x2: x0 + STAIR_W, y2: yB - 1, stroke: "#2a3550", "stroke-width": 2 });
+            let path = `M${xa} ${yB - 2}`;
+            const steps = 7;
+            for (let s = 1; s <= steps; s++)
+            {
+                const xs = xa + (xb - xa) * (s / steps);
+                const ys = yB - 2 - (FH * s) / steps;
+                path += ` V${ys.toFixed(1)} H${xs.toFixed(1)}`;
+            }
+            this.el("path", { d: path, stroke: "#55627c", "stroke-width": 1.4, fill: "none" });
+            this.el("rect", { x: x0 + STAIR_W / 2 - 7, y: yT + 4, width: 14, height: 6, rx: 1, fill: "#1fbf5f", opacity: 0.85 });
+        }
+        const t = this.el("text", { x: x0 + STAIR_W / 2, y: topY - 6, "text-anchor": "middle", "font-size": 8, "font-weight": 700, fill: "#1fbf5f" });
+        t.textContent = "EXIT";
+        this.stairWalkers = [];
+        for (let i = 0; i < STAIR_WALKERS; i++)
+        {
+            const g = this.group(this.layerPeople);
+            const parts = drawPerson(g, roleOf({ firstId: `stairs-${i}` }, this.theme), 0.7);
+            this.stairWalkers.push({ g, parts, offset: i * 3.7, down: i % 2 === 1 });
+        }
+    }
+
+    /** Moves the people on the stairs: each climbs or walks down one flight after another, by the run's clock. t: s. */
+    moveStairWalkers(t)
+    {
+        const n = this.flights.length;
+        for (const w of this.stairWalkers)
+        {
+            const phase = t / STAIR_FLOOR_S + w.offset;
+            let k = Math.floor(phase) % n;
+            let u = phase - Math.floor(phase);
+            if (w.down)
+            {
+                k = n - 1 - k;
+                u = 1 - u;
+            }
+            const fl = this.flights[k];
+            const x = fl.xa + (fl.xb - fl.xa) * u;
+            const y = fl.ya + (fl.yb - fl.ya) * u;
+            const goingRight = (fl.xb > fl.xa) !== w.down;
+            w.g.setAttribute("transform", `translate(${x.toFixed(1)},${y.toFixed(1)}) scale(${goingRight ? 1 : -1},1)`);
+            animatePerson(w.parts, performance.now() / 1000, true, false, goingRight ? 1 : -1);
+        }
     }
 
     /** Draws the things that stand in one room, by theme. side: {x, w}. y: the room's top. f: floor. k: 0 left, 1 right. */
