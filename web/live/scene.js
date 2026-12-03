@@ -80,6 +80,7 @@ export class Scene
         this.rightX = this.coreX + this.coreW;
         this.width = this.buildW + 2 * side;
         this.people = new Map();       // trip -> its drawing
+        this.plusChips = new Map();    // floor -> its "+" mark
         svg.setAttribute("viewBox", `0 0 ${this.width} ${this.height}`);
         svg.setAttribute("preserveAspectRatio", "xMidYMax meet");
         svg.innerHTML = "";
@@ -95,6 +96,7 @@ export class Scene
         this.drawStairs();
         this.drawStreet();
         this.drawShafts();
+        this.drawPick();
         for (const [f, lit] of this.rooms)
         {
             const on = (this.occupancy.get(f) ?? 0) > 0 ? 1 : 0;
@@ -354,7 +356,8 @@ export class Scene
                 hit.addEventListener("click", () => this.handlers.onFloor(f));
                 label.addEventListener("click", () => this.handlers.onFloor(f));
                 hit.appendChild(document.createElementNS(SVG_NS, "title")).textContent = "+";
-                this.drawControl(this.hallX + 47, y + 13, "+", () => this.handlers.onFloor(f));  // add a passenger here
+                const plus = this.drawControl(this.hallX + 47, y + 13, "+", () => this.handlers.onFloor(f));  // add a passenger here
+                this.plusChips.set(f, plus);
             }
         }
     }
@@ -376,6 +379,59 @@ export class Scene
             ev.stopPropagation();
             onClick();
         });
+        return g;
+    }
+
+    /**
+     * Shows where a new passenger can go: a green "−" replaces the "+" of every floor it can reach, and its own
+     * "+" pulses. Tapping a "−" calls onPick with that floor (the passenger gets out there).
+     * src: the passenger's floor. targets: the floors it can reach. onPick: (floor) => void.
+     */
+    pickDestination(src, targets, onPick)
+    {
+        this.pick = { src, targets, onPick };
+        this.drawPick();
+    }
+
+    /** Ends the destination choice and brings the "+" marks back. */
+    endPick()
+    {
+        this.pick = null;
+        this.drawPick();
+    }
+
+    /** Draws the current destination choice, or nothing; called again after every layout. */
+    drawPick()
+    {
+        this.pickLayer?.remove();
+        this.pickLayer = null;
+        for (const chip of this.plusChips.values())
+        {
+            chip.setAttribute("visibility", "visible");
+        }
+        if (!this.pick)
+        {
+            return;
+        }
+        this.pickLayer = this.group(this.layerTop);
+        const cx = this.hallX + 47;
+        const ring = this.el("circle", { cx, cy: this.floorY(this.pick.src) - FH + 13, r: 11, fill: "none", stroke: "#5cc8ff", "stroke-width": 2 }, this.pickLayer);
+        this.el("animate", { attributeName: "r", values: "9;14;9", dur: "1s", repeatCount: "indefinite" }, ring);
+        for (const f of this.pick.targets)
+        {
+            this.plusChips.get(f)?.setAttribute("visibility", "hidden");
+            const g = this.group(this.pickLayer, { cursor: "pointer", class: "ctl" });
+            const cy = this.floorY(f) - FH + 13;
+            this.el("circle", { cx, cy, r: 13, fill: "transparent" }, g);
+            this.el("circle", { cx, cy, r: 8, fill: "rgba(11,32,22,.9)", stroke: "#3ddc97", "stroke-width": 1.6 }, g);
+            const tx = this.el("text", { x: cx, y: cy + 4.5, "text-anchor": "middle", "font-size": 14, "font-weight": 800, fill: "#3ddc97" }, g);
+            tx.textContent = "−";
+            g.addEventListener("click", (ev) =>
+            {
+                ev.stopPropagation();
+                this.pick.onPick(f);
+            });
+        }
     }
 
     /**

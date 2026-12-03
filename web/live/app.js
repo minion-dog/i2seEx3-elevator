@@ -123,6 +123,7 @@ function startRun()
         state.playing = false;
         return;
     }
+    state.pickSrc = null;          // a new scene starts with no destination choice open
     state.scene = new Scene($("stage"), c.config, c.theme, c.requests, {
         onPick: pickTrip,
         onFloor: askNewPassenger,
@@ -295,33 +296,41 @@ function pickTrip(trip)
 /** Asks where a new passenger from a floor goes, then adds them now. floor: where they wait. */
 function askNewPassenger(floor)
 {
-    const T = t();
-    const pop = $("pop");
+    const scene = state.scene;
+    if (state.pickSrc === floor)
+    {
+        cancelPick();       // a second tap on the same "+" changes nothing
+        return;
+    }
     const c = state.current.config;
     const targets = c.floors.filter((f) => f !== floor && c.elevators.some((e) => e.floorSet.has(floor) && e.floorSet.has(f)));
-    pop.innerHTML = `<h4>${T.addTitle(floor)}</h4><div class="floors">${targets.map((f) => `<button type="button" data-f="${f}">${f}</button>`).join("")}</div><button class="act" type="button" data-x>${T.cancel}</button>`;
-    pop.querySelectorAll("[data-f]").forEach((b) => b.addEventListener("click", () =>
+    state.pickSrc = floor;
+    hidePop();
+    showToast(t().pickDest(floor), true);
+    scene.pickDestination(floor, targets, (dst) =>
     {
-        hidePop();
+        cancelPick();
         try
         {
-            state.world.addRequest(floor, parseInt(b.dataset.f, 10));
-            if (!state.playing && !state.world.finished())
+            state.world.addRequest(floor, dst);
+            if (!state.world.finished())
             {
                 state.playing = true;
                 renderControls();
-            }
-            if (state.world.finished() === false && !state.playing)
-            {
-                state.playing = true;
             }
         }
         catch (error)
         {
             showToast(error.message);
         }
-    }));
-    showPop();
+    });
+}
+
+/** Ends a destination choice without adding anyone. */
+function cancelPick()
+{
+    state.pickSrc = null;
+    state.scene?.endPick();
 }
 
 /** Opens the ESP32 settings: connect by cable, set the Wi-Fi, ask what it is, check it (D64). */
@@ -1057,6 +1066,7 @@ function wireControls()
         if (e.key === "Escape")
         {
             hidePop();
+            cancelPick();
         }
     });
     let resizeTimer = 0;
