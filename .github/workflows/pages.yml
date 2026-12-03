@@ -1,0 +1,37 @@
+# Publishes the live page (web/live) to the gh-pages branch on each push to v2 that changes it (decision D66).
+# GitHub Pages serves that branch at https://minion-dog.github.io/i2seEx3-elevator/ ; the page needs no server.
+# Plain git only, no outside action, so nothing but this repo's own files is published.
+name: pages
+
+on:
+  push:
+    branches: [v2]
+    paths: ["web/live/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Copy the page into a clean folder
+        run: |
+          mkdir site
+          cp -r web/live/. site/
+          touch site/.nojekyll
+      - name: Push the folder to gh-pages, replacing what was there
+        working-directory: site
+        run: |
+          git init -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898299+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Live page from ${GITHUB_SHA::7}"
+          git push -q --force "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
