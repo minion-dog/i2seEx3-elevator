@@ -2,6 +2,15 @@
 
 What is done, what is next, and what was decided on the way. Newest entry first. Written by the main session after every push, so that a lost session can be continued from here.
 
+
+## 3 Dec 2026: the real board passes; the gap of class 7 is closed
+
+- Done: `python -m sim check` and a "Check only" button for building files (D73); one settings menu (D74); a speed race of no parking, parking and a rollout (D75); GitHub Pages is on: https://minion-dog.github.io/i2seEx3-elevator/
+- Race, 30 rounds, 240 scenarios of 150 requests, seeds from 1000: parking 56.00 s, no parking 57.38 s, rollout 60.91 s (20 times slower to compute). Maor keeps parking.
+- Real board, on Maor's PC: ESP32-D0WD-V3 on an HW-463 board, CP2102 USB chip on COM3 (needed the Silicon Labs driver and a data cable). Flash Board.bat wrote and verified the program while BOOT was held. The page's board check: all 1,150 replies equal to the page's allocator; slowest 74 ms, mean 22.5 ms.
+- Found on the way: this board does not enter download mode by itself; BOOT has to be held while "Reading the board's chip type" shows.
+- Next: nothing blocks the hand-in. Optional: a Wi-Fi run on the board.
+
 ## Where the build stands
 
 | Step | State |
