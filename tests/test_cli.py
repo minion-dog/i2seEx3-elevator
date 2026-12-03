@@ -31,6 +31,7 @@ from sim.model import Request, SimConfig
 REPO_ROOT = Path(__file__).resolve().parent.parent
 NEAREST = "nearest_elevator"
 LEAST = "least_added_time"
+PARKING = "least_added_time_parking"  # the third method; `compare` runs all three (D67)
 TINY = "byhand_4_floors"  # the scenario of the by-hand sheet: 3 requests, every time a round number
 NO_COMPILER = "none"  # EX3_CC set to this: no C compiler is found, so the demo ladder takes the twin
 COMMAND_WAIT_S = 600.0  # the longest one `python -m sim` may take
@@ -370,7 +371,7 @@ def test_tc_cli_8_compare_quick_writes_the_rows_in_the_sets_order(
     assert cli.main(["compare", "--quick", "--out", str(out)]) == 0
     printed = capsys.readouterr().out
     table = json.loads((out / metrics.COMPARISON_FILE).read_text(encoding="utf-8"))
-    assert table["format"] == metrics.FORMAT and table["methods"] == [NEAREST, LEAST]
+    assert table["format"] == metrics.FORMAT and table["methods"] == [NEAREST, LEAST, PARKING]
     expected: list[tuple[str, str]] = []
     for item in scenario.load_comparison_set():
         assert item.traffic is not None
@@ -399,14 +400,14 @@ def test_tc_cli_9_demo_writes_both_methods_for_every_scenario(
     printed = capsys.readouterr().out
     lines = printed.splitlines()
     chosen = scenario.load_comparison_set()
-    said = f"Comparing both methods on the {len(chosen)} scenarios of the comparison set, about "
+    said = f"Comparing the three methods on the {len(chosen)} scenarios of the comparison set, about "
     comparing = [index for index, line in enumerate(lines) if line.startswith(said)]
     assert len(comparing) == 1, printed
     last_table = max(index for index, line in enumerate(lines) if line.startswith("  left behind"))
     page_line = [index for index, line in enumerate(lines) if line.startswith("Page: ")]
     assert last_table < comparing[0] < page_line[0]
     table = json.loads((out / metrics.COMPARISON_FILE).read_text(encoding="utf-8"))
-    assert table["methods"] == [NEAREST, LEAST]
+    assert table["methods"] == [NEAREST, LEAST, PARKING]
     assert sum(row["seeds"] for row in table["rows"]) == len(chosen)
     assert metrics.comparison_lines(table)[-1] in lines[comparing[0] + 1 :]
     assert page.read_data(out / cli.PAGE_FILE)["comparison"] == table

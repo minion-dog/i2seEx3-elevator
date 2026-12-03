@@ -416,41 +416,6 @@ function openBoard()
     dlg.showModal();
 }
 
-/** Asks which floor a new passenger leaves from, then where to (the "new passenger" button). */
-function askFromFloor()
-{
-    const T = t();
-    const c = state.current.config;
-    const floors = c.floors.filter((f) => c.elevators.some((e) => e.floorSet.has(f))).slice().reverse();
-    const pop = $("pop");
-    pop.innerHTML = `<h4>${T.pickFrom}</h4><div class="floors">${floors.map((f) => `<button type="button" data-f="${f}">${f}</button>`).join("")}</div><button class="act" type="button" data-x>${T.cancel}</button>`;
-    pop.querySelectorAll("[data-f]").forEach((b) => b.addEventListener("click", () => askNewPassenger(parseInt(b.dataset.f, 10))));
-    showPop();
-}
-
-/** Lists the elevators to break one or bring it back (the "break an elevator" button). */
-function askWhichElevator()
-{
-    const T = t();
-    const w = state.world;
-    const pop = $("pop");
-    pop.innerHTML = `<h4>${T.pickElevator}</h4><div class="row">${w.machines.map((m) => { const out = w.outOfService.has(m.model.id); return `<button type="button" class="elev ${out ? "out" : ""}" data-e="${escapeHtml(m.model.id)}">${escapeHtml(m.model.id)} · ${out ? T.out : T.working}</button>`; }).join("")}</div><button class="act" type="button" data-x>${T.cancel}</button>`;
-    pop.querySelectorAll("[data-e]").forEach((b) => b.addEventListener("click", () =>
-    {
-        hidePop();
-        const id = b.dataset.e;
-        try
-        {
-            w.setService(id, w.outOfService.has(id));
-        }
-        catch (error)
-        {
-            showToast(error.message === "at least one elevator must stay in service" ? T.lastOne : error.message);
-        }
-    }));
-    showPop();
-}
-
 /** Asks whether to break an elevator or bring it back. id: the elevator. */
 function askService(id)
 {
@@ -1052,9 +1017,7 @@ function wireControls()
         }
     });
     $("filesBtn").addEventListener("click", () => openFiles());
-    $("addBtn").addEventListener("click", askFromFloor);
     $("boardBtn").addEventListener("click", openBoard);
-    $("breakBtn").addEventListener("click", askWhichElevator);
     $("compareBtn").addEventListener("click", openCompare);
     $("downloadBtn").addEventListener("click", downloadOutput);
     $("logBtn").addEventListener("click", downloadLog);

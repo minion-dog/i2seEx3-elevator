@@ -34,7 +34,9 @@ COMPARISON_FILE = "comparison.json"  # what `python -m sim compare` writes (BUIL
 START = "<!-- numbers: written by tools/make_conclusion.py from a fresh run; do not edit by hand -->"
 END = "<!-- /numbers -->"
 NEAREST = "nearest_elevator"  # the simple method
-LAT = "least_added_time"  # our method
+LAT = "least_added_time"  # our first method
+PARKING = "least_added_time_parking"  # our best method: LAT, and idle elevators park (D61, D67)
+METHODS = (NEAREST, LAT, PARKING)  # the columns of the first table, the baseline first
 COMPARE_WAIT_S = 900.0  # the longest the comparison run may take, seconds (a first C build included)
 BUILDINGS = {  # the building ids of the comparison set, as the Hebrew table names them
     "ariel_tower": "מגדל משרדים",
@@ -48,9 +50,9 @@ PROFILES = {  # the traffic profiles, in plain Hebrew (PLAN glossary: requests, 
 }
 PERCENT = 100.0  # a share as a percentage
 SPREAD = ("p90_total_s", "mean_wait_s", "worst_mean_total_s")  # the second table's numbers, by column pair
-SPREAD_HEAD = (  # the second table: each number for the simple method, then for ours
-    "| שורה | אחוזון 90, הקרובה | אחוזון 90, שלנו | המתנה, הקרובה | המתנה, שלנו"
-    " | התרחיש הגרוע, הקרובה | התרחיש הגרוע, שלנו |\n|---|---|---|---|---|---|---|"
+SPREAD_HEAD = (  # the second table: each number for the simple method, then for the best one
+    "| שורה | אחוזון 90, הקרובה | אחוזון 90, עם חניה | המתנה, הקרובה | המתנה, עם חניה"
+    " | התרחיש הגרוע, הקרובה | התרחיש הגרוע, עם חניה |\n|---|---|---|---|---|---|---|"
 )
 
 
@@ -69,24 +71,25 @@ def numbers_block(comparison: dict[str, Any]) -> str:
     """
     rows = comparison["rows"]
     lines = [
-        "| בניין | סוג התנועה | המעלית הקרובה | הכי פחות זמן נוסף | חיסכון |",
-        "|---|---|---|---|---|",
+        "| בניין | סוג התנועה | המעלית הקרובה | הכי פחות זמן נוסף | עם חניה | חיסכון |",
+        "|---|---|---|---|---|---|",
     ]
     spread = [SPREAD_HEAD]
     scenarios = 0
-    left = {NEAREST: 0, LAT: 0}
+    left = {method: 0 for method in METHODS}
     for row in rows:
         nearest = row["mean_total_s"][NEAREST]
-        ours = row["mean_total_s"][LAT]
+        first = row["mean_total_s"][LAT]
+        ours = row["mean_total_s"][PARKING]
         saved = round((nearest - ours) / nearest * PERCENT)
         building = BUILDINGS.get(row["building"], "")
         profile = PROFILES.get(row["profile"], row["profile"])
         name = f"{building} `{row['building']}`"
-        lines.append(f"| {name} | {profile} | {nearest:.1f} | {ours:.1f} | {saved}% |")
-        cells = [f"{row[key][method]:.1f}" for key in SPREAD for method in (NEAREST, LAT)]
+        lines.append(f"| {name} | {profile} | {nearest:.1f} | {first:.1f} | {ours:.1f} | {saved}% |")
+        cells = [f"{row[key][method]:.1f}" for key in SPREAD for method in (NEAREST, PARKING)]
         spread.append(f"| {building}, {profile} | " + " | ".join(cells) + " |")
         scenarios += row["seeds"]
-        for method in (NEAREST, LAT):
+        for method in METHODS:
             left[method] += row["left_behind"][method]
     verdict = comparison["verdict"]
     requests = rows[0]["requests"]
@@ -95,10 +98,10 @@ def numbers_block(comparison: dict[str, Any]) -> str:
             "",
             f"- סט ההשוואה: {scenarios} תרחישים של {requests} בקשות. כל שורה בטבלה היא {rows[0]['seeds']}"
             " תרחישים, וכל מספר הוא הזמן הכולל הממוצע של נוסע, בשניות.",
-            f"- השיטה שלנו טובה יותר או שווה ב-{verdict['best_not_worse_on']} מתוך {verdict['profiles']}"
-            " סוגי התנועה.",
+            f"- השיטה עם החניה טובה משתי האחרות או שווה להן ב-{verdict['best_not_worse_on']} מתוך"
+            f" {verdict['profiles']} סוגי התנועה. החיסכון בטבלה הוא שלה מול המעלית הקרובה.",
             f"- נשארו בחוץ כי המעלית הייתה מלאה: {left[NEAREST]} נוסעים בשיטה הפשוטה, {left[LAT]}"
-            " בשיטה שלנו.",
+            f" ו-{left[PARKING]} בשתי השיטות שלנו.",
             "",
             "הפיזור, בשניות. אחוזון 90: הזמן הכולל ש-90% מהנוסעים לא עברו. המתנה: מהבקשה עד שהדלתות"
             " נפתחות לנוסע. שתי אלה ממוצע של התרחישים בשורה. התרחיש הגרוע: הזמן הכולל הממוצע בתרחיש"

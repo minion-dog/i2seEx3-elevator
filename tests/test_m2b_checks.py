@@ -37,6 +37,7 @@ from sim.model import Request
 REPO_ROOT = Path(__file__).resolve().parent.parent
 NEAREST = "nearest_elevator"
 LAT = "least_added_time"
+PARKING = "least_added_time_parking"  # the third method; compare runs all three, the verdict is its (D67)
 COMMAND_WAIT_S = 600.0  # the longest one `python -m sim` may take; a first C build can be slow
 HASH_SEEDS = ("1", "2")  # check P7: the two values of PYTHONHASHSEED
 SAME_BYTES = ("requests.csv", "output.csv", "stops.csv", "retries.csv")  # check P7: these must be equal
@@ -281,33 +282,34 @@ def test_tc_chk_3_one_more_than_a_limit_gets_an_error_and_ends_the_run_plainly(
 @pytest.mark.slow
 def test_tc_chk_4_compare_quick_writes_a_well_formed_comparison_file(tmp_path: Path) -> None:
     """TC-CHK-4: `python -m sim compare --quick`, as its own process through the demo ladder (the C
-    stand-in when it proves itself): comparison.json has format 1, both methods, one row per building
-    and profile of the comparison set (seed 1 only), each row with every column of sim/metrics.py and a
-    number for each method (whole numbers for the counts); best_not_worse and the verdict agree with
-    the numbers; the console shows exactly metrics.comparison_lines of the file."""
+    stand-in when it proves itself): comparison.json has format 1, the three methods (D67), one row
+    per building and profile of the comparison set (seed 1 only), each row with every column of
+    sim/metrics.py and a number for each method (whole numbers for the counts); best_not_worse and
+    the verdict agree with the numbers; the console shows exactly metrics.comparison_lines of the file."""
     out = tmp_path / "compare"
     done = sim_command(["compare", "--quick", "--out", str(out)], {})
     assert done.returncode == 0, done.stdout + done.stderr
     table = json.loads((out / metrics.COMPARISON_FILE).read_text(encoding="utf-8"))
     assert list(table) == ["format", "methods", "rows", "verdict"]
-    assert table["format"] == metrics.FORMAT and table["methods"] == [NEAREST, LAT]
+    assert table["format"] == metrics.FORMAT and table["methods"] == [NEAREST, LAT, PARKING]
     assert len(table["rows"]) == COMPARE_PROFILES * COMPARE_BUILDINGS
     bad: list[str] = []
     for row in table["rows"]:
         assert list(row) == ROW_KEYS, row
         assert row["seeds"] == 1 and row["requests"] > 0, row
         for column in ROW_KEYS[4 : len(ROW_KEYS) - 1]:
-            assert list(row[column]) == [NEAREST, LAT], (row["profile"], column)
+            assert list(row[column]) == [NEAREST, LAT, PARKING], (row["profile"], column)
             for value in row[column].values():
                 expected = int if column in COUNTED else float
                 assert isinstance(value, expected) and value >= 0, (row["profile"], column, value)
         judged = row["mean_total_s"]
-        assert row["best_not_worse"] == (judged[LAT] <= judged[NEAREST]), row
+        assert row["best_not_worse"] == (judged[PARKING] <= min(judged[NEAREST], judged[LAT])), row
         if not row["best_not_worse"]:
             bad.append(row["profile"])
     profiles = sorted({row["profile"] for row in table["rows"]})
     not_worse_on = len([profile for profile in profiles if profile not in bad])
-    assert table["verdict"] == {"best": LAT, "profiles": COMPARE_PROFILES, "best_not_worse_on": not_worse_on}
+    verdict = {"best": PARKING, "profiles": COMPARE_PROFILES, "best_not_worse_on": not_worse_on}
+    assert table["verdict"] == verdict
     printed = done.stdout.splitlines()
     shown = metrics.comparison_lines(table)
     start = printed.index(shown[0])

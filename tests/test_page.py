@@ -692,9 +692,9 @@ def test_tc_web_30_the_comparison_lines_are_made_from_the_table(tmp_path: Path) 
     for line, row in zip(lines, table["rows"], strict=True):
         means = [row["mean_total_s"][method] for method in table["methods"]]
         cells = re.findall(r'<b class="n">(.*?)</b>', line)
-        assert [cell.endswith(f"{mean:.1f}") for cell, mean in zip(cells, means, strict=True)] == [True, True]
+        assert all(cell.endswith(f"{mean:.1f}") for cell, mean in zip(cells, means, strict=True))
         assert ["ok" in cell for cell in cells] == [mean == min(means) for mean in means]
-        best, other = row["mean_total_s"][LEAST], row["mean_total_s"][NEAREST]
+        best, other = row["mean_total_s"][table["verdict"]["best"]], row["mean_total_s"][NEAREST]
         change = math.floor((best / other - 1.0) * 100.0 + 0.5)
         assert line.endswith(f'<span class="n gain">{"−" if change < 0 else "+"}{abs(change)}%</span>')
     verdict = texts[page.VERDICT_KEY]

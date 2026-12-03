@@ -2,7 +2,8 @@
  "format": 1,
  "methods": [
   "nearest_elevator",
-  "least_added_time"
+  "least_added_time",
+  "least_added_time_parking"
  ],
  "rows": [
   {
@@ -12,31 +13,38 @@
    "requests": 200,
    "mean_total_s": {
     "nearest_elevator": 117.56468048189201,
-    "least_added_time": 73.72320100667278
+    "least_added_time": 73.72320100667278,
+    "least_added_time_parking": 71.22428168224737
    },
    "max_total_s": {
     "nearest_elevator": 392.5892161786983,
-    "least_added_time": 270.04034238134
+    "least_added_time": 270.04034238134,
+    "least_added_time_parking": 268.15778575790546
    },
    "worst_mean_total_s": {
     "nearest_elevator": 133.65366389221796,
-    "least_added_time": 87.87209330870903
+    "least_added_time": 87.87209330870903,
+    "least_added_time_parking": 87.43344326655068
    },
    "p90_total_s": {
     "nearest_elevator": 211.05569844876717,
-    "least_added_time": 135.72256437471984
+    "least_added_time": 135.72256437471984,
+    "least_added_time_parking": 135.11376927665853
    },
    "mean_wait_s": {
     "nearest_elevator": 66.30914150162631,
-    "least_added_time": 40.5169652324639
+    "least_added_time": 40.5169652324639,
+    "least_added_time_parking": 38.211563661732825
    },
    "left_behind": {
     "nearest_elevator": 28,
-    "least_added_time": 0
+    "least_added_time": 0,
+    "least_added_time_parking": 0
    },
    "retries": {
     "nearest_elevator": 28,
-    "least_added_time": 0
+    "least_added_time": 0,
+    "least_added_time_parking": 0
    },
    "best_not_worse": true
   },
@@ -47,31 +55,38 @@
    "requests": 200,
    "mean_total_s": {
     "nearest_elevator": 101.89659942130628,
-    "least_added_time": 50.877840213531286
+    "least_added_time": 50.877840213531286,
+    "least_added_time_parking": 49.78385921318463
    },
    "max_total_s": {
     "nearest_elevator": 398.09248616021694,
-    "least_added_time": 160.98448589021837
+    "least_added_time": 160.98448589021837,
+    "least_added_time_parking": 161.39280856084338
    },
    "worst_mean_total_s": {
     "nearest_elevator": 118.43924382858684,
-    "least_added_time": 53.96999555956262
+    "least_added_time": 53.96999555956262,
+    "least_added_time_parking": 54.176113818980845
    },
    "p90_total_s": {
     "nearest_elevator": 174.97944962040705,
-    "least_added_time": 81.61417470410444
+    "least_added_time": 81.61417470410444,
+    "least_added_time_parking": 85.71997629272884
    },
    "mean_wait_s": {
     "nearest_elevator": 58.621020605041906,
-    "least_added_time": 26.393577186014273
+    "least_added_time": 26.393577186014273,
+    "least_added_time_parking": 25.44239599778064
    },
    "left_behind": {
     "nearest_elevator": 6,
-    "least_added_time": 0
+    "least_added_time": 0,
+    "least_added_time_parking": 0
    },
    "retries": {
     "nearest_elevator": 6,
-    "least_added_time": 0
+    "least_added_time": 0,
+    "least_added_time_parking": 0
    },
    "best_not_worse": true
   },
@@ -82,31 +97,38 @@
    "requests": 200,
    "mean_total_s": {
     "nearest_elevator": 130.4007595800223,
-    "least_added_time": 76.74473737727467
+    "least_added_time": 76.74473737727467,
+    "least_added_time_parking": 72.00961986027671
    },
    "max_total_s": {
     "nearest_elevator": 542.4785090951627,
-    "least_added_time": 245.9531551099144
+    "least_added_time": 245.9531551099144,
+    "least_added_time_parking": 222.3725106483039
    },
    "worst_mean_total_s": {
     "nearest_elevator": 148.05828751676032,
-    "least_added_time": 88.21719130872751
+    "least_added_time": 88.21719130872751,
+    "least_added_time_parking": 83.24218593677753
    },
    "p90_total_s": {
     "nearest_elevator": 228.22869645444408,
-    "least_added_time": 144.5092027641022
+    "least_added_time": 144.5092027641022,
+    "least_added_time_parking": 133.24534705778427
    },
    "mean_wait_s": {
     "nearest_elevator": 80.51869827696211,
-    "least_added_time": 43.94975722287554
+    "least_added_time": 43.94975722287554,
+    "least_added_time_parking": 39.03023744522691
    },
    "left_behind": {
     "nearest_elevator": 41,
-    "least_added_time": 0
+    "least_added_time": 0,
+    "least_added_time_parking": 0
    },
    "retries": {
     "nearest_elevator": 45,
-    "least_added_time": 0
+    "least_added_time": 0,
+    "least_added_time_parking": 0
    },
    "best_not_worse": true
   },
@@ -117,31 +139,38 @@
    "requests": 200,
    "mean_total_s": {
     "nearest_elevator": 115.35045866976745,
-    "least_added_time": 90.83920813019978
+    "least_added_time": 90.83920813019978,
+    "least_added_time_parking": 89.00209042051156
    },
    "max_total_s": {
     "nearest_elevator": 371.34454561187795,
-    "least_added_time": 354.23787280904435
+    "least_added_time": 354.23787280904435,
+    "least_added_time_parking": 353.5387733997127
    },
    "worst_mean_total_s": {
     "nearest_elevator": 124.76237183278946,
-    "least_added_time": 99.4095532648347
+    "least_added_time": 99.4095532648347,
+    "least_added_time_parking": 99.11839258675765
    },
    "p90_total_s": {
     "nearest_elevator": 226.07906964065418,
-    "least_added_time": 185.089196204756
+    "least_added_time": 185.089196204756,
+    "least_added_time_parking": 184.9284451156127
    },
    "mean_wait_s": {
     "nearest_elevator": 77.61505377793233,
-    "least_added_time": 59.183391435007124
+    "least_added_time": 59.183391435007124,
+    "least_added_time_parking": 57.11988002812429
    },
    "left_behind": {
     "nearest_elevator": 0,
-    "least_added_time": 0
+    "least_added_time": 0,
+    "least_added_time_parking": 0
    },
    "retries": {
     "nearest_elevator": 0,
-    "least_added_time": 0
+    "least_added_time": 0,
+    "least_added_time_parking": 0
    },
    "best_not_worse": true
   },
@@ -152,31 +181,38 @@
    "requests": 200,
    "mean_total_s": {
     "nearest_elevator": 89.21645586640754,
-    "least_added_time": 42.39473217017773
+    "least_added_time": 42.39473217017773,
+    "least_added_time_parking": 38.981100784693815
    },
    "max_total_s": {
     "nearest_elevator": 331.33523129833225,
-    "least_added_time": 104.20459014788753
+    "least_added_time": 104.20459014788753,
+    "least_added_time_parking": 118.02813090307842
    },
    "worst_mean_total_s": {
     "nearest_elevator": 97.74633923006915,
-    "least_added_time": 42.97653074012913
+    "least_added_time": 42.97653074012913,
+    "least_added_time_parking": 40.82988900138475
    },
    "p90_total_s": {
     "nearest_elevator": 166.40751050692288,
-    "least_added_time": 66.00743421108548
+    "least_added_time": 66.00743421108548,
+    "least_added_time_parking": 61.982491905057806
    },
    "mean_wait_s": {
     "nearest_elevator": 43.90840021199743,
-    "least_added_time": 16.771893923086395
+    "least_added_time": 16.771893923086395,
+    "least_added_time_parking": 14.374416249896186
    },
    "left_behind": {
     "nearest_elevator": 30,
-    "least_added_time": 0
+    "least_added_time": 0,
+    "least_added_time_parking": 0
    },
    "retries": {
     "nearest_elevator": 30,
-    "least_added_time": 0
+    "least_added_time": 0,
+    "least_added_time_parking": 0
    },
    "best_not_worse": true
   },
@@ -187,31 +223,38 @@
    "requests": 200,
    "mean_total_s": {
     "nearest_elevator": 70.71270860602337,
-    "least_added_time": 37.8399101785079
+    "least_added_time": 37.8399101785079,
+    "least_added_time_parking": 36.29550709829802
    },
    "max_total_s": {
     "nearest_elevator": 217.11549902380148,
-    "least_added_time": 96.94995806252598
+    "least_added_time": 96.94995806252598,
+    "least_added_time_parking": 95.41663411760874
    },
    "worst_mean_total_s": {
     "nearest_elevator": 74.56059125274392,
-    "least_added_time": 39.77039826048794
+    "least_added_time": 39.77039826048794,
+    "least_added_time_parking": 37.795350011055426
    },
    "p90_total_s": {
     "nearest_elevator": 131.59665525037084,
-    "least_added_time": 57.31557525962845
+    "least_added_time": 57.31557525962845,
+    "least_added_time_parking": 55.32108809538617
    },
    "mean_wait_s": {
     "nearest_elevator": 36.58710144113875,
-    "least_added_time": 14.77511188314342
+    "least_added_time": 14.77511188314342,
+    "least_added_time_parking": 13.667015133324302
    },
    "left_behind": {
     "nearest_elevator": 3,
-    "least_added_time": 0
+    "least_added_time": 0,
+    "least_added_time_parking": 0
    },
    "retries": {
     "nearest_elevator": 3,
-    "least_added_time": 0
+    "least_added_time": 0,
+    "least_added_time_parking": 0
    },
    "best_not_worse": true
   },
@@ -222,31 +265,38 @@
    "requests": 200,
    "mean_total_s": {
     "nearest_elevator": 99.77925856201666,
-    "least_added_time": 43.52973484165559
+    "least_added_time": 43.52973484165559,
+    "least_added_time_parking": 42.13884282116702
    },
    "max_total_s": {
     "nearest_elevator": 270.3346724813241,
-    "least_added_time": 115.34794537271114
+    "least_added_time": 115.34794537271114,
+    "least_added_time_parking": 118.67510786817087
    },
    "worst_mean_total_s": {
     "nearest_elevator": 111.22074610321009,
-    "least_added_time": 44.895639767812234
+    "least_added_time": 44.895639767812234,
+    "least_added_time_parking": 44.05385154664768
    },
    "p90_total_s": {
     "nearest_elevator": 174.8562823831012,
-    "least_added_time": 69.74294936662145
+    "least_added_time": 69.74294936662145,
+    "least_added_time_parking": 67.16727149724043
    },
    "mean_wait_s": {
     "nearest_elevator": 58.02369142610852,
-    "least_added_time": 20.152769009793985
+    "least_added_time": 20.152769009793985,
+    "least_added_time_parking": 19.130159151190867
    },
    "left_behind": {
     "nearest_elevator": 8,
-    "least_added_time": 0
+    "least_added_time": 0,
+    "least_added_time_parking": 0
    },
    "retries": {
     "nearest_elevator": 8,
-    "least_added_time": 0
+    "least_added_time": 0,
+    "least_added_time_parking": 0
    },
    "best_not_worse": true
   },
@@ -257,38 +307,45 @@
    "requests": 200,
    "mean_total_s": {
     "nearest_elevator": 63.132106620530706,
-    "least_added_time": 37.59779669690011
+    "least_added_time": 37.59779669690011,
+    "least_added_time_parking": 37.90609787400875
    },
    "max_total_s": {
     "nearest_elevator": 308.2240732630529,
-    "least_added_time": 110.38448570921605
+    "least_added_time": 110.38448570921605,
+    "least_added_time_parking": 118.32314932937015
    },
    "worst_mean_total_s": {
     "nearest_elevator": 69.51087298222309,
-    "least_added_time": 39.105494640362075
+    "least_added_time": 39.105494640362075,
+    "least_added_time_parking": 40.339356193473115
    },
    "p90_total_s": {
     "nearest_elevator": 127.36275068590503,
-    "least_added_time": 60.99947812504654
+    "least_added_time": 60.99947812504654,
+    "least_added_time_parking": 58.45244468102153
    },
    "mean_wait_s": {
     "nearest_elevator": 37.82615707777044,
-    "least_added_time": 17.943540750018894
+    "least_added_time": 17.943540750018894,
+    "least_added_time_parking": 18.166719403599085
    },
    "left_behind": {
     "nearest_elevator": 0,
-    "least_added_time": 0
+    "least_added_time": 0,
+    "least_added_time_parking": 0
    },
    "retries": {
     "nearest_elevator": 0,
-    "least_added_time": 0
+    "least_added_time": 0,
+    "least_added_time_parking": 0
    },
-   "best_not_worse": true
+   "best_not_worse": false
   }
  ],
  "verdict": {
-  "best": "least_added_time",
+  "best": "least_added_time_parking",
   "profiles": 4,
-  "best_not_worse_on": 4
+  "best_not_worse_on": 3
  }
 }

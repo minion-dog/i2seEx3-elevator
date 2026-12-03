@@ -625,6 +625,12 @@ select {
 .cmp li {
   grid-template-columns: minmax(0, 1fr) 5.4rem 5.4rem 2.6rem;
 }
+.cmp li:has(> :nth-child(5)) {  /* three methods (D67): narrower number columns, same row */
+  grid-template-columns: minmax(0, 1fr) 4.4rem 4.4rem 4.4rem 2.6rem;
+}
+.cmp li.q:has(> :nth-child(5)) > :first-child {  /* a long building title wraps instead of being cut */
+  white-space: normal;
+}
 .gain {
   color: var(--signal);
   text-align: end;

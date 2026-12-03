@@ -66,6 +66,7 @@ NUMBER_TOLERANCE = 0.005  # a number written with 2 decimals equals the run with
 BY_HAND_SCENARIO = "byhand_4_floors"
 NEAREST = "nearest_elevator"
 LAT = "least_added_time"
+PARKING = "least_added_time_parking"
 MARK = re.compile(r"^<!-- byhand: (\w+) -->$")  # the line before each checked table of the by-hand sheet
 BACKTICKED = re.compile(r"`([^`]+)`")
 CALL = re.compile(r"^(\w+)\(")  # a method named with its parameters, like `assign(p, t)`
@@ -152,7 +153,11 @@ def result_rows(text: str, buildings: list[str]) -> list[tuple[str, list[float]]
             continue
         named = [building for building in buildings if building in cells[0]]
         if len(named) == 1:
-            rows.append((named[0], numbers_of(cells[2]) + numbers_of(cells[3])))
+            numbers: list[float] = []
+            for cell in cells[2:]:
+                if "%" not in cell:  # the share saved is worked out from the others
+                    numbers.extend(numbers_of(cell))
+            rows.append((named[0], numbers))
     return rows
 
 
@@ -293,33 +298,34 @@ def test_tc_doc_22_the_conclusions_numbers_equal_a_fresh_comparison(tmp_path: Pa
 
 
 def test_tc_doc_23_the_numbers_block_is_made_and_replaced_between_its_marks() -> None:
-    """TC-DOC-23: a hand-made comparison gives its numbers, rounded to one decimal, with the share saved,
-    and a spread row (90th percentile, mean wait, worst scenario) that names no building id, so the README
-    check reads only the mean table; only the text between the marks changes; no marks is refused."""
+    """TC-DOC-23: a hand-made comparison gives its numbers, rounded to one decimal, with the share saved by
+    the parking method, and a spread row (90th percentile, mean wait, worst scenario) that names no
+    building id, so the README check reads only the mean table; only the text between the marks
+    changes; no marks is refused."""
     comparison: dict[str, Any] = {
-        "methods": [NEAREST, LAT],
+        "methods": [NEAREST, LAT, PARKING],
         "rows": [
             {
                 "building": "ariel_tower",
                 "profile": "lunch",
                 "seeds": 5,
                 "requests": 200,
-                "mean_total_s": {NEAREST: 100.04, LAT: 49.96},
-                "p90_total_s": {NEAREST: 180.06, LAT: 90.0},
-                "mean_wait_s": {NEAREST: 61.0, LAT: 30.04},
-                "worst_mean_total_s": {NEAREST: 120.0, LAT: 55.55},
-                "left_behind": {NEAREST: 3, LAT: 0},
+                "mean_total_s": {NEAREST: 100.04, LAT: 49.96, PARKING: 45.04},
+                "p90_total_s": {NEAREST: 180.06, LAT: 90.0, PARKING: 85.0},
+                "mean_wait_s": {NEAREST: 61.0, LAT: 30.04, PARKING: 28.0},
+                "worst_mean_total_s": {NEAREST: 120.0, LAT: 55.55, PARKING: 50.0},
+                "left_behind": {NEAREST: 3, LAT: 0, PARKING: 0},
             }
         ],
-        "verdict": {"best": LAT, "profiles": 1, "best_not_worse_on": 1},
+        "verdict": {"best": PARKING, "profiles": 1, "best_not_worse_on": 1},
     }
     block = make_conclusion.numbers_block(comparison)
     rows = result_rows(block, ["ariel_tower"])
-    assert rows == [("ariel_tower", [100.0, 50.0])]
-    assert "50%" in block
+    assert rows == [("ariel_tower", [100.0, 50.0, 45.0])]
+    assert "55%" in block  # parking against the nearest elevator (D67)
     spread = [line for line in block.splitlines() if line.startswith("| מגדל משרדים, צהריים |")]
     assert len(spread) == 1, block
-    assert numbers_of(spread[0]) == [180.1, 90.0, 61.0, 30.0, 120.0, 55.5]
+    assert numbers_of(spread[0]) == [180.1, 85.0, 61.0, 28.0, 120.0, 50.0]
     assert "1 מתוך 1" in block
     document = "before\n" + make_conclusion.START + "\nold\n" + make_conclusion.END + "\nafter\n"
     replaced = make_conclusion.replace_block(document, block)

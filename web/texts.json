@@ -12,6 +12,8 @@
   "m_nearest_elevator": ["המעלית הקרובה", "Nearest elevator"],
   "s_nearest_elevator": ["השיטה הפשוטה", "the simple method"],
   "m_least_added_time": ["הכי פחות זמן נוסף", "Least added time"],
+  "m_least_added_time_parking": ["הכי פחות זמן נוסף, עם חניה", "Least added time, with parking"],
+  "s_least_added_time_parking": ["השיטה עם החניה", "the parking method"],
   "s_least_added_time": ["השיטה שלנו", "our method"],
   "meanTotal": ["זמן כולל ממוצע", "mean total time"],
   "s": ["שנ׳", "s"],

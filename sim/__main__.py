@@ -26,7 +26,7 @@
         out/<scenario>/<method>/). --wire-log writes session.jsonl; --explain keeps the allocator's
         explanation of every answer with the passenger; --predict asks for its forecast after every answer.
     python -m sim compare [--quick] [--out DIR]
-        both methods on the comparison set (scenarios/comparison_set.json) through the wire, with the
+        the three methods on the comparison set (scenarios/comparison_set.json) through the wire, with the
         allocator the demo ladder picks; prints the table and writes DIR/comparison.json. --quick runs only
         the first seed of each row (for tests).
     python -m sim generate --config FILE --profile P --requests N --seed S --out FILE
@@ -83,6 +83,7 @@ LEAST = "least_added_time"  # the best method (PLAN M2b)
 METHODS = (NEAREST, LEAST)  # every method, in the order of the tables: the baseline first
 PARKING = "least_added_time_parking"  # least added time, and idle elevators park where calls come from (D61)
 RUN_METHODS = (*METHODS, PARKING)  # every method `run` can ask for
+COMPARE_METHODS = RUN_METHODS  # the comparison set runs all three; the verdict is about PARKING (D61, D67)
 STANDIN = "standin"  # --allocator: build the C stand-in on this PC and start it
 TWIN = "twin"  # --allocator: start the Python twin as its own process
 LADDER = "ladder"  # the demo's allocator: the C stand-in if it proves itself, else the twin (D30)
@@ -334,7 +335,7 @@ def _command(words: list[str], started: float) -> int:
     one.add_argument("--wire-log", action="store_true", help="also write session.jsonl")
     one.add_argument("--explain", action="store_true", help="keep the explanation of every answer")
     one.add_argument("--predict", action="store_true", help="ask for the forecast after every answer")
-    table = commands.add_parser("compare", help="both methods on the comparison set")
+    table = commands.add_parser("compare", help="the three methods on the comparison set")
     table.add_argument("--quick", action="store_true", help="only the first seed of each row")
     table.add_argument("--out", type=Path, default=_default_out(), help="the output folder")
     make = commands.add_parser("generate", help="write a request list from a traffic profile")
@@ -441,7 +442,7 @@ def _demo(out: Path, started: float, browse: bool) -> None:
             for line in _demo_lines(done[index : index + len(METHODS)]):
                 print(line)
         about_s = COMPARE_ABOUT_S if opened.kind == KIND_C else COMPARE_ABOUT_TWIN_S
-        said = f"Comparing both methods on the {len(chosen)} scenarios of the comparison set"
+        said = f"Comparing the three methods on the {len(chosen)} scenarios of the comparison set"
         print(f"{said}, about {about_s} s ...", flush=True)  # flushed: the person sees why the demo waits
         table = _compare_on(opened, chosen)
     finally:
@@ -491,7 +492,7 @@ def _json_or_none(path: Path) -> Any:
 
 
 def _compare(out: Path, quick: bool, started: float) -> None:
-    """Runs `compare`: both methods on the comparison set through one allocator of the ladder; prints the
+    """Runs `compare`: the three methods on the comparison set through one allocator of the ladder; prints the
     table and writes comparison.json.
 
     out: the output folder. quick: True runs only the first seed of each row. started: monotonic seconds.
@@ -517,19 +518,19 @@ def _compare(out: Path, quick: bool, started: float) -> None:
 
 
 def _compare_on(opened: Opened, chosen: list[scenario.Scenario]) -> dict[str, Any]:
-    """Runs both methods on every scenario given, through an open allocator, and returns the comparison
-    table of sim/metrics.py (the best method: LEAST). Shared by `compare` and `demo`.
+    """Runs the three methods on every scenario given, through an open allocator, and returns the comparison
+    table of sim/metrics.py (the best method: PARKING, D67). Shared by `compare` and `demo`.
 
     opened: the allocator; it stays open. chosen: the scenarios, in the comparison set's order.
     Raises engine.RunError and link.LinkError when a run stops.
     """
     runs: list[metrics.RunResult] = []
     for loaded in chosen:
-        for method in METHODS:
+        for method in COMPARE_METHODS:
             settings = scenario.run_settings(loaded, method)
             result = engine.run(loaded.config, loaded.requests, settings, opened.allocator)
             runs.append(metrics.result_of(loaded, result))
-    return metrics.compare(runs, LEAST)
+    return metrics.compare(runs, PARKING)
 
 
 def _generate(arguments: argparse.Namespace) -> None:

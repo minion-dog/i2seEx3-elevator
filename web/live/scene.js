@@ -342,8 +342,28 @@ export class Scene
                 hit.addEventListener("click", () => this.handlers.onFloor(f));
                 label.addEventListener("click", () => this.handlers.onFloor(f));
                 hit.appendChild(document.createElementNS(SVG_NS, "title")).textContent = "+";
+                this.drawControl(this.hallX + 47, y + 13, "+", () => this.handlers.onFloor(f));  // add a passenger here
             }
         }
+    }
+
+    /**
+     * Draws a small round button on the building: "+" beside a floor, a warning "!" above an elevator.
+     * cx, cy: its centre, px. sign: the text inside. onClick: what a tap does. warn: amber instead of blue.
+     */
+    drawControl(cx, cy, sign, onClick, warn = false)
+    {
+        const colour = warn ? "#ffb547" : "#5cc8ff";
+        const g = this.group(this.layerTop, { cursor: "pointer", class: "ctl" });
+        this.el("circle", { cx, cy, r: 13, fill: "transparent" }, g);  // a bigger target than the mark
+        this.el("circle", { cx, cy, r: 8, fill: "rgba(11,16,32,.85)", stroke: colour, "stroke-width": 1.4 }, g);
+        const tx = this.el("text", { x: cx, y: cy + 4, "text-anchor": "middle", "font-size": 12, "font-weight": 800, fill: colour }, g);
+        tx.textContent = sign;
+        g.addEventListener("click", (ev) =>
+        {
+            ev.stopPropagation();
+            onClick();
+        });
     }
 
     /** Draws a floor still being built: scaffolding, a striped barrier and a sign. side: {x, w}. y: top. */
@@ -514,6 +534,7 @@ export class Scene
             this.el("circle", { cx: x + SHAFT_W / 2, cy: top - 5, r: 3.5, fill: "#3a4a66", stroke: "#8fb0cf" }, shaft);
             const letter = this.el("text", { x: x + SHAFT_W / 2, y: top - 15, "text-anchor": "middle", "font-size": 15, "font-weight": 700, fill: "#5cc8ff" }, shaft);
             letter.textContent = e.id;
+            this.drawControl(x + SHAFT_W / 2 + 19, top - 20, "!", () => this.handlers.onElevator(e.id), true);  // break or mend
             const cable = this.el("line", { x1: x + SHAFT_W / 2, y1: top - 2, x2: x + SHAFT_W / 2, y2: top, stroke: "#9fb3c8", "stroke-width": 1.2, opacity: 0.6 }, this.layerCabins);
             const g = this.group(this.layerCabins, { cursor: "pointer" });
             g.addEventListener("click", () => this.handlers.onElevator(e.id));

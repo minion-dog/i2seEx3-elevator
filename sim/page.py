@@ -73,6 +73,7 @@ TOUR_FILE = WEB_DIR / "tour.json"  # the tour of the video, when it is written
 OPENING_SCENARIO = "office_morning"  # the race the page opens on when it holds it: the scenario of look A
 CMP_MARK = "<!--@CMP-->"  # where the comparison's lines go, inside <ul id="cmp">
 OURS = "least_added_time"  # the pair's own method: drawn solid ("m1"); any other method outlined ("m0")
+OURS_PARKING = "least_added_time_parking"  # the pair's third method (D61), drawn solid too
 VERDICT_KEY = "verdict_now"  # the text key of this page's verdict sentence, made here in both languages
 LANGUAGES = ("he", "en")  # the page's languages, in the order of its texts
 LRI = "\u2066"  # starts a left-to-right island inside Hebrew text (a number, a percent)
@@ -367,16 +368,16 @@ def _comparison_line(row: Mapping[str, Any], methods: list[str], best: str) -> s
         bar = f'<i class="bar {_mark(method)}" style="--w:{width:.1f}%"></i>'
         line += f'<span><b class="n">{check}{shown}</b>{bar}</span>'
     gain = ""
-    other = [method for method in methods if method != best]
-    if len(methods) == 2 and row["mean_total_s"].get(best) is not None and row["mean_total_s"].get(other[0]):
-        change = math.floor((row["mean_total_s"][best] / row["mean_total_s"][other[0]] - 1.0) * PERCENT + 0.5)
+    baseline = methods[0]  # comparison.json lists the simple method first (BUILD_SPEC 10)
+    if best != baseline and row["mean_total_s"].get(best) is not None and row["mean_total_s"].get(baseline):
+        change = math.floor((row["mean_total_s"][best] / row["mean_total_s"][baseline] - 1.0) * PERCENT + 0.5)
         gain = (MINUS if change < 0 else "+") + f"{abs(change)}%"
     return line + f'<span class="n gain">{gain}</span></li>'
 
 
 def _mark(method: str) -> str:
     """Returns the class of a method's code: "m1" (solid) for the pair's own method, else "m0" (outlined)."""
-    return "m1" if method == OURS else "m0"
+    return "m1" if method in (OURS, OURS_PARKING) else "m0"
 
 
 def _esc(text: str) -> str:

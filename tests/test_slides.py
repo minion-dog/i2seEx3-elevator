@@ -42,7 +42,7 @@ FONT_SOURCE = re.compile(r"data:font/woff2;base64,([A-Za-z0-9+/=]*)\"\)[^\n]*?\b
 ROW = re.compile(r"<tr[^>]*>(.*?)</tr>", re.DOTALL)
 CELL = re.compile(r"<td([^>]*)>(.*?)</td>", re.DOTALL)
 TAG = re.compile(r"<[^>]+>")
-LEFT_BEHIND = re.compile(r"(\d+) נוסעים בשיטה הפשוטה, (\d+) בשיטה שלנו")
+LEFT_BEHIND = re.compile(r"(\d+) נוסעים בשיטה הפשוטה, (\d+) ו-(\d+) בשתי השיטות שלנו")  # D67: three methods
 MEDIA_BOX = re.compile(rb"/MediaBox\s*\[\s*0 0 ([\d.]+) ([\d.]+)\s*\]")
 PAGE = re.compile(rb"/Type\s*/Page\b(?!s)")
 HEBREW = re.compile(r"[֐-׿]")
@@ -81,12 +81,12 @@ def numbers_of(text: str) -> list[float]:
 
 def conclusion_rows() -> list[tuple[str, list[float]]]:
     """Returns the rows of the conclusion's result table: the kind of traffic and the three numbers
-    (Nearest elevator, Least added time, the share saved)."""
+    (Nearest elevator, Least added time, with parking, the share saved)."""
     block = make_conclusion.read_block(CONCLUSION.read_text(encoding="utf-8"))
     rows: list[tuple[str, list[float]]] = []
     for line in block.splitlines():
         cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if not line.startswith("|") or len(cells) != 5 or not re.search(r"\d", cells[2]):
+        if not line.startswith("|") or len(cells) != 6 or not re.search(r"\d", cells[2]):
             continue
         rows.append((cells[1], numbers_of(" ".join(cells[2:]))))
     return rows
