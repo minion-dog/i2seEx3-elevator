@@ -534,7 +534,10 @@ export class Scene
             this.el("rect", { x: -3, y: -3, width: cw + 6, height: ch + 6, rx: 5, fill: "rgba(229,72,77,.22)", stroke: "#e5484d", "stroke-width": 2, "stroke-dasharray": "5 3" }, broken);
             const bt = this.el("text", { x: cw / 2, y: ch / 2 + 6, "text-anchor": "middle", "font-size": 16, "font-weight": 700, fill: "#ff6b6b" }, broken);
             bt.textContent = "✕";
-            this.cabins.push({ g, glow, inside, doorL, doorR, tagText, cable, broken, x: x + 3, top });
+            const siren = this.group(g, { visibility: "hidden" });
+            this.el("rect", { x: -3, y: -3, width: cw + 6, height: ch + 6, rx: 5, fill: "none", stroke: "#ff4d5e", "stroke-width": 2.5 }, siren);
+            const lamp = this.el("circle", { cx: cw - 6, cy: -24, r: 4, fill: "#ff4d5e" }, siren);
+            this.cabins.push({ g, glow, inside, doorL, doorR, tagText, cable, broken, siren, lamp, x: x + 3, top });
         });
     }
 
@@ -582,8 +585,14 @@ export class Scene
             c.doorR.setAttribute("x", SHAFT_W - 6 - 2 - w);
             c.doorR.setAttribute("width", w);
             c.tagText.textContent = `${arrow} ${m.riders.length}/${m.model.maxPersons}`;
-            const out = world.outOfService.has(m.model.id);
+            const rescue = m.riders.concat(m.waiting).some((p) => p.emergency === true);
+            const out = world.outOfService.has(m.model.id) && !rescue;
             c.broken.setAttribute("visibility", out ? "visible" : "hidden");
+            c.siren.setAttribute("visibility", rescue ? "visible" : "hidden");
+            if (rescue)
+            {
+                c.lamp.setAttribute("fill", Math.floor(performance.now() / 250) % 2 ? "#ff4d5e" : "#3f8cff");
+            }
             c.glow.setAttribute("opacity", out ? 0 : (m.phase === MOVING ? 0.16 : 0.08));
             const riders = m.riders.filter((p) => p.boardedS !== null && p.boardedS <= t);
             if (c.shown !== riders.length)
@@ -705,7 +714,7 @@ export class Scene
             d.fig.setAttribute("transform", facing < 0 ? "scale(-1,1)" : "");
             animatePerson(d.parts, t, moving, d.running && moving, facing);
             d.dust.setAttribute("visibility", d.running && moving ? "visible" : "hidden");
-            d.patience.g.setAttribute("visibility", v.mode === "wait" ? "visible" : "hidden");
+            d.patience.g.setAttribute("visibility", v.mode === "wait" && p.emergency !== true ? "visible" : "hidden");
             d.ring.setAttribute("visibility", this.selected && (this.selected === p || this.selected.firstId === p.firstId) ? "visible" : "hidden");
         }
         for (const [p, d] of this.people)

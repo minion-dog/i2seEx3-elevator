@@ -54,6 +54,10 @@ const CAST = {          // which roles a theme's building has, with weights
 export function roleOf(trip, theme)
 {
     const h = hash(trip.firstId);
+    if (trip.emergency === true)
+    {
+        return { name: "stretcher", patience: Infinity, speed: 1.1, scale: 1.0, runs: false, skin: SKIN[h % SKIN.length], hair: HAIR[h % HAIR.length], shirt: "#3fb6a8" };
+    }
     const cast = CAST[theme] ?? CAST.office;
     let total = 0;
     for (const [, w] of cast)
@@ -115,6 +119,10 @@ export function drawPerson(parent, role, scale = 1)
 {
     const s = role.scale * scale;
     const g = make("g", { transform: `scale(${s})` }, parent);
+    if (role.name === "stretcher")
+    {
+        return drawStretcher(g, role);
+    }
     const shirt = roleShirt(role);
     const legColor = role.name === "patient" ? "#cfe3f0" : (role.name === "doctor" || role.name === "nurse" ? shirt : "#2f3550");
     const legL = make("rect", { x: -4, y: -7, width: 3.4, height: 7, rx: 1.2, fill: legColor }, g);
@@ -203,6 +211,34 @@ function make(tag, attrs, parent)
     }
     parent.appendChild(e);
     return e;
+}
+
+/** Draws a nurse pushing a stretcher with a patient on it, feet at (0, 0). Returns the moving parts. */
+function drawStretcher(g, role)
+{
+    const body = make("g", {}, g);
+    make("rect", { x: -2, y: -10, width: 28, height: 4, rx: 2, fill: "#e9f2f5" }, body);
+    make("circle", { cx: 1, cy: -1.5, r: 1.6, fill: "#3a4458" }, body);
+    make("circle", { cx: 23, cy: -1.5, r: 1.6, fill: "#3a4458" }, body);
+    make("line", { x1: 1, y1: -6, x2: 1, y2: -3, stroke: "#9fb6c4" }, body);
+    make("line", { x1: 23, y1: -6, x2: 23, y2: -3, stroke: "#9fb6c4" }, body);
+    make("rect", { x: 3, y: -14, width: 18, height: 4.5, rx: 2, fill: "#a9c6dc" }, body);
+    make("circle", { cx: 21, cy: -12.5, r: 3, fill: role.skin }, body);
+    make("rect", { x: 9, y: -15.5, width: 5, height: 5, rx: 1, fill: "#e5484d" }, body);
+    make("rect", { x: 10.8, y: -15, width: 1.4, height: 4, fill: "#fff" }, body);
+    make("rect", { x: 9.5, y: -13.7, width: 4, height: 1.4, fill: "#fff" }, body);
+    const nurse = make("g", { transform: "translate(-8,0)" }, g);
+    const legL = make("rect", { x: -4, y: -7, width: 3.4, height: 7, rx: 1.2, fill: role.shirt }, nurse);
+    const legR = make("rect", { x: 0.6, y: -7, width: 3.4, height: 7, rx: 1.2, fill: role.shirt }, nurse);
+    make("rect", { x: -5.5, y: -19, width: 11, height: 13, rx: 4.5, fill: role.shirt }, nurse);
+    const armL = make("g", {}, nurse);
+    const armR = make("g", {}, nurse);
+    make("rect", { x: 4, y: -16, width: 8, height: 2.6, rx: 1.3, fill: role.shirt }, armR);
+    make("rect", { x: -7.5, y: -18, width: 2.6, height: 8, rx: 1.3, fill: role.shirt }, armL);
+    make("circle", { cx: 0, cy: -24, r: 5, fill: role.skin }, nurse);
+    make("path", { d: "M-5 -25 a5 5 0 0 1 10 0 q-5 -3 -10 0", fill: role.hair }, nurse);
+    make("rect", { x: -3, y: -31, width: 6, height: 3, rx: 1, fill: "#fff" }, nurse);
+    return { g, legL, legR, armL, armR, body: make("g", {}, g) };
 }
 
 /** Returns the shirt colour of a role: a uniform for some roles, the person's own colour for the rest. */

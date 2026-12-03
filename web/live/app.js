@@ -12,6 +12,7 @@ import { WasmAllocator } from "./allocator.js";
 import { Scene } from "./scene.js";
 import { TEXTS } from "./texts.js";
 import { makeTraffic } from "./traffic.js";
+import { startEmergency, endEmergency } from "./emergency.js";
 
 // ---------------------------------------------------------------------------
 // CONSTANTS
@@ -219,6 +220,15 @@ function onWorldEvent(kind, data)
     else if (kind === "EXITED")
     {
         data.trip.exitStart = w ? w.timeS : data.time;
+        if (data.trip.emergency === true && w)
+        {
+            endEmergency(w, data.trip);
+        }
+    }
+    else if (kind === "emergency")
+    {
+        addFeed("🚑", "feedSos", [data.trip.requestId, data.id, data.trip.src, data.trip.dst], true);
+        pickTrip(data.trip);
     }
     else if (kind === "assign")
     {
@@ -330,6 +340,38 @@ function askFromFloor()
     const pop = $("pop");
     pop.innerHTML = `<h4>${T.pickFrom}</h4><div class="floors">${floors.map((f) => `<button type="button" data-f="${f}">${f}</button>`).join("")}</div><button class="act" type="button" data-x>${T.cancel}</button>`;
     pop.querySelectorAll("[data-f]").forEach((b) => b.addEventListener("click", () => askNewPassenger(parseInt(b.dataset.f, 10))));
+    showPop();
+}
+
+/** Asks the floors of an emergency trip, then reserves an elevator for it (D63). */
+function askEmergency()
+{
+    const T = t();
+    const c = state.current.config;
+    const floors = c.floors.filter((f) => c.elevators.some((e) => e.floorSet.has(f))).slice().reverse();
+    const pop = $("pop");
+    pop.innerHTML = `<h4>${T.sosFrom}</h4><div class="floors">${floors.map((f) => `<button type="button" data-f="${f}">${f}</button>`).join("")}</div><button class="act" type="button" data-x>${T.cancel}</button>`;
+    pop.querySelectorAll("[data-f]").forEach((b) => b.addEventListener("click", () =>
+    {
+        const src = parseInt(b.dataset.f, 10);
+        const targets = floors.filter((f) => f !== src && c.elevators.some((e) => e.floorSet.has(src) && e.floorSet.has(f)));
+        pop.innerHTML = `<h4>${T.sosTo(src)}</h4><div class="floors">${targets.map((f) => `<button type="button" data-g="${f}">${f}</button>`).join("")}</div><button class="act" type="button" data-x>${T.cancel}</button>`;
+        pop.querySelectorAll("[data-g]").forEach((g) => g.addEventListener("click", () =>
+        {
+            hidePop();
+            try
+            {
+                startEmergency(state.world, src, parseInt(g.dataset.g, 10));
+                state.playing = true;
+                renderControls();
+            }
+            catch (error)
+            {
+                showToast(error.message === "at least one elevator must stay in service" ? T.lastOne : error.message);
+            }
+        }));
+        pop.querySelector("[data-x]").addEventListener("click", hidePop);
+    }));
     showPop();
 }
 
@@ -747,6 +789,11 @@ function renderWhy()
     $("whyId").textContent = p.requestId;
     const x = p.explain;
     let html = `<div class="who"><span class="dot" style="background:var(--accent)">${p.dst}</span>${T.rides(p.src, p.dst)}</div>`;
+    if (p.emergency === true)
+    {
+        $("whyBody").innerHTML = html + `<p>${T.whySos(p.elevatorId)}</p>`;
+        return;
+    }
     if (!x || !x.candidates)
     {
         $("whyBody").innerHTML = html + `<p>${T.whyNone}</p>`;
@@ -945,6 +992,7 @@ function wireControls()
     $("filesBtn").addEventListener("click", () => openFiles());
     $("addBtn").addEventListener("click", askFromFloor);
     $("breakBtn").addEventListener("click", askWhichElevator);
+    $("sosBtn").addEventListener("click", askEmergency);
     $("compareBtn").addEventListener("click", openCompare);
     $("downloadBtn").addEventListener("click", downloadOutput);
     $("shareBtn").addEventListener("click", openShare);

@@ -95,7 +95,8 @@ button { cursor: pointer; background: none; border: none; }
 .stage svg { display: block; width: 100%; height: 100%; direction: ltr; user-select: none; }
 .tools { position: absolute; top: 12px; inset-inline-start: 12px; display: flex; gap: 8px; z-index: 5; }
 .tools .pill { min-height: 42px; font-size: 14px; font-weight: 600; }
-#breakBtn:hover { border-color: rgba(255,107,107,.6); }
+#breakBtn:hover, #sosBtn:hover { border-color: rgba(255,107,107,.6); }
+#sosBtn { color: #ffb3b3; }
 .pop .row { display: flex; flex-wrap: wrap; gap: 6px; }
 .pop .elev { min-height: 44px; min-width: 64px; border-radius: 12px; background: var(--field); border: 1px solid var(--line); font-weight: 700; padding: 0 12px; }
 .pop .elev.out { border-color: #e5484d; color: #ff8f8f; background: rgba(229,72,77,.12); }
