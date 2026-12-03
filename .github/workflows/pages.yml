@@ -1,11 +1,11 @@
-# Publishes the live page (web/live) to the gh-pages branch on each push to v2 that changes it (decision D66).
+# Publishes the live page (web/live) to the gh-pages branch on each push to main or v2 that changes it (decision D66).
 # GitHub Pages serves that branch at https://minion-dog.github.io/i2seEx3-elevator/ ; the page needs no server.
 # Plain git only, no outside action, so nothing but this repo's own files is published.
 name: pages
 
 on:
   push:
-    branches: [v2]
+    branches: [main, v2]
     paths: ["web/live/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
