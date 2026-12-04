@@ -543,6 +543,10 @@ function askService(id)
         try
         {
             state.world.setService(id, out);
+            if (out)
+            {
+                state.world.fires?.delete(id);   // brought back by hand: the fire crew and the mechanic leave (D80)
+            }
         }
         catch (error)
         {
