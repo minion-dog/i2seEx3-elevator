@@ -660,6 +660,9 @@ export class Scene
         c.crew.setAttribute("visibility", crewOn ? "visible" : "hidden");
         if (!crewOn)
         {
+            // a child that says "visible" shows through a hidden parent in SVG, so each one is hidden too
+            c.fighter.setAttribute("visibility", "hidden");
+            c.mechanic.setAttribute("visibility", "hidden");
             return;
         }
         c.fighter.setAttribute("visibility", stage === "rescue" ? "visible" : "hidden");
