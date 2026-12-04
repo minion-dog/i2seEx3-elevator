@@ -90,7 +90,11 @@ ESPRESSIF_VID = 0x303A  # the chip's own USB port (ESP32-S3, ESP32-C3), any prod
 KNOWN_USB_CHIPS = ((0x10C4, 0xEA60), (0x1A86, 0x7523), (0x1A86, 0x55D4), (0x0403, 0x6001))
 FAMILIES = {"ESP32": "esp32", "ESP32-S3": "esp32s3", "ESP32-C3": "esp32c3"}  # chip name -> image family
 CHIP_LINE = re.compile(r"(?:Detecting chip type\.\.\.|Connected to)[ \t]*(ESP[0-9A-Z-]+)")  # the tool's words
-WRITE_BAUDS = (460800, 115200)  # bits per second: fast first, then once more slowly for weak cables
+# Each try: bits per second, and whether the board is reset into its loader first. The first try finds the
+# board still in its loader, where the chip reading left it (D79): many boards cannot be put there by the
+# PC (no auto reset), so BOOT then needs to be held only once, while the chip is read. Then a reset, as
+# before; then once more slowly for weak cables.
+WRITE_TRIES = ((460800, False), (460800, True), (115200, True))
 CHIP_TIMEOUT_S = 60.0  # reading the chip takes a few seconds
 WRITE_TIMEOUT_S = 300.0  # writing 1 to 2 MB at the slow speed takes about two minutes
 DOWNLOAD_TIMEOUT_S = 30.0  # one download may wait this long for the site
@@ -131,12 +135,13 @@ FAILURE_WORDS = (
         ("Failed to connect", "No serial data", "Wrong boot mode", "Timed out", "stopped responding"),
     ),
 )
-WRITING = "Writing the program"  # starts the line shown just before writing; the BOOT advice names it
-# BOOT is let go once writing has begun: held through the reset after writing, the board stays in its loader.
+WRITING = "Writing the program"  # starts the line shown just before writing
+READING = "Reading the board's chip type"  # the line while the chip is read; the BOOT advice names it
+# BOOT is held only while the chip is read: the board then stays in its loader for the write (D79).
 ADVICE = {  # what to do, by kind of failure, one screen line each; "other" also covers a lost port
     "connect": [
-        "The board did not answer. Hold its BOOT button down and double-click this again.",
-        f"Let go of BOOT 5 seconds after the line '{WRITING}' appears.",
+        "The board did not answer. Double-click this again and hold the BOOT button",
+        f"while the line '{READING} ...' shows. Let go when the chip type appears.",
     ],
     "busy": ["Another program is using the board's port. Close it, then try again."],
     "permission": ["This user may not open the board's port. Unplug the board, plug it in, try again."],
@@ -354,17 +359,24 @@ def chip_family(text: str) -> tuple[str | None, str]:
 
 
 def chip_id_command(python: str, port: str) -> list[str]:
-    """Returns the command that reads the chip on a port. python: this Python. port: the board's port."""
-    return [python, "-m", "esptool", "--port", port, "chip-id"]
+    """Returns the command that reads the chip on a port and leaves the board in its loader for the write
+    (D79): the chip's own loader, not the faster helper program, answers a second connection.
+    python: this Python. port: the board's port."""
+    return [python, "-m", "esptool", "--port", port, "--no-stub", "--after", "no-reset", "chip-id"]
 
 
-def write_command(python: str, family: str, port: str, baud: int, image: str) -> list[str]:
+def write_command(
+    python: str, family: str, port: str, baud: int, image: str, reset: bool = True
+) -> list[str]:
     """Returns the command that writes a merged image at offset 0.
 
     python: this Python. family: esp32, esp32s3 or esp32c3. port: the board's port.
-    baud: bits per second. image: the image file's path.
+    baud: bits per second. image: the image file's path. reset: put the board into its loader first;
+    False when the chip reading left it there (D79).
     """
     options = ["--chip", family, "--port", port, "--baud", str(baud)]
+    if not reset:
+        options += ["--before", "no-reset"]
     return [python, "-m", "esptool", *options, "write-flash", "0x0", image]
 
 
@@ -869,7 +881,8 @@ def _dry_run(args: argparse.Namespace, world: World, screen: Screen, port: str) 
     screen.say("write it, send the Wi-Fi details if they are set up, and check its answers against the PC's.")
     screen.note("would run: " + " ".join(chip_id_command(world.python, port)))
     image = args.image or "<image>"
-    screen.note("would run: " + " ".join(write_command(world.python, "<chip>", port, WRITE_BAUDS[0], image)))
+    baud, reset = WRITE_TRIES[0]
+    screen.note("would run: " + " ".join(write_command(world.python, "<chip>", port, baud, image, reset)))
     details, problem = read_wifi_file(world.root / WIFI_FILE)
     screen.say(f"Wi-Fi: {problem}" if details is None else f"Wi-Fi: set up for the network {details.name}.")
     return EXIT_OK
@@ -877,7 +890,7 @@ def _dry_run(args: argparse.Namespace, world: World, screen: Screen, port: str) 
 
 def _read_family(world: World, screen: Screen, port: str) -> str:
     """Reads the board's chip with the flashing tool and returns its image family; raises FlashError."""
-    screen.say("Reading the board's chip type ...")
+    screen.say(f"{READING} ...")
     result = _run(world, screen, chip_id_command(world.python, port), CHIP_TIMEOUT_S)
     if result.code != 0:
         first = "The board's chip type could not be read, so nothing was written."
@@ -903,9 +916,12 @@ def _get_image(args: argparse.Namespace, world: World, screen: Screen, family: s
 def _write(world: World, screen: Screen, family: str, port: str, image: Path) -> None:
     """Writes the image, once more at the slower speed after a failure; raises FlashError when both fail."""
     text = ""
-    for baud in WRITE_BAUDS:
-        screen.say(f"{WRITING} to the board at {baud} bits per second (up to two minutes) ...")
-        command = write_command(world.python, family, port, baud, str(image))
+    for number, (baud, reset) in enumerate(WRITE_TRIES):
+        if number == 0:
+            screen.say(f"{WRITING} to the board (up to two minutes) ...")
+        else:
+            screen.say(f"Trying again at {baud} bits per second ...")
+        command = write_command(world.python, family, port, baud, str(image), reset)
         result = _run(world, screen, command, WRITE_TIMEOUT_S)
         if result.code == 0:
             return

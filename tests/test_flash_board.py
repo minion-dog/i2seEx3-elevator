@@ -635,20 +635,24 @@ def test_tc_brd_42_the_exact_command_lines(tmp_path: Path) -> None:
     assert flash_board.main([], world) == flash_board.EXIT_OK
     image = str(tmp_path / "build" / "firmware" / "ex3-esp32s3.bin")
     assert runner.commands == [
-        [PYTHON, "-m", "esptool", "--port", "COM5", "chip-id"],
+        [PYTHON, "-m", "esptool", "--port", "COM5", "--no-stub", "--after", "no-reset", "chip-id"],
         [PYTHON, "-m", "esptool", "--chip", "esp32s3", "--port", "COM5", "--baud", "460800"]
-        + ["write-flash", "0x0", image],
+        + ["--before", "no-reset", "write-flash", "0x0", image],
     ]
 
 
 def test_tc_brd_43_a_failed_write_is_tried_once_more_slower(tmp_path: Path) -> None:
-    """TC-BRD-43: the first write fails: it is tried once more at 115200, which works: exit code 0."""
-    runner = FakeRunner([RunResult(0, ESP32_TEXT), RunResult(2, NO_ANSWER_TEXT), RunResult(0, "ok\n")])
+    """TC-BRD-43: the write without a reset fails, and so does the one after a reset; the slow one at 115200
+    works: exit code 0. Only the first write leaves out the reset: the chip reading left the board in its
+    loader (D79)."""
+    tries = [RunResult(2, NO_ANSWER_TEXT), RunResult(2, NO_ANSWER_TEXT), RunResult(0, "ok\n")]
+    runner = FakeRunner([RunResult(0, ESP32_TEXT), *tries])
     world, _ = make_world(tmp_path, [CP2102], runner, answering_board())
     world.env = {"EX3_FIRMWARE_URL": make_site(tmp_path / "site32", family="esp32")}
     assert flash_board.main([], world) == flash_board.EXIT_OK
     speeds = [command[command.index("--baud") + 1] for command in runner.commands[1:]]
-    assert speeds == ["460800", "115200"]
+    assert speeds == ["460800", "460800", "115200"]
+    assert ["no-reset" in command for command in runner.commands[1:]] == [True, False, False]
 
 
 @pytest.mark.parametrize(
@@ -670,19 +674,21 @@ def test_tc_brd_44_each_kind_of_failure_gets_its_advice(text: str, kind: str, wo
 
 
 def test_tc_brd_63_the_advice_fits_the_pc_and_says_when_to_let_go(tmp_path: Path) -> None:
-    """TC-BRD-63: Linux advice only on Linux; BOOT is let go once writing began (held through the reset
-    after writing, the board stays in its loader); the line it names is shown; exit 8 says press EN."""
+    """TC-BRD-63: Linux advice only on Linux; BOOT is held only while the chip is read, and let go when
+    the chip type appears (the board then stays in its loader for the write, D79); the line it names is
+    shown; exit 8 says press EN."""
     assert "dialout" in " ".join(flash_board.advice("permission", "linux"))
     for kind in ("connect", "busy", "permission", "other"):
         words = " ".join(flash_board.advice(kind, "win32"))
         assert "dialout" not in words and "sudo" not in words and "Linux" not in words
     connect = " ".join(flash_board.advice("connect", "win32"))
-    assert "BOOT" in connect and "let go" in connect.lower() and "'Writing the program'" in connect
+    assert "BOOT" in connect and "let go" in connect.lower()
+    assert "'Reading the board's chip type ...'" in connect
     runner = FakeRunner([RunResult(0, ESP32S3_TEXT), RunResult(0, "ok\n")])
     world, screen = make_world(tmp_path, [CP2102], runner, FakeBoard({}, START_UP_TEXT))
     assert flash_board.main([], world) == flash_board.EXIT_NO_ANSWER
     text = screen.getvalue()
-    assert any(line.startswith("Writing the program") for line in text.splitlines())
+    assert any(line.startswith("Reading the board's chip type ...") for line in text.splitlines())
     assert -1 < text.index("EN (or RST)") < text.index("unplug")
     runner = FakeRunner([RunResult(2, PERMISSION_TEXT)])
     world, screen = make_world(tmp_path, [CP2102], runner, answering_board())
@@ -692,8 +698,9 @@ def test_tc_brd_63_the_advice_fits_the_pc_and_says_when_to_let_go(tmp_path: Path
 
 
 def test_tc_brd_45_writing_that_fails_twice_ends_with_exit_code_7(tmp_path: Path) -> None:
-    """TC-BRD-45: both writes fail: exit code 7, the advice on screen, the tool's own words in the log."""
-    runner = FakeRunner([RunResult(0, ESP32S3_TEXT), RunResult(2, BUSY_TEXT), RunResult(2, BUSY_TEXT)])
+    """TC-BRD-45: every write fails: exit code 7, the advice on screen, the tool's own words in the log."""
+    busy = [RunResult(2, BUSY_TEXT)] * len(flash_board.WRITE_TRIES)
+    runner = FakeRunner([RunResult(0, ESP32S3_TEXT), *busy])
     board = answering_board()
     world, screen = make_world(tmp_path, [CP2102], runner, board)
     assert flash_board.main([], world) == flash_board.EXIT_WRITE == 7
