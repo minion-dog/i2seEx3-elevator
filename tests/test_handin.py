@@ -242,8 +242,8 @@ def design_rows(text: str, heading: str) -> list[list[str]]:
 
 def test_tc_doc_20_the_readme_is_short_and_has_what_the_hand_in_needs() -> None:
     """TC-DOC-20: README.md has at most README_MAX_LINES lines, the team line, one picture that exists
-    and is small, the badges of the three CI workflows, the 12 sheet items with item 11 OPEN, and the
-    recorded page."""
+    and is small, the badges of the three CI workflows, the 12 sheet items with item 11 done on a real
+    board, and the recorded page."""
     text = README.read_text(encoding="utf-8")
     assert len(text.splitlines()) <= README_MAX_LINES
     assert TEAM_LINE in text
@@ -257,7 +257,7 @@ def test_tc_doc_20_the_readme_is_short_and_has_what_the_hand_in_needs() -> None:
     items = [int(found) for found in re.findall(r"^\| (\d+) \|", text, re.M)]
     assert items == list(range(1, SHEET_ITEMS + 1))
     board_row = re.search(rf"^\| {BOARD_ITEM} \|.*$", text, re.M)
-    assert board_row is not None and "OPEN" in board_row.group(0)
+    assert board_row is not None and "Done" in board_row.group(0) and "OPEN" not in board_row.group(0)
     assert "docs/demo/index.html" in text
     for starter in ("Run Demo.bat", "Setup.bat", "Run Tests.bat", "Flash Board.bat"):
         assert starter in text, starter
