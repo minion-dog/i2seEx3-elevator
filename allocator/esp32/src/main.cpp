@@ -3,7 +3,8 @@
  *
  * It speaks the same lines as the PC stand-in (allocator/host/standin.c) over every channel the board has:
  * the USB serial port at 921600 baud (D77); on an ESP32-S3 or ESP32-C3 also the chip's own USB port, the only
- * port of many small boards (built with ARDUINO_USB_MODE=1, see platformio.ini); and a TCP server on port
+ * port of many small boards (built with ARDUINO_USB_MODE=1, see platformio.ini); on a classic ESP32 also
+ * Bluetooth (the serial port profile, named BT_NAME: the PC pairs it and gets a COM port, D77); and a TCP server on port
  * 3333 once Wi-Fi is joined (one client at a time: a new client replaces the old one; Nagle's rule and the
  * radio's modem sleep off, D9). Every byte goes through the core's line reader, every whole line goes to
  * protocol_handle_line(), and exactly one reply line goes back on the channel the line came from. Two
@@ -13,15 +14,14 @@
  *            password is never sent back and never printed.
  *     board  {} gives the chip, the free heap, the least free stack and the lines handled. The time per
  *            answer is measured on the PC (board-check), which sees what the simulator sees.
- * Memory (D18): the Allocator, the ONE line buffer and the ONE reply buffer are static and serve every
- * channel. The protocol is lock-step, so the channel that began a line owns the line buffer until its
+ * Memory (D18, D78): the ONE line buffer and the ONE reply buffer are static and serve every channel; the
+ * Allocator (52 KB) is taken from the heap once, at power-up, and never given back, because the static
+ * memory of a classic ESP32 cannot hold it next to Wi-Fi and Bluetooth. The protocol is lock-step, so the channel that began a line owns the line buffer until its
  * newline; the other channels' bytes wait in their driver's buffer meanwhile. A line its channel leaves
  * unfinished is dropped, unanswered: at once when its TCP client leaves or is replaced, and after
  * LINE_PAUSE_MS of quiet otherwise (a PC that died in a line, noise at plug-in, a half-open TCP socket), so
  * it never blocks the other channels. On the Arduino core every channel is a Stream, so one channel is one
  * Stream pointer. Nothing but reply lines is written to a cable: the PC reads it as protocol lines.
- * The image esp32bt (EX3_BLUETOOTH) has Bluetooth instead of Wi-Fi: the serial port profile, named BT_NAME;
- * the PC pairs it and gets a COM port that is read like a cable (D77).
  *
  * How it is built: by the workflow .github/workflows/firmware.yml (PlatformIO, one image per chip family).
  * Nothing is compiled on a PC; "Flash Board.bat" writes the ready image to the board.
@@ -30,6 +30,8 @@
 
 #include <Arduino.h>
 #include <Preferences.h>
+#include <WiFi.h>
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 
 #include "alloc.h"
@@ -37,12 +39,10 @@
 #include "line_reader.h"
 #include "protocol.h"
 
-/* The image esp32bt (platformio.ini) has Bluetooth instead of Wi-Fi: both together overflow the static
- * memory of a classic ESP32 by about 7 KB (D77). The other images have Wi-Fi. */
-#ifdef EX3_BLUETOOTH
+/* Bluetooth's serial port profile exists only on the classic ESP32 (not on the S3 or the C3) */
+#if defined(CONFIG_BT_ENABLED) && defined(CONFIG_BLUEDROID_ENABLED) && defined(CONFIG_BT_SPP_ENABLED)
 #include <BluetoothSerial.h>
-#else
-#include <WiFi.h>
+#define EX3_BLUETOOTH 1
 #endif
 
 /* ------------------------------------------------------------------------- */
@@ -71,6 +71,7 @@ static const char *const WIFI_KEYS[] = {"name", "password"};       /* a `wifi` b
 #define BOARD_FORMAT "{\"type\":\"board\",\"body\":{\"chip\":\"%s\",\"free_heap\":%lu,\"min_free_stack\":%lu," \
                      "\"lines\":%lu}}\n"
 static const char WORDS_CABLE_ONLY[] = "wifi works over a USB cable only";       /* D15 */
+static const char WORDS_NO_MEMORY[] = "the board had no memory for the allocator at power-up";   /* D78 */
 static const char WORDS_BODY[] = "wifi takes a name of 1 to 32 bytes and a password of at most 64; board takes {}";
 
 /* One value of an object that read_pair() read: a string's bytes, or a reader at an object. */
@@ -81,17 +82,15 @@ struct Value
     size_t length;                                 /* how many */
 };
 
-/* Everything is static: the loop task's stack is 8 KB, and nothing comes from the heap (D18). */
-static Allocator g_allocator;                      /* everything the allocator knows */
+/* Everything is static but the Allocator, taken once in setup() (D18, D78): the loop task's stack is 8 KB. */
+static Allocator *g_allocator = NULL;              /* everything the allocator knows; NULL if there was no room */
 static LineReader g_reader;                        /* the one line buffer of every channel */
 static char g_reply[LIMIT_REPLY_BYTES];            /* the one reply buffer of every channel (D45) */
-#ifdef EX3_BLUETOOTH
-static const char BT_NAME[] = "Ex3-Elevator";      /* the name the PC sees when it looks for Bluetooth devices */
-static const char WORDS_NO_WIFI[] = "this image has Bluetooth instead of Wi-Fi";   /* D77 */
-static BluetoothSerial g_bluetooth;                /* the Bluetooth channel: a Stream like the cables */
-#else
 static WiFiServer g_server(TCP_PORT);              /* true once it listens */
 static WiFiClient g_client;                        /* the one TCP client */
+#ifdef EX3_BLUETOOTH
+static const char BT_NAME[] = "Ex3-Elevator";      /* the name the PC sees when it looks for Bluetooth devices */
+static BluetoothSerial g_bluetooth;                /* the Bluetooth channel: a Stream like the cables */
 #endif
 static Stream *g_owner = NULL;                     /* the channel whose line is in g_reader while it is busy */
 static unsigned long g_heard_ms = 0;               /* when the last byte of g_owner was read, ms since power-up */
@@ -116,11 +115,11 @@ static bool reader_busy()
 /* Returns whether a channel is a USB cable: Wi-Fi details travel over a cable only (D15). */
 static bool is_cable(Stream *channel)
 {
+    return channel != &g_client
 #ifdef EX3_BLUETOOTH
-    return channel != &g_bluetooth;
-#else
-    return channel != &g_client;
+           && channel != &g_bluetooth
 #endif
+        ;
 }
 
 /* Writes an `error` reply. words: plain words with no quote or backslash. Returns its length in bytes. */
@@ -162,7 +161,6 @@ static unsigned read_pair(JsonReader *r, const char *const names[], Value values
     return seen;
 }
 
-#ifndef EX3_BLUETOOTH
 /*
  * Answers `wifi` (D15): a name and a password are stored in the board's storage and joined, waiting at
  * most WIFI_WAIT_MS, because the PC that sent them over the cable waits for the reply; {} only reports.
@@ -207,7 +205,6 @@ static size_t on_wifi(JsonReader *body)
     return (size_t)snprintf(g_reply, sizeof(g_reply), WIFI_ON_FORMAT, (unsigned)ip[0], (unsigned)ip[1],
                             (unsigned)ip[2], (unsigned)ip[3], (unsigned)TCP_PORT);
 }
-#endif
 
 /*
  * Answers the whole line in g_reader and counts it: `wifi` and `board` here, everything else in the core.
@@ -226,11 +223,7 @@ static size_t answer(Stream *channel, LineEvent event)
     json_finish(&r);                                /* anything but a type and a body, and nothing after: the core's */
     if (envelope && r.error == NULL && same(values[0].text, values[0].length, "wifi"))
     {
-#ifdef EX3_BLUETOOTH
-        return error_reply(is_cable(channel) ? WORDS_NO_WIFI : WORDS_CABLE_ONLY);
-#else
         return is_cable(channel) ? on_wifi(&values[1].at) : error_reply(WORDS_CABLE_ONLY);
-#endif
     }
     if (envelope && r.error == NULL && same(values[0].text, values[0].length, "board"))
     {
@@ -242,7 +235,11 @@ static size_t answer(Stream *channel, LineEvent event)
                                 (unsigned long)ESP.getFreeHeap(),
                                 (unsigned long)uxTaskGetStackHighWaterMark(NULL), g_lines);
     }
-    return protocol_handle_line(&g_allocator, g_reader.buffer, g_reader.length, g_reply, sizeof(g_reply));
+    if (g_allocator == NULL)
+    {
+        return error_reply(WORDS_NO_MEMORY);
+    }
+    return protocol_handle_line(g_allocator, g_reader.buffer, g_reader.length, g_reply, sizeof(g_reply));
 }
 
 /*
@@ -276,6 +273,10 @@ static void serve(Stream *channel)
  */
 void setup()
 {
+    Preferences store;                              /* closed by its destructor */
+    char name[WIFI_NAME_BYTES + 1];
+    char password[WIFI_PASSWORD_BYTES + 1];
+
     Serial.setRxBufferSize(SERIAL_RX_BYTES);
     Serial.begin(SERIAL_BAUD);
     Serial.setDebugOutput(false);
@@ -284,15 +285,16 @@ void setup()
     USBSerial.begin();
 #endif
     esp_log_level_set("*", ESP_LOG_NONE);
-    alloc_init(&g_allocator);
+    /* the one allocation of the run, before Wi-Fi and Bluetooth take theirs (D78) */
+    g_allocator = (Allocator *)heap_caps_malloc(sizeof(Allocator), MALLOC_CAP_8BIT);
+    if (g_allocator != NULL)
+    {
+        alloc_init(g_allocator);
+    }
     line_reader_init(&g_reader);
 #ifdef EX3_BLUETOOTH
     g_bluetooth.begin(BT_NAME);
-#else
-    Preferences store;                              /* closed by its destructor */
-    char name[WIFI_NAME_BYTES + 1];
-    char password[WIFI_PASSWORD_BYTES + 1];
-
+#endif
     WiFi.persistent(false);
     WiFi.setSleep(false);                           /* modem sleep holds each TCP line up to a beacon interval (D9) */
     if (store.begin(STORE, true) && store.getString(WIFI_KEYS[0], name, sizeof(name)) > 0
@@ -300,7 +302,6 @@ void setup()
     {
         WiFi.begin(name, password);
     }
-#endif
 }
 
 /*
@@ -317,11 +318,7 @@ void loop()
 #endif
 #ifdef EX3_BLUETOOTH
     serve(&g_bluetooth);
-    if (reader_busy() && millis() - g_heard_ms > LINE_PAUSE_MS)
-    {
-        line_reader_init(&g_reader);
-    }
-#else
+#endif
     if (!g_server && WiFi.status() == WL_CONNECTED)
     {
         g_server.begin();
@@ -339,5 +336,4 @@ void loop()
         g_client.setNoDelay(true);
     }
     serve(&g_client);
-#endif
 }
