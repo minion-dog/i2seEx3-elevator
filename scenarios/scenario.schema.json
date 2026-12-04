@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Scenario file of the I2SE Ex3 smart elevator (plans/BUILD_SPEC.md section 9)",
+  "title": "Scenario file of the I2SE Ex3 smart elevator",
   "description": "For readers and for a test. The simulator checks the same shape with its own code (sim/scenario.py) and also what a schema cannot see: that the config and the stored list exist, that every elevator out of service is in the config, that every request has an elevator in service that stops at both floors, and that every elevator can carry one passenger. Our code is also stricter in two places a JSON Schema cannot tell apart (decision D42): a whole number written with a fraction, such as 20.0, is refused, and so is a number too large for a double, such as 1e999, which a reader turns into infinity.",
   "type": "object",
   "additionalProperties": false,

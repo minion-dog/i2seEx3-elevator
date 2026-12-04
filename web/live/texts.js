@@ -1,4 +1,4 @@
-// texts.js: every word the live page shows, in Hebrew and in English (CLAUDE.md: Hebrew only in GUI texts).
+// texts.js: every word the live page shows, in Hebrew and in English (Hebrew only in GUI texts and docs).
 // Not run on its own: web/live/app.js imports it.
 
 export const TEXTS = {

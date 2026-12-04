@@ -1,7 +1,7 @@
 # scenarios/: buildings, scenario files, request lists, the comparison set
 
 - `*.config.json`: buildings in the class contract's format (valid against `contract/elevator-contract.schema.json`). `ariel_tower.config.json` is the contract's own example, unchanged.
-- `*.scenario.json`: our own scenario files (`plans/BUILD_SPEC.md` section 9). `sim/scenario.py` reads and checks them; `scenario.schema.json` describes the same shape as JSON Schema (draft 2020-12) for readers, and `tests/test_scenario.py` holds the two together.
+- `*.scenario.json`: our own scenario files. `sim/scenario.py` reads and checks them; `scenario.schema.json` describes the same shape as JSON Schema (draft 2020-12) for readers, and `tests/test_scenario.py` holds the two together.
 - `*.requests.csv`: stored request lists in the class format (`requests.csv`).
 - `comparison_set.json`: the fixed comparison set of PLAN M2b.
 

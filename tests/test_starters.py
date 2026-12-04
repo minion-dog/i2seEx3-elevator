@@ -1,6 +1,6 @@
 """Tests for the double-click starters (.bat files) and for a file tree that survives a ZIP on Windows.
 
-The rules are in plans/BUILD_SPEC.md section 14. The .bat files cannot run on Linux, so these tests
+The rules for .bat files are checked here. The .bat files cannot run on Linux, so these tests
 read them; GitHub's Windows CI runs them for real.
 Run: python -m pytest tests/test_starters.py
 """

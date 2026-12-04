@@ -41,7 +41,7 @@ ADDED_ORDER_SOURCE = C_TESTS_DIR / "added_order.c"  # prints every added_s next 
 ADDED_LINE = re.compile(r"^ADDED (\d+) (\d+) (\S+) (\S+) (\S+)$")  # a line of added_order.c
 CONTRADICTION_SEED = 5  # the contradiction stream of check P6 (tests/test_parity.py), also summed here
 DEFINITION_HEAD = re.compile(r"^[A-Za-z_].*\)$")  # the first line of a function definition, at column 0
-BRACE_ON_SAME_LINE = re.compile(r"^\s*(typedef\s+)?(enum|struct)\b[^;]*\{")  # not Allman (CLAUDE.md)
+BRACE_ON_SAME_LINE = re.compile(r"^\s*(typedef\s+)?(enum|struct)\b[^;]*\{")  # not Allman (the pair's C style)
 
 
 # ---------------------------------------------------------------------------
@@ -171,7 +171,7 @@ def test_tc_alc_9_least_added_time_and_explain_tests_pass() -> None:
 
 def test_tc_alc_7_every_function_has_a_comment_and_braces_are_allman() -> None:
     """TC-ALC-7: in the core and the stand-in every function definition has a comment right above it,
-    and no enum or struct opens its brace on its own first line (CLAUDE.md: C style)."""
+    and no enum or struct opens its brace on its own first line (the pair's C style)."""
     problems: list[str] = []
     for pattern in C_SOURCES:
         for path in sorted(REPO_ROOT.glob(pattern)):

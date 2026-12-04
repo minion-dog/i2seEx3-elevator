@@ -20,7 +20,7 @@ On the PC:
 2. Double-click `Run Demo.bat`. It needs only Python 3.10 or newer, installs nothing, and opens the race page. Without Python it opens the recorded page.
 3. For the tests: double-click `Setup.bat` once, then `Run Tests.bat`.
 
-The board: `Flash Board.bat` writes the firmware to an ESP32 on USB. It waits for a real board; none has run it yet.
+The board: `Flash Board.bat` writes the firmware to an ESP32 on USB and checks it. On a real ESP32 (4 Dec 2026) all 262 answers equal the PC's, 9 ms each on average.
 
 On Linux: `./run_demo.sh`, `./setup.sh`, `./run_tests.sh`. The older recorded race page is `docs/demo/index.html`.
 
@@ -63,7 +63,7 @@ The recorded race page shows a different run: the demo scenario `office_morning`
 | Reads other pairs' config and request files, even outside the class contract, and says what it changed | The live page: "Your files" |
 | ESP32 settings from the browser: speed, Wi-Fi, and a check that the board answers like the page | The live page: "ESP32 board" |
 | The load rule of the comparison set was fixed before the method existed; the requests were pinned by a SHA-256 before the methods were compared | `scenarios/comparison_set.json`, TC-GEN-30 |
-| 27 planted bugs, and 10 more planted blind by a fresh agent: all caught | `tools/planted_bugs.py`, `plans/BUILD_LOG.md` |
+| 27 planted bugs, and 10 more planted blind by a fresh agent: all caught | `tools/planted_bugs.py` |
 | Runs on a PC with nothing but Python; `Setup.bat` fetches a private Python, pinned by hash, when there is none | `Setup.bat`, the `windows` workflow |
 
 ## The assignment sheet
@@ -82,7 +82,7 @@ The recorded race page shows a different run: the demo scenario `office_morning`
 | 8 | Simulation and GUI | `web/live/` (the live page), `web/app.js`, `docs/demo/index.html`, TC-ENG-1, TC-WEB-4 |
 | 9 | Testing strategy | `docs/05_TESTING.md`, the last saved test report `docs/test-reports/README.md`, TC-TOOL-31, TC-TOOL-13 |
 | 10 | Output format | `sim/recording.py`, TC-REC-1, TC-REC-2 |
-| 11 | ESP over BLE or Wi-Fi | `allocator/esp32/`, TC-BRD-11. OPEN: builds for ESP32, S3 and C3 in CI, but no real board has run it (`board-report.txt` closes it) |
+| 11 | ESP over BLE or Wi-Fi | `allocator/esp32/`, TC-BRD-11. Done: a real ESP32 answers every stored line as the PC does, over the USB cable; Wi-Fi and Bluetooth are in the firmware |
 | 12 | Conclusion | `docs/06_CONCLUSION.md`, `tools/make_conclusion.py`, TC-DOC-22, TC-DOC-23 |
 
 ## Documents
@@ -91,5 +91,7 @@ The recorded race page shows a different run: the demo scenario `office_morning`
 |---|---|
 | `docs/01_SOW.md` to `docs/05_TESTING.md` | The spec in Hebrew: scope, the problem, the design, use cases, testing |
 | `docs/06_CONCLUSION.md`, `docs/07_BY_HAND.md` | The conclusion, and the 4-floor scenario worked out by hand |
-| `docs/DECISIONS.md`, `docs/AI_USAGE.md` | Every decision with its reason; what the AI assistant did and how it was checked |
-| `plans/` | The plan, the build spec and the build diary |
+
+## How it was made
+
+Maor and Noam decided what the system does and checked it. An AI assistant (Claude, by Anthropic) wrote most of the code, the tests and the documents from those decisions; every part is checked by the tests that run on every push.

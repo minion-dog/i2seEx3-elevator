@@ -17,5 +17,5 @@ The three files in this folder are the class's shared format for Ex3. They are *
 - Do not edit these files, not even a space or a line end. `.gitattributes` keeps git from converting them.
 - A test compares each file with its hash above (plan, M0).
 - The class may still change the contract: the teacher had notes on it. Before each milestone, look at the source repo. If it moved, tell Maor first; then replace the files and the hashes in one commit (plan, D4).
-- Something missing in the contract is not fixed here. It goes to Maor as a proposal for the class (`reference/CONTRACT_GAPS.md`).
+- Something missing in the contract is not fixed here. It goes to Maor as a proposal for the class.
 - Their repo has no licence file. The contract was written to be shared by the whole class, and it is used here as the class standard, with credit.

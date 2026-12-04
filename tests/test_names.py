@@ -37,7 +37,6 @@ METHODS_C = "allocator/core/methods.c"
 ALLOC_H = "allocator/core/alloc.h"
 MODEL_H = "allocator/core/model.h"
 LIMITS_H = "allocator/core/alloc_limits.h"
-BUILD_SPEC = "plans/BUILD_SPEC.md"
 C_HEADERS_DIR = "allocator/core"  # every header here is searched for a constant that only Python names
 GUARD_FUNCTION = "max_play_events"  # the event guard of BUILD_SPEC 4.3: 8 * trips + 64
 C_DEFINITION = re.compile(
@@ -45,7 +44,7 @@ C_DEFINITION = re.compile(
 )  # a definition's first line, column 0
 C_DEFINE = re.compile(r"^#define\s+(\w+)\s+(\S+)")  # a named constant of a C header
 C_ENUM_VALUE = re.compile(r"^\s+(ALLOC_\w+)\s*=\s*(\(?-?[0-9]+\)?),?")  # a numbered enum value of a header
-SPEC_QUEUE = re.compile(r"MAX_QUEUE_REPORT = (\d+)")  # where BUILD_SPEC section 6 gives the number
+AGREED_QUEUE = 32  # waiting passengers one state report lists at most (the build spec's section 6)
 LIMITS_C_ONLY = (  # limits that are about the C object's memory: the twin has no memory budget to keep
     "LIMIT_TRIP_BYTES",
     "LIMIT_ALLOCATOR_BYTES",
@@ -157,7 +156,7 @@ METHODS_PAIR = NamePair(
 def repo_files() -> dict[str, Path]:
     """Returns every file these checks read: its repo-relative name -> its path in this repo."""
     names = [MOTION_PY, MACHINE_PY, ENGINE_PY, TWIN_MODEL_PY, TWIN_METHODS_PY, TWIN_STATE_PY, MACHINE_C]
-    names += [MACHINE_H, MODEL_C, METHODS_C, ALLOC_H, MODEL_H, LIMITS_H, BUILD_SPEC]
+    names += [MACHINE_H, MODEL_C, METHODS_C, ALLOC_H, MODEL_H, LIMITS_H]
     found = {name: REPO_ROOT / name for name in names}
     for header in sorted((REPO_ROOT / C_HEADERS_DIR).glob("*.h")):
         found[header.relative_to(REPO_ROOT).as_posix()] = header
@@ -350,17 +349,16 @@ def limit_differences(files: dict[str, Path]) -> list[str]:
 
 
 def queue_differences(files: dict[str, Path]) -> list[str]:
-    """Returns a difference of MAX_QUEUE_REPORT: the engine against BUILD_SPEC section 6, and against
-    any C header that names it. files: repo-relative name -> the file to read.
+    """Returns a difference of MAX_QUEUE_REPORT: the engine against its agreed value, and against any C
+    header that names it. files: repo-relative name -> the file to read.
 
-    The C side reads only the head of a report's queue and whether it is empty (BUILD_SPEC 6), so no C
-    file needs this number today; a header that adds it must agree.
+    The C side reads only the head of a report's queue and whether it is empty, so no C file needs this
+    number today; a header that adds it must agree.
     """
     found: list[str] = []
     engine = python_constants(files[ENGINE_PY]).get("MAX_QUEUE_REPORT")
-    written = SPEC_QUEUE.search(files[BUILD_SPEC].read_text(encoding="utf-8"))
-    if written is None or engine != int(written.group(1)):
-        found.append(f"{ENGINE_PY}: MAX_QUEUE_REPORT is {engine!r}; {BUILD_SPEC} section 6 says otherwise")
+    if engine != AGREED_QUEUE:
+        found.append(f"{ENGINE_PY}: MAX_QUEUE_REPORT is {engine!r}; the agreed value is {AGREED_QUEUE}")
     for name in sorted(files):
         if name.startswith(C_HEADERS_DIR + "/") and name.endswith(".h"):
             number = c_numbers(files[name]).get("MAX_QUEUE_REPORT")
@@ -433,7 +431,7 @@ def test_tc_x_43_the_rule_constants_and_the_event_guard_are_equal() -> None:
     """TC-X-43: EPS, BRAKE_SLACK, TIE_BAND_S, the event guard (8 * trips + 64, as a formula too), the
     passenger weight, the core version, the status numbers, the open-trips error code and the id length
     are equal on both sides;
-    MAX_QUEUE_REPORT is the number of BUILD_SPEC section 6."""
+    MAX_QUEUE_REPORT is the agreed number."""
     files = repo_files()
     assert constant_differences(files) == []
     assert queue_differences(files) == []

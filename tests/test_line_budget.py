@@ -55,7 +55,7 @@ def test_tc_tool_12_c_comment_blocks_and_comment_lines_are_not_code() -> None:
 
 
 def test_tc_tool_13_every_folder_is_within_its_budget() -> None:
-    """TC-TOOL-13: no folder holds more code lines than plans/BUILD_SPEC.md section 15 allows.
+    """TC-TOOL-13: no folder holds more code lines than its budget in tools/line_budget.py allows.
 
     Every folder is counted before the one assert, so that the message names all the folders over budget.
     """

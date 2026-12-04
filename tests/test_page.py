@@ -18,7 +18,7 @@ Four kinds of checks:
   state words do not flicker; a scrubbed moment shows the same stamps whatever came before; "Why this
   elevator?", the comparison and the tour show what the data says; the tour's caption is a clear bar at
   the bottom (the video); both languages read right; nothing overlaps or is cut. The two stills of
-  docs/looks/ are made the same way.
+  the screenshots in docs/images/ are made the same way.
 - The command line: `page [--publish]` and the page at the end of `demo`, with EX3_OUT in a test folder.
 
 The stored recordings in tests/vectors/recordings/: web_tower6 and web_small4 come from the engine with the

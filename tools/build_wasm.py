@@ -23,7 +23,7 @@ CORE = REPO_ROOT / "allocator" / "core"  # the portable C allocator
 WASM_DIR = REPO_ROOT / "allocator" / "wasm"  # the shim and the entry for the browser
 OUT = REPO_ROOT / "web" / "live" / "allocator.wasm"  # what the live page loads
 CORE_FILES = ("json_reader.c", "line_reader.c", "machine.c", "methods.c", "model.c", "protocol.c")
-FLAGS = (  # CLAUDE.md's C flags, for a freestanding wasm32 build
+FLAGS = (  # the pair's C flags, for a freestanding wasm32 build
     "--target=wasm32", "-std=c99", "-O2", "-nostdlib", "-ffreestanding", "-fno-builtin",
     "-ffp-contract=off", "-Wall", "-Wextra", "-Wpedantic", "-Werror", '-DALLOC_BUILD_NAME="browser"',
 )

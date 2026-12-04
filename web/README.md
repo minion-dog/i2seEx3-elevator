@@ -1,6 +1,6 @@
 # web/: the race page
 
-The page replays two recorded runs of the same requests side by side: Nearest elevator (the simple method) against Least added time (our method). It only draws what the recordings say; the one rule of the world it holds is the motion formula of `plans/BUILD_SPEC.md` section 3, in the same order of operations as `sim/motion.py`. Look A of `docs/looks/` ("the section drawing"); built in milestone M3 (PLAN D14, D29).
+The page replays two recorded runs of the same requests side by side: Nearest elevator (the simple method) against Least added time (our method). It only draws what the recordings say; the one rule of the world it holds is the motion formula, in the same order of operations as `sim/motion.py`. Look A of `docs/looks/` ("the section drawing"); built in milestone M3 (PLAN D14, D29).
 
 | File | What it is |
 |---|---|

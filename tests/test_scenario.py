@@ -63,7 +63,7 @@ SET_SEEDS = (1, 2, 3, 4, 5)  # the seeds of the comparison set
 # The SHA-256 of the 40 lists of the comparison set, one line per request in expansion order:
 # "name,request_id,time with 2 decimals,src,dst\n". PLAN M2b: the set is committed before Least added time
 # exists and is not tuned afterwards, so any change to sim/generator.py or comparison_set.json that moves
-# one request must fail here. Change this value only with a row in docs/DECISIONS.md.
+# one request must fail here. Change this value only on purpose, with its reason here.
 # Changed with D50 amended on 2 Dec 2026 (the lobby is the main entry floor: LOBBY_SHARE of the entry trips
 # of morning_up and afternoon_down), before Least added time existed; the lunch and mixed lists did not move.
 SET_SHA256 = "bf1112fed6197d6a413d3934adce171696fff05f2f586532af45c5d9df2e2fe2"
