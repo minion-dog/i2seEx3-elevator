@@ -89,6 +89,8 @@ ESPRESSIF_VID = 0x303A  # the chip's own USB port (ESP32-S3, ESP32-C3), any prod
 # (vendor id, product id) of the USB chips of common boards: CP210x, CH340, CH9102, FTDI FT232R
 KNOWN_USB_CHIPS = ((0x10C4, 0xEA60), (0x1A86, 0x7523), (0x1A86, 0x55D4), (0x0403, 0x6001))
 FAMILIES = {"ESP32": "esp32", "ESP32-S3": "esp32s3", "ESP32-C3": "esp32c3"}  # chip name -> image family
+BLUETOOTH_IMAGE = "esp32bt"  # the classic ESP32 with Bluetooth instead of Wi-Fi (D77)
+IMAGES = (*FAMILIES.values(), BLUETOOTH_IMAGE)  # every image CI publishes
 CHIP_LINE = re.compile(r"(?:Detecting chip type\.\.\.|Connected to)[ \t]*(ESP[0-9A-Z-]+)")  # the tool's words
 WRITE_BAUDS = (460800, 115200)  # bits per second: fast first, then once more slowly for weak cables
 CHIP_TIMEOUT_S = 60.0  # reading the chip takes a few seconds
@@ -99,7 +101,7 @@ IMAGE_NAME = re.compile(r"[A-Za-z0-9_.-]+\.bin")  # a plain file name from the l
 HTTP_NOT_FOUND = 404  # the site's answer for a file it does not have: nothing was published yet
 IPV4 = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")  # the board's address as the firmware writes it
 
-BOARD_BAUD = 115200  # bits per second of the firmware's serial port
+BOARD_BAUD = 921600  # bits per second of the firmware's serial port (D77)
 OPEN_TRIES = 3  # the port can be gone for a moment while the board restarts after writing
 OPEN_PAUSE_S = 1.0  # seconds between two tries to open the port
 READ_TIMEOUT_S = 0.5  # one read of the serial port waits at most this long
@@ -434,12 +436,12 @@ def fetch_image(family: str, base_url: str, folder: Path) -> Path:
 def write_manifest(folder: Path) -> Path:
     """Writes manifest.json for the merged images of every family in a folder, and returns its path.
 
-    folder: where CI put ex3-esp32.bin, ex3-esp32s3.bin and ex3-esp32c3.bin. Run by CI's publishing
-    step, so that the list is written by the same file that reads it. Raises OSError when an image is
-    missing: CI then fails instead of publishing a list without that family.
+    folder: where CI put ex3-esp32.bin, ex3-esp32s3.bin, ex3-esp32c3.bin and ex3-esp32bt.bin. Run by CI's
+    publishing step, so that the list is written by the same file that reads it. Raises OSError when an
+    image is missing: CI then fails instead of publishing a list without that family.
     """
     images: dict[str, dict[str, Any]] = {}
-    for family in FAMILIES.values():
+    for family in IMAGES:
         data = (folder / f"ex3-{family}.bin").read_bytes()
         digest = hashlib.sha256(data).hexdigest()
         images[family] = {"file": f"ex3-{family}.bin", "bytes": len(data), "sha256": digest}
@@ -896,6 +898,11 @@ def _get_image(args: argparse.Namespace, world: World, screen: Screen, family: s
         if not Path(args.image).is_file():
             raise FlashError(EXIT_DOWNLOAD, [f"The file {args.image} was not found."])
         return Path(args.image)
+    if args.bluetooth:
+        if family != FAMILIES["ESP32"]:
+            raise FlashError(EXIT_NO_IMAGE, ["Bluetooth needs a classic ESP32: this chip has none (D77)."])
+        screen.say("Downloading the ready program with Bluetooth instead of Wi-Fi ...")
+        return fetch_image(BLUETOOTH_IMAGE, _firmware_url(world), world.root / "build" / "firmware")
     screen.say("Downloading the ready program for this chip ...")
     return fetch_image(family, _firmware_url(world), world.root / "build" / "firmware")
 
@@ -984,6 +991,7 @@ def _parse_arguments(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--image", help="write this local image as it is, instead of downloading one")
     parser.add_argument("--dry-run", action="store_true", help="say what would be done; touch no port")
     parser.add_argument("--check-only", action="store_true", help="write nothing; only check the answers")
+    parser.add_argument("--bluetooth", action="store_true", help="write the image with Bluetooth, not Wi-Fi")
     parser.add_argument("--write-manifest", metavar="FOLDER", help="CI: list the merged images of FOLDER")
     return parser.parse_args(argv)
 

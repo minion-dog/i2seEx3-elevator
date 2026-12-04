@@ -607,10 +607,10 @@ def test_tc_brd_61_a_dry_run_reads_the_list_of_ready_programs(tmp_path: Path) ->
 
 
 def test_tc_brd_62_the_list_ci_writes_is_the_list_the_tool_reads(tmp_path: Path) -> None:
-    """TC-BRD-62: --write-manifest (CI's publishing step) lists the three images; each is then fetched."""
+    """TC-BRD-62: --write-manifest (CI's publishing step) lists the four images; each is then fetched."""
     site = tmp_path / "site"
     site.mkdir()
-    families = ("esp32", "esp32s3", "esp32c3")
+    families = ("esp32", "esp32s3", "esp32c3", "esp32bt")
     for number, family in enumerate(families):
         (site / f"ex3-{family}.bin").write_bytes(IMAGE + bytes([number]))
     assert flash_board.main(["--write-manifest", str(site)]) == flash_board.EXIT_OK
@@ -726,7 +726,7 @@ def test_tc_brd_47_the_start_up_text_is_skipped() -> None:
     board = answering_board()
     record = flash_board.check_board("COM5", board.open, lambda seconds: None)
     assert record == flash_board.BoardRecord(chip="ESP32-S3", free_heap=201234, core=1, build="esp32")
-    assert board.opened == [("COM5", 115200)]
+    assert board.opened == [("COM5", flash_board.BOARD_BAUD)]
     assert [json.loads(line)["type"] for line in board.written] == ["board", "info"]
     assert all(line.endswith(b"\n") for line in board.written)
     assert board.closed == 1

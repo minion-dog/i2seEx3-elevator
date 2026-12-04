@@ -388,7 +388,7 @@ function openBoard()
     state.board = state.board ?? new Board();
     const b = state.board;
     const bauds = [9600, 57600, 115200, 230400, 460800, 921600];
-    const baud = Number(readSaved("baud", DEFAULT_BAUD));
+    const baud = Number(readSaved("boardBaud", DEFAULT_BAUD));   // a new key: the old one may hold 115200 (D77)
     dlg.innerHTML = `
       <h2>📟 ${T.boardTitle}</h2>
       <p>${T.boardText}</p>
@@ -450,7 +450,7 @@ function openBoard()
         else
         {
             const v = Number($("bBaud").value);
-            save("baud", v);
+            save("boardBaud", v);
             await b.connect(v);
         }
         showState();

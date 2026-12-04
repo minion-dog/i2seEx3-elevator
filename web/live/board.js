@@ -12,7 +12,8 @@
 // CONSTANTS
 // ---------------------------------------------------------------------------
 
-export const DEFAULT_BAUD = 115200;          // the firmware's USB serial speed (allocator/esp32/src/main.cpp)
+export const DEFAULT_BAUD = 921600;          // the firmware's USB serial speed (allocator/esp32/src/main.cpp, D77)
+const SERIAL_PORT_PROFILE = "00001101-0000-1000-8000-00805f9b34fb";   // Bluetooth's serial port service (D77)
 export const BOARD_TCP_PORT = 3333;          // the firmware's Wi-Fi server port (decision D9)
 const REPLY_WAIT_MS = 5000;                  // the longest wait for one reply (PLAN I1: 5 s)
 const WIFI_WAIT_MS = 20000;                  // joining a network takes up to 15 s on the board
@@ -47,7 +48,8 @@ export class Board
     /** Asks the person to pick the board's port, and opens it. baud: bits per second. */
     async connect(baud)
     {
-        this.port = await navigator.serial.requestPort();
+        // the Bluetooth service lets a paired board show up in the list next to the cables
+        this.port = await navigator.serial.requestPort({ allowedBluetoothServiceClassIds: [SERIAL_PORT_PROFILE] });
         await this.port.open({ baudRate: baud });
         this.writer = this.port.writable.getWriter();
         this.reader = this.port.readable.getReader();
