@@ -20,7 +20,8 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 
 STATIC_RAM_BUDGET_BYTES = 118_000  # a classic ESP32 links at most about 124,580 bytes of static data
-FLASH_BUDGET_BYTES = 2_900_000  # the classic ESP32's app partition holds 3,145,728 bytes (huge_app, D77)
+FLASH_SHARE = 0.92  # the program may fill this share of its app partition (1.2 MB of the default 1.31 MB)
+DEFAULT_APP_BYTES = 1_310_720  # the default app partition; the Bluetooth image has 3,145,728 (huge_app, D77)
 SIZE_LINE = re.compile(r"^(RAM|Flash):\s.*\(used (\d+) bytes from (\d+) bytes\)", re.M)
 
 
@@ -35,10 +36,16 @@ class Sizes:
 
     static_ram_bytes: data that exists for the whole run (the allocator object, the line buffers).
     flash_bytes: the size of the program image.
+    app_bytes: the size of the app partition the image must fit.
     """
 
     static_ram_bytes: int
     flash_bytes: int
+    app_bytes: int = DEFAULT_APP_BYTES
+
+    def flash_budget(self) -> int:
+        """Returns the largest program size that passes, in bytes."""
+        return int(self.app_bytes * FLASH_SHARE)
 
 
 def read_sizes(log_text: str) -> Sizes | None:
@@ -47,11 +54,14 @@ def read_sizes(log_text: str) -> Sizes | None:
     log_text: everything the build printed. The last RAM line and the last Flash line count.
     """
     found: dict[str, int] = {}
+    room = DEFAULT_APP_BYTES
     for match in SIZE_LINE.finditer(log_text):
         found[match.group(1)] = int(match.group(2))
+        if match.group(1) == "Flash":
+            room = int(match.group(3))
     if "RAM" not in found or "Flash" not in found:
         return None
-    return Sizes(static_ram_bytes=found["RAM"], flash_bytes=found["Flash"])
+    return Sizes(static_ram_bytes=found["RAM"], flash_bytes=found["Flash"], app_bytes=room)
 
 
 def judge(sizes: Sizes) -> list[str]:
@@ -64,8 +74,9 @@ def judge(sizes: Sizes) -> list[str]:
         problems.append(
             f"static memory is {sizes.static_ram_bytes} bytes, over the budget of {STATIC_RAM_BUDGET_BYTES}"
         )
-    if sizes.flash_bytes > FLASH_BUDGET_BYTES:
-        problems.append(f"the program is {sizes.flash_bytes} bytes, over the budget of {FLASH_BUDGET_BYTES}")
+    if sizes.flash_bytes > sizes.flash_budget():
+        budget = sizes.flash_budget()
+        problems.append(f"the program is {sizes.flash_bytes} bytes, over the budget of {budget}")
     return problems
 
 
@@ -83,7 +94,7 @@ def main(arguments: list[str]) -> int:
         print("The build log holds no size lines: the build did not finish.")
         return 1
     print(f"static memory: {sizes.static_ram_bytes} of {STATIC_RAM_BUDGET_BYTES} bytes")
-    print(f"program size:  {sizes.flash_bytes} of {FLASH_BUDGET_BYTES} bytes")
+    print(f"program size:  {sizes.flash_bytes} of {sizes.flash_budget()} bytes")
     problems = judge(sizes)
     for problem in problems:
         print("OVER BUDGET:", problem)

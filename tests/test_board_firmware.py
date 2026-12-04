@@ -840,11 +840,12 @@ def test_tc_brd_28_the_wrapper_keeps_its_memory_static_and_shared(host: HostBuil
 
 
 def test_tc_brd_29_platformio_builds_the_core_for_three_chip_families() -> None:
-    """TC-BRD-29: platformio.ini has one environment per chip family (ESP32, ESP32-S3, ESP32-C3), builds the
-    core's C files next to the wrapper with the core's headers, and keeps the PC's number flag (D17)."""
+    """TC-BRD-29: platformio.ini has one environment per chip family (ESP32, ESP32-S3, ESP32-C3) and the
+    classic ESP32's Bluetooth image (D77), builds the core's C files next to the wrapper with the core's
+    headers, and keeps the PC's number flag (D17)."""
     text = PLATFORMIO_INI.read_text(encoding="utf-8")
     environments = re.findall(r"^\[env:(\w+)\]", text, flags=re.M)
-    assert environments == ["esp32", "esp32s3", "esp32c3"]
+    assert environments == ["esp32", "esp32bt", "esp32s3", "esp32c3"]
     assert "+<../../core/*.c>" in text
     assert "-I../core" in text
     assert "-ffp-contract=off" in text

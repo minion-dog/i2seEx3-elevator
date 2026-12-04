@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        chip: [esp32, esp32s3, esp32c3]
+        chip: [esp32, esp32s3, esp32c3, esp32bt]  # esp32bt: the classic ESP32 with Bluetooth (D77)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -44,14 +44,15 @@ jobs:
         run: |
           set -e
           python -m pip install --only-binary :all: --no-binary esptool -r requirements-board.txt
-          chip=${{ matrix.chip }}
+          image=${{ matrix.chip }}
+          chip=${image%bt}
           boot=0x0
           if [ "$chip" = esp32 ]; then boot=0x1000; fi
-          b=allocator/esp32/.pio/build/$chip
+          b=allocator/esp32/.pio/build/$image
           app0=$HOME/.platformio/packages/framework-arduinoespressif32/tools/partitions/boot_app0.bin
           ls -l $b/bootloader.bin $b/partitions.bin $b/firmware.bin "$app0"
           mkdir -p image
-          python -m esptool --chip $chip merge-bin -o image/ex3-$chip.bin --flash-mode dio --flash-size 4MB \
+          python -m esptool --chip $chip merge-bin -o image/ex3-$image.bin --flash-mode dio --flash-size 4MB \
             $boot $b/bootloader.bin 0x8000 $b/partitions.bin 0xe000 "$app0" 0x10000 $b/firmware.bin
           ls -l image
       - name: Keep the image of ${{ matrix.chip }}
