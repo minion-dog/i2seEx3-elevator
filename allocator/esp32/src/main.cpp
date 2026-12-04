@@ -296,7 +296,9 @@ void setup()
     g_bluetooth.begin(BT_NAME);
 #endif
     WiFi.persistent(false);
+#ifndef EX3_BLUETOOTH
     WiFi.setSleep(false);                           /* modem sleep holds each TCP line up to a beacon interval (D9) */
+#endif                                              /* with Bluetooth on, the radio must share: modem sleep stays (D82) */
     if (store.begin(STORE, true) && store.getString(WIFI_KEYS[0], name, sizeof(name)) > 0
         && store.getString(WIFI_KEYS[1], password, sizeof(password)) > 0)
     {
