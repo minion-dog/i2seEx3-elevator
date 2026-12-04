@@ -411,7 +411,16 @@ function openBoard()
       <div id="bOut" class="link" style="white-space:pre-wrap;min-height:44px"></div>
       <div class="buttons"><button type="button" class="primary" id="bClose">${T.close}</button></div>`;
     const out = (text) => { $("bOut").textContent = text; };
-    const need = () => { if (!b.connected()) { throw new Error(T.notConnected); } };
+    // not connected yet: the click that asked for it opens the cable first, instead of an error (D80)
+    const need = async () =>
+    {
+        if (!b.connected())
+        {
+            out(T.pickPort);
+            await b.connect(Number($("bBaud").value));
+            showState();
+        }
+    };
     const showState = () =>
     {
         $("bConnect").textContent = b.connected() ? T.disconnect : T.connect;
@@ -466,7 +475,7 @@ function openBoard()
     }));
     $("bWifi").addEventListener("click", guard(async () =>
     {
-        need();
+        await need();
         const name = $("bName").value.trim();
         save("wifiName", name);
         out("...");
@@ -476,13 +485,13 @@ function openBoard()
     }));
     $("bInfo").addEventListener("click", guard(async () =>
     {
-        need();
+        await need();
         const r = await b.info();
         out(`chip ${r.chip} · free heap ${r.free_heap} B · min free stack ${r.min_free_stack} B · lines ${r.lines}`);
     }));
     $("bCheck").addEventListener("click", guard(async () =>
     {
-        need();
+        await need();
         const c = state.current;
         state.spare.log = [];
         const w = new World(c.config, c.requests, state.spare, { weightKg: c.weightKg, outOfService: c.outOfService, method: state.method, explain: true });
