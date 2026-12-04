@@ -6,7 +6,7 @@
 // lights up as people arrive there and goes dark as they leave.
 // Not run on its own: web/live/app.js makes one Scene per run and calls draw(world) every frame.
 
-import { MOVING, OPENING, OPEN, CLOSING } from "./sim.js";
+import { IDLE, MOVING, OPENING, OPEN, CLOSING } from "./sim.js";
 import { ShabbatLift } from "./shabbat.js";
 import { fireOf } from "./fire.js";
 import { builderRole, crewRole, shabbatRole, roleOf, justMissed, walkSpeed, drawPerson, animatePerson, showPatience, makePatience } from "./people.js";
@@ -946,7 +946,9 @@ export class Scene
             const out = world.outOfService.has(m.model.id) && !rescue;
             c.broken.setAttribute("visibility", out ? "visible" : "hidden");
             c.siren.setAttribute("visibility", rescue ? "visible" : "hidden");
-            this.drawFire(c, m, fireOf(world, m.model.id), t);
+            // a mechanic works on an elevator broken by hand until it is brought back, once it stood still (D80)
+            const repair = out && this.effects && m.phase === IDLE && m.riders.length === 0 ? "fixing" : null;
+            this.drawFire(c, m, fireOf(world, m.model.id) ?? repair, t);
             if (rescue)
             {
                 c.lamp.setAttribute("fill", Math.floor(performance.now() / 250) % 2 ? "#ff4d5e" : "#3f8cff");
