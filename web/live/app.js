@@ -580,7 +580,18 @@ function askService(id)
             state.world.setService(id, out);
             if (out)
             {
-                state.world.fires?.delete(id);   // brought back by hand: the fire crew and the mechanic leave (D80)
+                const f = state.world.fires?.get(id);   // brought back by hand: the crew walks back down (D80, D84)
+                if (f)
+                {
+                    state.world.fires.delete(id);
+                    if (f.burnAt !== undefined)
+                    {
+                        f.doneAt = state.world.timeS;
+                        f.fixAt = f.fixAt ?? f.doneAt;
+                        state.world.fireTrails = state.world.fireTrails ?? new Map();
+                        state.world.fireTrails.set(id, f);
+                    }
+                }
             }
         }
         catch (error)

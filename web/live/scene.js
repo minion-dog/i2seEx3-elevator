@@ -8,7 +8,7 @@
 
 import { IDLE, MOVING, OPENING, OPEN, CLOSING } from "./sim.js";
 import { shabbatOf } from "./shabbat.js";
-import { fireOf } from "./fire.js";
+import { fireRecord, walkS, TRUCK_S, DOOR_S, FLIGHT_S, HALL_S, LEAVE_EXTRA_S } from "./fire.js";
 import { builderRole, crewRole, shabbatRole, roleOf, justMissed, walkSpeed, drawPerson, animatePerson, showPatience, makePatience } from "./people.js";
 
 // ---------------------------------------------------------------------------
@@ -136,6 +136,7 @@ export class Scene
         this.animateStreet(t);
         this.moveStairWalkers(t);
         this.moveShabbat(world, t);
+        this.moveTruck(world, t);
     }
 
     /** Notes a passenger event for the lights. kind: PICKUP or DROPOFF. trip: the passenger. */
@@ -624,29 +625,164 @@ export class Scene
     }
 
     /**
-     * Shows a cabin's fire and the crew beside it (D71). c: the cabin drawing. m: its machine.
-     * stage: the fire's stage or null. t: seconds of the run.
+     * Shows a cabin's fire, and the crew who come for it (D71, D84): the firefighters come up the
+     * emergency stairs from the truck, put it out, and walk back down; then a mechanic does the same.
+     * An elevator broken by hand (D80) gets the mechanic only, from the street, until it is brought back.
+     * c: the cabin drawing. m: its machine. world: the run. out: it is broken by hand. t: seconds of the run.
      */
-    drawFire(c, m, stage, t)
+    drawCrew(c, m, world, out, t)
     {
-        const burning = stage === "burning" || stage === "rescue";
+        const r = fireRecord(world, m.model.id);
+        const burning = r !== null && (r.phase === "burning" || r.phase === "rescue") && !r.doneAt;
         c.fire.setAttribute("visibility", burning ? "visible" : "hidden");
-        c.fire.setAttribute("opacity", stage === "rescue" ? "0.45" : "1");
-        const crewOn = stage === "rescue" || stage === "fixing";
-        c.crew.setAttribute("visibility", crewOn ? "visible" : "hidden");
-        if (!crewOn)
+        c.fire.setAttribute("opacity", r?.phase === "rescue" ? "0.45" : "1");
+        let fighter = null;
+        let mechanic = null;
+        if (r && r.burnAt !== undefined)
         {
-            // a child that says "visible" shows through a hidden parent in SVG, so each one is hidden too
-            c.fighter.setAttribute("visibility", "hidden");
-            c.mechanic.setAttribute("visibility", "hidden");
+            const end = r.doneAt ?? Infinity;
+            fighter = this.crewAt(r.floor, r.burnAt + TRUCK_S, r.fixAt ?? (r.doneAt ?? Infinity), t);
+            mechanic = r.fixAt !== undefined ? this.crewAt(r.floor, r.fixAt, end, t) : null;
+            if (r.doneAt !== undefined && t > r.doneAt + walkS(r.flights) + LEAVE_EXTRA_S + TRUCK_S)
+            {
+                world.fireTrails?.delete(m.model.id);        // the crew is gone and the truck has left
+            }
+        }
+        else if (!r)
+        {
+            // a breakdown by hand: the mechanic walks in once the elevator stands still, and out when it is back
+            const still = out && m.phase === "idle" && m.riders.length === 0;
+            if (still && c.repairIn === undefined)
+            {
+                c.repairIn = t;
+                c.repairFloor = m.floor;
+                c.repairOut = undefined;
+            }
+            if (!out && c.repairIn !== undefined && c.repairOut === undefined)
+            {
+                c.repairOut = t;
+            }
+            if (c.repairIn !== undefined)
+            {
+                mechanic = this.crewAt(c.repairFloor, c.repairIn, c.repairOut ?? Infinity, t);
+                if (mechanic === null && c.repairOut !== undefined)
+                {
+                    c.repairIn = undefined;
+                }
+            }
+        }
+        this.placeCrew(c.fighter, c.fParts, fighter);
+        this.placeCrew(c.mechanic, c.mParts, mechanic);
+        c.crew.setAttribute("visibility", fighter || mechanic ? "visible" : "hidden");
+        c.spray.setAttribute("visibility", fighter?.working && r?.phase === "rescue" ? "visible" : "hidden");
+        if (fighter?.working)
+        {
+            const reach = (c.x + SHAFT_W / 2 - fighter.x) / 1.15;      // from the hall to the burning cabin
+            c.spray.setAttribute("d", `M8 -16 Q${reach / 2} ${-16 - reach * 0.15} ${reach} -12`);
+        }
+    }
+
+    /**
+     * Returns where a crew member is at time t, or null when not seen: walking from the street up the
+     * emergency stairs to the elevator's floor from tIn, working there, and walking back from tOut.
+     * floor: the elevator's floor. tIn, tOut: seconds of the run (tOut may be Infinity).
+     */
+    crewAt(floor, tIn, tOut, t)
+    {
+        const flights = floor - this.minFloor;
+        const w = walkS(flights);
+        const reached = Math.min(w, tOut - tIn);              // called back before arriving: turns round where it is
+        if (t < tIn || t > tOut + reached)
+        {
+            return null;
+        }
+        const path = this.crewPath(floor);
+        if (t >= tIn + w && t <= tOut)
+        {
+            const last = path[path.length - 1];
+            return { x: last.x, y: last.y, facing: 1, moving: false, working: true };
+        }
+        const back = t > tOut;
+        const e = back ? reached - (t - tOut) : t - tIn;      // seconds along the path from the street
+        let left = e;
+        for (let k = 1; k < path.length; k++)
+        {
+            const a = path[k - 1];
+            const b = path[k];
+            if (left <= b.s || k === path.length - 1)
+            {
+                const u = Math.min(1, Math.max(0, left / b.s));
+                const toRight = (b.x > a.x) !== back;
+                return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, facing: toRight ? 1 : -1, moving: true, working: false };
+            }
+            left -= b.s;
+        }
+        return null;
+    }
+
+    /** Returns the crew's way from the truck to an elevator's floor: points {x, y, s} (s: seconds to reach it). */
+    crewPath(floor)
+    {
+        const x0 = this.bx - STAIR_W - 2;
+        const target = { x: this.coreX - 18, y: this.floorY(floor) - 6 };
+        const path = [{ x: this.truckX() + 6, y: this.base - 2, s: 0 }];
+        const flights = floor - this.minFloor;
+        path.push({ x: this.flights[0].xa, y: this.flights[0].ya, s: DOOR_S });
+        for (let k = 0; k < flights; k++)
+        {
+            path.push({ x: this.flights[k].xb, y: this.flights[k].yb, s: FLIGHT_S });
+        }
+        path.push({ x: x0 + STAIR_W, y: this.floorY(floor) - 2, s: HALL_S / 3 });
+        path.push({ x: target.x, y: target.y, s: (HALL_S * 2) / 3 });
+        return path;
+    }
+
+    /** Shows one crew member where crewAt put it, or hides it. g: its group. parts: its drawing. at: crewAt's answer. */
+    placeCrew(g, parts, at)
+    {
+        g.setAttribute("visibility", at ? "visible" : "hidden");
+        if (!at)
+        {
             return;
         }
-        c.fighter.setAttribute("visibility", stage === "rescue" ? "visible" : "hidden");
-        c.mechanic.setAttribute("visibility", stage === "fixing" ? "visible" : "hidden");
-        c.crew.setAttribute("transform", `translate(${this.coreX - 18},${this.floorY(m.floor) - 6}) scale(1.15)`);  // in the hall, by the shafts
-        const reach = (c.x + SHAFT_W / 2 - this.coreX + 18) / 1.15;      // from the hall to the burning cabin
-        c.spray.setAttribute("d", `M8 -16 Q${reach / 2} ${-16 - reach * 0.15} ${reach} -12`);
-        animatePerson(stage === "rescue" ? c.fParts : c.mParts, performance.now() / 1000, false, false, 1);
+        g.setAttribute("transform", `translate(${at.x.toFixed(1)},${at.y.toFixed(1)}) scale(${1.15 * at.facing},1.15)`);
+        animatePerson(parts, performance.now() / 1000, at.moving, false, at.facing);
+    }
+
+    /** Returns where the fire truck parks: on the street in front of the building, near the stairs. */
+    truckX()
+    {
+        return this.bx + 14;
+    }
+
+    /** Drives the fire truck in when a fire calls it, parks it by the stairs, and drives it away (D84). */
+    moveTruck(world, t)
+    {
+        const parked = this.truckX();
+        let x = null;
+        for (const m of world.machines)
+        {
+            const r = fireRecord(world, m.model.id);
+            if (!r || r.burnAt === undefined)
+            {
+                continue;
+            }
+            const back = r.doneAt === undefined ? Infinity : r.doneAt + walkS(r.flights) + LEAVE_EXTRA_S;
+            if (t < r.burnAt || t > back + TRUCK_S)
+            {
+                continue;
+            }
+            const arrive = Math.min(1, (t - r.burnAt) / TRUCK_S);
+            const leave = t > back ? (t - back) / TRUCK_S : 0;
+            x = -80 + (parked + 80) * arrive - (parked + 80) * leave;
+            break;
+        }
+        this.truck.setAttribute("visibility", x === null ? "hidden" : "visible");
+        if (x !== null)
+        {
+            this.truck.setAttribute("transform", `translate(${x.toFixed(1)},${this.base + 26})`);
+            this.truckLamp.setAttribute("fill", Math.floor(performance.now() / 250) % 2 ? "#ff4d5e" : "#3f8cff");
+        }
     }
 
     /** Moves the people on the stairs: each climbs or walks down one flight after another, by the run's clock. t: s. */
@@ -784,6 +920,22 @@ export class Scene
             this.el("circle", { cx: lx, cy: y - 49, r: 3, fill: "#ffe3a8" });
             this.el("ellipse", { cx: lx, cy: y - 2, rx: 26, ry: 5, fill: "#ffe3a8", opacity: 0.12 });
         }
+        // the fire truck (D84): hidden until a fire calls it; it drives up to the stairs and back
+        this.truck = this.group(this.layerStill, { visibility: "hidden" });
+        this.el("rect", { x: 0, y: -26, width: 62, height: 20, rx: 3, fill: "#c62828" }, this.truck);
+        this.el("rect", { x: 44, y: -34, width: 18, height: 14, rx: 2, fill: "#d84343" }, this.truck);
+        this.el("rect", { x: 47, y: -31, width: 12, height: 7, rx: 1, fill: "#9fd3ff" }, this.truck);
+        this.el("line", { x1: 4, y1: -30, x2: 42, y2: -30, stroke: "#e0e0e0", "stroke-width": 2 }, this.truck);
+        for (let k = 0; k < 6; k++)
+        {
+            this.el("line", { x1: 7 + k * 7, y1: -33, x2: 7 + k * 7, y2: -27, stroke: "#e0e0e0", "stroke-width": 1 }, this.truck);
+        }
+        this.el("rect", { x: 2, y: -15, width: 40, height: 3, fill: "#f4f4f4" }, this.truck);
+        for (const wx of [12, 50])
+        {
+            this.el("circle", { cx: wx, cy: -5, r: 5, fill: "#1a1a1a" }, this.truck);
+        }
+        this.truckLamp = this.el("rect", { x: 49, y: -38, width: 8, height: 4, rx: 1, fill: "#ff4d5e" }, this.truck);
         this.cars = [];
         for (let i = 0; i < 4; i++)
         {
@@ -935,9 +1087,7 @@ export class Scene
             const out = world.outOfService.has(m.model.id) && !rescue && !sh;   // Shabbat mode is not a breakdown
             c.broken.setAttribute("visibility", out ? "visible" : "hidden");
             c.siren.setAttribute("visibility", rescue ? "visible" : "hidden");
-            // a mechanic works on an elevator broken by hand until it is brought back, once it stood still (D80)
-            const repair = out && this.effects && m.phase === IDLE && m.riders.length === 0 ? "fixing" : null;
-            this.drawFire(c, m, fireOf(world, m.model.id) ?? repair, t);
+            this.drawCrew(c, m, world, out && this.effects, t);
             if (rescue)
             {
                 c.lamp.setAttribute("fill", Math.floor(performance.now() / 250) % 2 ? "#ff4d5e" : "#3f8cff");
