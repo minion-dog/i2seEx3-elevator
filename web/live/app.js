@@ -247,7 +247,7 @@ function onWorldEvent(kind, data)
     }
     else if (kind === "left")
     {
-        addFeed(data.trip.elevatorId, "feedLeft", [data.trip.firstId]);
+        addFeed(data.trip.elevatorId, data.why === "broken" ? "feedMoved" : "feedLeft", [data.trip.firstId, data.trip.elevatorId]);
         if (state.picked && state.picked.firstId === data.trip.firstId)
         {
             state.picked = data.again;
@@ -474,7 +474,15 @@ function askService(id)
         }
         catch (error)
         {
-            showToast(error.message === "at least one elevator must stay in service" ? T.lastOne : error.message);
+            const only = /^only:(-?\d+):(-?\d+)$/.exec(error.message);
+            if (only)
+            {
+                showToast(T.onlyOne(id, only[1], only[2]));
+            }
+            else
+            {
+                showToast(error.message === "at least one elevator must stay in service" ? T.lastOne : error.message);
+            }
         }
     });
     showPop();
