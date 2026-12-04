@@ -16,6 +16,7 @@ import { Board, canUseSerial, DEFAULT_BAUD, BOARD_TCP_PORT, UNPLUGGED } from "./
 import { Music, STYLES } from "./music.js";
 import { startEmergency, endEmergency } from "./emergency.js";
 import { startFire, updateFires } from "./fire.js";
+import { startShabbat, stopShabbat, updateShabbat } from "./shabbat.js";
 
 // ---------------------------------------------------------------------------
 // CONSTANTS
@@ -133,7 +134,6 @@ function startRun()
         onElevator: askService,
         onSos: askEmergency,
         effects: () => state.effects,
-        onShabbat: () => showToast(t().shabbatInfo),
         aspect: stageAspect(),
     });
     state.timelineBins = binRequests(c.requests);
@@ -191,6 +191,7 @@ function frame(now)
         {
             w.advanceTo(w.timeS + real * state.speed);
             updateFires(w);
+            updateShabbat(w);
         }
         catch (error)
         {
@@ -281,6 +282,10 @@ function onWorldEvent(kind, data)
     {
         const icon = { pending: "🔥", burning: "🔥", rescue: "🚒", fixing: "🔧", done: "✅" }[data.phase];
         addFeed(icon, "feedFire", [data.id, data.phase], true);
+    }
+    else if (kind === "shabbat")
+    {
+        addFeed("🕯", "feedShabbat", [data.id, data.phase], true);
     }
 }
 
@@ -521,10 +526,40 @@ function askService(id)
     const pop = $("pop");
     const out = state.world.outOfService.has(id);
     const burning = state.world.fires?.has(id) === true;
+    const shabbat = state.world.shabbat?.get(id);
     const fireBtn = !out && state.effects ? `<button class="act" type="button" data-fire>🔥 ${T.fireBtn}</button>` : "";
-    pop.innerHTML = burning
-        ? `<h4>${T.elevatorTitle(id)}</h4><p>${T.fireBusy}</p><button class="act" type="button" data-x>${T.cancel}</button>`
-        : `<h4>${T.elevatorTitle(id)}</h4><button class="act primary" type="button" data-go>${out ? T.bringBack : T.takeOut}</button>${fireBtn}<button class="act" type="button" data-x>${T.cancel}</button>`;
+    const shabbatBtn = !out && state.effects ? `<button class="act" type="button" data-shabbat>🕯 ${T.shabbatOn}</button>` : "";
+    if (burning)
+    {
+        pop.innerHTML = `<h4>${T.elevatorTitle(id)}</h4><p>${T.fireBusy}</p><button class="act" type="button" data-x>${T.cancel}</button>`;
+    }
+    else if (shabbat)
+    {
+        const words = shabbat.phase === "ending" ? `<p>${T.shabbatEnding}</p>` : `<button class="act primary" type="button" data-noshabbat>${T.shabbatOff}</button>`;
+        pop.innerHTML = `<h4>${T.elevatorTitle(id)} · 🕯</h4><p>${T.shabbatInfo}</p>${words}<button class="act" type="button" data-x>${T.cancel}</button>`;
+    }
+    else
+    {
+        pop.innerHTML = `<h4>${T.elevatorTitle(id)}</h4><button class="act primary" type="button" data-go>${out ? T.bringBack : T.takeOut}</button>${fireBtn}${shabbatBtn}<button class="act" type="button" data-x>${T.cancel}</button>`;
+    }
+    pop.querySelector("[data-noshabbat]")?.addEventListener("click", () =>
+    {
+        hidePop();
+        stopShabbat(state.world, id);
+    });
+    pop.querySelector("[data-shabbat]")?.addEventListener("click", () =>
+    {
+        hidePop();
+        try
+        {
+            startShabbat(state.world, id);
+        }
+        catch (error)
+        {
+            const only = /^only:(-?\d+):(-?\d+)$/.exec(error.message);
+            showToast(only ? T.onlyOne(id, only[1], only[2]) : (error.message === "at least one elevator must stay in service" ? T.lastOne : error.message));
+        }
+    });
     pop.querySelector("[data-fire]")?.addEventListener("click", () =>
     {
         hidePop();

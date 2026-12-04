@@ -1,10 +1,11 @@
-// shabbat.js: the Shabbat elevator of the hotel buildings (decision D70). A picture, not a method.
+// shabbat.js: Shabbat mode, a setting of one elevator (decisions D70, D83). A picture, not a method.
 //
-// A Shabbat elevator needs no button: it goes up and down all day and stops at every floor on the way,
-// so a guest who keeps Shabbat only has to step in and out. It stands outside the building, is not one of
-// the config's elevators, and the allocator, the methods and output.csv never see it or its guests.
-// Everything here is a function of the run's clock, so ×1, ×10 and ×100 all show the same day.
-// Not run on its own: web/live/scene.js imports it.
+// An elevator in Shabbat mode needs no button: it goes up and down and stops at every floor on the way,
+// so a guest who keeps Shabbat only has to step in and out. While it is on, the elevator is out of the
+// allocator's service (D80): the methods and output.csv never see it or its guests. It starts once the
+// elevator stands empty, from the floor where it stands, and it ends when the elevator comes back to that
+// floor with its doors open, so the run's elevator never jumps. Its motion is a function of the run's
+// clock, so ×1, ×10 and ×100 all show the same day. Not run on its own: app.js and scene.js import it.
 
 // ---------------------------------------------------------------------------
 // CONSTANTS
@@ -16,9 +17,104 @@ const GUEST_GAP_S = 18.0;     // a new guest appears about this often, seconds o
 const GUESTS_PER_DAY = 400;   // guests planned ahead; more than a run ever shows
 const LEAVE_S = 3.0;          // how long a guest is seen walking away after stepping out, seconds
 
+const LEG_S = DWELL_S + MOVE_S;  // one stop and the ride to the next, seconds
+
 // ---------------------------------------------------------------------------
 // PUBLIC
 // ---------------------------------------------------------------------------
+
+/**
+ * Puts an elevator in Shabbat mode: out of service now, its round once it stands empty (D83).
+ * world: the run. id: the elevator. Throws like a breakdown (D80) when it must stay in service.
+ */
+export function startShabbat(world, id)
+{
+    world.shabbat = world.shabbat ?? new Map();
+    if (world.shabbat.has(id))
+    {
+        return;
+    }
+    if (!world.outOfService.has(id))
+    {
+        world.setService(id, false);
+    }
+    const m = world.machines.find((x) => x.model.id === id);
+    let seed = 0;
+    for (const ch of id)
+    {
+        seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
+    }
+    world.shabbat.set(id, { phase: "pending", lift: new ShabbatLift([...m.model.floorSet], seed), offset: 0, home: m.floor });
+    world.onEvent("shabbat", { id, phase: "pending", time: world.timeS });
+}
+
+/** Asks an elevator to leave Shabbat mode: it does once it is back at its floor with the doors open. */
+export function stopShabbat(world, id)
+{
+    const s = world.shabbat?.get(id);
+    if (!s)
+    {
+        return;
+    }
+    if (s.phase === "pending")
+    {
+        world.shabbat.delete(id);
+        world.setService(id, true);
+        world.onEvent("shabbat", { id, phase: "off", time: world.timeS });
+        return;
+    }
+    s.phase = "ending";
+    world.onEvent("shabbat", { id, phase: "ending", time: world.timeS });
+}
+
+/** Moves every Shabbat elevator to its next stage when its time has come. Call it once per frame. */
+export function updateShabbat(world)
+{
+    for (const [id, s] of world.shabbat ?? [])
+    {
+        const m = world.machines.find((x) => x.model.id === id);
+        if (s.phase === "pending" && m.phase === "idle" && m.riders.length + m.waiting.length === 0)
+        {
+            // the round starts at the floor where it stands, going up (or down from the top floor)
+            s.home = m.floor;
+            let k = 0;
+            while (s.lift.stopFloor(k) !== m.floor && k < s.lift.stopsPerCycle)
+            {
+                k++;
+            }
+            s.offset = world.timeS - k * LEG_S - 1.0;     // one second in: the doors are already opening
+            s.startU = world.timeS - s.offset;
+            s.phase = "on";
+            world.onEvent("shabbat", { id, phase: "on", time: world.timeS });
+        }
+        else if (s.phase === "ending")
+        {
+            const pos = s.lift.at(world.timeS - s.offset);
+            if (pos.doors >= 0.99 && pos.floor === s.home)
+            {
+                world.shabbat.delete(id);
+                world.setService(id, true);
+                world.onEvent("shabbat", { id, phase: "off", time: world.timeS });
+            }
+        }
+    }
+}
+
+/**
+ * Returns what to draw for an elevator in Shabbat mode at time t, or null: its position
+ * ({floor, doors, dir}), its guests ([{guest, state}]) and its stage. world: the run. id: the elevator.
+ */
+export function shabbatOf(world, id, t)
+{
+    const s = world.shabbat?.get(id);
+    if (!s || s.phase === "pending")
+    {
+        return s ? { phase: s.phase, pos: null, guests: [] } : null;
+    }
+    const u = t - s.offset;
+    const guests = s.lift.guestsAt(u).filter((x) => x.guest.appear >= s.startU);
+    return { phase: s.phase, pos: s.lift.at(u), guests };
+}
 
 /** The Shabbat elevator: where it is at any second, and who waits for it, rides it and leaves it. */
 export class ShabbatLift

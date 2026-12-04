@@ -7,7 +7,7 @@
 // Not run on its own: web/live/app.js makes one Scene per run and calls draw(world) every frame.
 
 import { IDLE, MOVING, OPENING, OPEN, CLOSING } from "./sim.js";
-import { ShabbatLift } from "./shabbat.js";
+import { shabbatOf } from "./shabbat.js";
 import { fireOf } from "./fire.js";
 import { builderRole, crewRole, shabbatRole, roleOf, justMissed, walkSpeed, drawPerson, animatePerson, showPatience, makePatience } from "./people.js";
 
@@ -29,7 +29,6 @@ const DEPTH_X = 26;             // the building's depth drawn to the right, draw
 const DEPTH_Y = 13;             // and upward
 const PERSON_W = 18;             // the space one waiting person takes in a line, drawing units
 const WALK_S = 2.5;             // how long an arrived passenger is seen walking into the room, seconds
-const SHABBAT_W = 34;           // the hotel's Shabbat elevator shaft, outside the right wall, drawing units (D70)
 const STAIR_W = 40;             // the emergency staircase on the building's left side, drawing units (D68)
 const STAIR_WALKERS = 3;        // people seen on the stairs at once; only a picture, never in the run (D68)
 const STAIR_FLOOR_S = 9;        // how long a walker takes for one flight of stairs, seconds of the run
@@ -136,7 +135,7 @@ export class Scene
         this.drawLights(t);
         this.animateStreet(t);
         this.moveStairWalkers(t);
-        this.moveShabbat(t);
+        this.moveShabbat(world, t);
     }
 
     /** Notes a passenger event for the lights. kind: PICKUP or DROPOFF. trip: the passenger. */
@@ -543,100 +542,77 @@ export class Scene
     }
 
     /**
-     * Draws the Shabbat elevator of a hotel (D70): a glass shaft outside the right wall with a sign and two
-     * candles. It is not one of the config's elevators: the run, the methods and output.csv never see it.
+     * Draws the Shabbat sign of every elevator (D83): two candles and the word, above its shaft, shown
+     * while that elevator is in Shabbat mode. Its guests are drawn as they come (moveShabbat).
      */
     drawShabbat()
     {
-        this.shabbat = null;
-        if (this.theme !== "hotel" || !this.effects)
-        {
-            return;
-        }
-        let seed = 0;
-        for (const ch of this.config.name ?? "hotel")
-        {
-            seed = (seed * 31 + ch.charCodeAt(0)) >>> 0;
-        }
-        this.shabbat = new ShabbatLift(this.config.floors, seed);
-        const x = this.bx + this.buildW + DEPTH_X + 22;        // past the building's side wall, room for a guest
-        const topY = this.floorY(this.maxFloor) - FH;
-        const g = this.group(this.layerCabins, { cursor: "pointer" });
-        g.addEventListener("click", () => this.handlers.onShabbat?.());
-        this.el("rect", { x, y: topY, width: SHABBAT_W, height: this.base - topY, fill: "rgba(120,200,255,.06)", stroke: "rgba(150,205,255,.35)" }, g);
-        this.el("rect", { x: x - 14, y: topY - 34, width: SHABBAT_W + 28, height: 26, rx: 5, fill: "#1b2340", stroke: "#e9c46a", "stroke-width": 1.5 }, g);
-        for (const cx of [x - 7, x + SHABBAT_W + 7])
-        {
-            this.el("rect", { x: cx - 1.8, y: topY - 26, width: 3.6, height: 12, fill: "#f4efe2" }, g);
-            this.el("ellipse", { cx, cy: topY - 29, rx: 2, ry: 3.2, fill: "#ffcf5a" }, g);
-        }
-        const t = this.el("text", { x: x + SHABBAT_W / 2, y: topY - 16, "text-anchor": "middle", "font-size": 13, "font-weight": 800, fill: "#e9c46a" }, g);
-        t.textContent = "שבת";
-        for (const f of this.config.floors)
-        {
-            const ly = this.floorY(f) - 5;                              // a small landing from the building to the doors
-            this.el("rect", { x: x - 24, y: ly, width: 24, height: 3, fill: "#3a4560" }, g);
-            this.el("line", { x1: x - 24, y1: ly - 9, x2: x, y2: ly - 9, stroke: "#5b6a8a", "stroke-width": 0.8 }, g);
-        }
-        const cab = this.group(g);
-        this.el("rect", { x: 0, y: 0, width: SHABBAT_W - 6, height: FH - 10, rx: 3, fill: "rgba(255,214,150,.22)", stroke: "#e9c46a" }, cab);
-        const inside = this.group(cab);
-        const doorL = this.el("rect", { x: 2, y: 2, width: (SHABBAT_W - 10) / 2, height: FH - 14, fill: "url(#steel)" }, cab);
-        const doorR = this.el("rect", { x: (SHABBAT_W - 6) / 2, y: 2, width: (SHABBAT_W - 10) / 2, height: FH - 14, fill: "url(#steel)" }, cab);
-        this.shabbatCab = { x: x + 3, cab, inside, doorL, doorR, shown: -1 };
+        this.shabbatSigns = [];
         this.shabbatGuests = new Map();       // guest id -> its drawing
+        const topY = this.floorY(this.maxFloor) - FH;
+        for (let i = 0; i < this.cabins.length; i++)
+        {
+            const x = this.shaftX(i);
+            const g = this.group(this.layerTop, { visibility: "hidden" });
+            this.el("rect", { x: x - 22, y: topY - 50, width: 44, height: 22, rx: 5, fill: "#1b2340", stroke: "#e9c46a", "stroke-width": 1.5 }, g);
+            for (const cx of [x - 16, x + 16])
+            {
+                this.el("rect", { x: cx - 1.6, y: topY - 44, width: 3.2, height: 10, fill: "#f4efe2" }, g);
+                this.el("ellipse", { cx, cy: topY - 46.5, rx: 1.8, ry: 2.8, fill: "#ffcf5a" }, g);
+            }
+            const word = this.el("text", { x, y: topY - 34, "text-anchor": "middle", "font-size": 11, "font-weight": 800, fill: "#e9c46a" }, g);
+            word.textContent = "שבת";
+            this.shabbatSigns.push(g);
+        }
     }
 
-    /** Moves the Shabbat elevator and its guests to time t (seconds of the run). */
-    moveShabbat(t)
+    /** Moves the guests of every elevator in Shabbat mode to time t (D83). world: the run. t: seconds. */
+    moveShabbat(world, t)
     {
-        if (!this.shabbat)
-        {
-            return;
-        }
-        const c = this.shabbatCab;
-        const pos = this.shabbat.at(t);
-        const cabTop = this.floorY(pos.floor) - FH + 6;
-        c.cab.setAttribute("transform", `translate(${c.x},${cabTop})`);
-        const half = (SHABBAT_W - 10) / 2;
-        const w = half * (1 - pos.doors);
-        c.doorL.setAttribute("width", w);
-        c.doorR.setAttribute("x", SHABBAT_W - 8 - w);
-        c.doorR.setAttribute("width", w);
         const seen = new Set();
-        let riding = 0;
-        for (const { guest, state } of this.shabbat.guestsAt(t))
+        world.machines.forEach((m, i) =>
         {
-            seen.add(guest.id);
-            let d = this.shabbatGuests.get(guest.id);
-            if (!d)
+            const sh = shabbatOf(world, m.model.id, t);
+            this.shabbatSigns[i].setAttribute("visibility", sh ? "visible" : "hidden");
+            if (!sh || !sh.pos)
             {
-                const g = this.group(this.layerPeople);
-                d = { g, parts: drawPerson(g, shabbatRole(guest.id), 0.9) };
-                this.shabbatGuests.set(guest.id, d);
+                return;
             }
-            let x = c.x - 12;
-            let y = this.floorY(guest.src) - 6;
-            let facing = 1;
-            let moving = false;
-            if (state === "ride")
+            const c = this.cabins[i];
+            const cabTop = this.floorY(sh.pos.floor) - FH + 2;
+            let riding = 0;
+            for (const { guest, state } of sh.guests)
             {
-                x = c.x + 8 + (riding % 3) * 8;
-                y = cabTop + FH - 16;
-                riding++;
+                seen.add(guest.id + m.model.id);
+                let d = this.shabbatGuests.get(guest.id + m.model.id);
+                if (!d)
+                {
+                    const g = this.group(this.layerPeople);
+                    d = { g, parts: drawPerson(g, shabbatRole(guest.id), 0.9) };
+                    this.shabbatGuests.set(guest.id + m.model.id, d);
+                }
+                let x = c.x - 12;
+                let y = this.floorY(guest.src) - 6;
+                let facing = 1;
+                let moving = false;
+                if (state === "ride")
+                {
+                    x = c.x + 6 + (riding % 3) * 7;
+                    y = cabTop + FH - 10;
+                    riding++;
+                }
+                else if (state === "leave")
+                {
+                    x = c.x - 12 - 14 * Math.min(1, (t - guest.exit) / 3);
+                    y = this.floorY(guest.dst) - 6;
+                    facing = -1;
+                    moving = true;
+                }
+                d.g.setAttribute("transform", `translate(${x.toFixed(1)},${y.toFixed(1)}) scale(${facing},1)`);
+                d.g.setAttribute("opacity", state === "leave" ? Math.max(0, 1 - (t - guest.exit) / 3).toFixed(2) : "1");
+                animatePerson(d.parts, performance.now() / 1000, moving, false, facing);
             }
-            else if (state === "leave")
-            {
-                const u = Math.min(1, (t - guest.exit) / 3);
-                x = c.x - 12 - 14 * u;
-                y = this.floorY(guest.dst) - 6;
-                facing = -1;
-                moving = true;
-            }
-            d.g.setAttribute("transform", `translate(${x.toFixed(1)},${y.toFixed(1)}) scale(${facing},1)`);
-            d.g.setAttribute("opacity", state === "leave" ? Math.max(0, 1 - (t - guest.exit) / 3).toFixed(2) : "1");
-            animatePerson(d.parts, performance.now() / 1000, moving, false, facing);
-        }
+        });
         for (const [id, d] of this.shabbatGuests)
         {
             if (!seen.has(id))
@@ -922,6 +898,12 @@ export class Scene
             {
                 arrow = m.dir > 0 ? "△" : "▽";
             }
+            const sh = shabbatOf(world, m.model.id, t);
+            if (sh && sh.pos)
+            {
+                x = sh.pos.floor;                 // the Shabbat round moves the cabin (D83)
+                arrow = sh.pos.dir > 0 ? "▲" : "▼";
+            }
             const y = this.floorY(x) - FH + 2;
             c.g.setAttribute("transform", `translate(${c.x},${y})`);
             c.cable.setAttribute("y2", y - 6);
@@ -939,6 +921,10 @@ export class Scene
             {
                 open = 1 - clamp(since / Math.max(m.model.doorClose, 0.01));
             }
+            if (sh && sh.pos)
+            {
+                open = sh.pos.doors;
+            }
             const half = (SHAFT_W - 6) / 2 - 2;
             const w = Math.max(1.5, half * (1 - open * 0.94));
             c.doorL.setAttribute("width", w);
@@ -946,7 +932,7 @@ export class Scene
             c.doorR.setAttribute("width", w);
             c.tagText.textContent = `${arrow} ${m.riders.length}/${m.model.maxPersons}`;
             const rescue = m.riders.concat(m.waiting).some((p) => p.emergency === true);
-            const out = world.outOfService.has(m.model.id) && !rescue;
+            const out = world.outOfService.has(m.model.id) && !rescue && !sh;   // Shabbat mode is not a breakdown
             c.broken.setAttribute("visibility", out ? "visible" : "hidden");
             c.siren.setAttribute("visibility", rescue ? "visible" : "hidden");
             // a mechanic works on an elevator broken by hand until it is brought back, once it stood still (D80)
