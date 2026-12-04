@@ -904,7 +904,9 @@ export class World
 
     /**
      * Takes an elevator out of service or back in, now (teacher: never send a passenger to a broken one).
-     * Its passengers still finish their trips; it gets no new ones while it is out. id: the elevator.
+     * The riders inside still get out at their floors: nobody is shut in. Those still waiting for it ask
+     * again at once and go to another elevator; it gets no new ones and does not park while it is out (D80).
+     * id: the elevator.
      */
     setService(id, inService)
     {
@@ -919,10 +921,30 @@ export class World
             {
                 throw new Error("at least one elevator must stay in service");
             }
+            const machine = this.machines.find((m) => m.model.id === id);
+            const floors = [...machine.model.floorSet];
+            for (const a of floors)
+            {
+                for (const b of floors)
+                {
+                    if (a !== b && !others.some((m) => serves(m.model, a) && serves(m.model, b)))
+                    {
+                        // its passengers would have nowhere to go (contract rule 6): the page says so (D80)
+                        throw new Error(`only:${a}:${b}`);
+                    }
+                }
+            }
             this.outOfService.add(id);
         }
         this.allocator.setService(id, this.timeS, inService);
         this.onEvent("service", { id, inService, time: this.timeS });
+        if (!inService)
+        {
+            const machine = this.machines.find((m) => m.model.id === id);
+            machine.released.push(...machine.waiting);
+            machine.waiting.length = 0;
+            this.askAgain(machine, "broken");
+        }
     }
 
     /** Returns the rows of output.csv, sorted as sim/contract_io.py writes them (decision D13). */
@@ -989,30 +1011,39 @@ export class World
         if (machine.departed)
         {
             this.report(machine);
-            for (const old of machine.released)
-            {
-                const attempt = old.attempt + 1;
-                if (old.attempt > this.rows)
-                {
-                    throw new Error(`the run did not end: passenger "${old.firstId}" was left behind ${old.attempt} times`);
-                }
-                let newId = `${old.firstId}~${attempt}`;
-                while (this.takenIds.has(newId))
-                {
-                    newId = newId + "~";
-                }
-                this.takenIds.add(newId);
-                const again = new Trip(0, newId, old.firstId, old.tFirst, this.timeS, old.src, old.dst, attempt, old.draw);
-                again.live = old.live;
-                this.retries.push(again);
-                this.onEvent("left", { trip: old, again });
-            }
-            machine.released.length = 0;
-            if (this.method === PARKING_METHOD && machine.phase === IDLE)
+            this.askAgain(machine, "full");
+            if (this.method === PARKING_METHOD && machine.phase === IDLE && !this.outOfService.has(machine.model.id))
             {
                 this.park(machine);
             }
         }
+    }
+
+    /**
+     * Makes a new request for every passenger an elevator let go: left behind because it was full, or
+     * waiting for it when it broke (D80). machine: the elevator. why: "full" or "broken", for the page.
+     */
+    askAgain(machine, why)
+    {
+        for (const old of machine.released)
+        {
+            const attempt = old.attempt + 1;
+            if (old.attempt > this.rows)
+            {
+                throw new Error(`the run did not end: passenger "${old.firstId}" was left behind ${old.attempt} times`);
+            }
+            let newId = `${old.firstId}~${attempt}`;
+            while (this.takenIds.has(newId))
+            {
+                newId = newId + "~";
+            }
+            this.takenIds.add(newId);
+            const again = new Trip(0, newId, old.firstId, old.tFirst, this.timeS, old.src, old.dst, attempt, old.draw);
+            again.live = old.live;
+            this.retries.push(again);
+            this.onEvent("left", { trip: old, again, why });
+        }
+        machine.released.length = 0;
     }
 
     /** Asks the allocator where an elevator that just went idle should wait, and sends it there (D61). */
