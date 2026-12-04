@@ -1,1 +1,1 @@
-Firmware images built by CI from commit e90d633bcd0e0574d2885f883f2fd4c7afef4efe of main.
+Firmware images built by CI from commit 837a8680194a4a6b142c69c4b81224e00f0722bd of main.

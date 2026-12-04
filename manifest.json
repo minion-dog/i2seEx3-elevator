@@ -3,17 +3,22 @@
   "esp32": {
    "bytes": 851552,
    "file": "ex3-esp32.bin",
-   "sha256": "628cdd49edcf14ec571a33d651ffdf56cc62ae7ebe1d618aa8855b9daec488a7"
+   "sha256": "4a17944e7426e47798f8ec95ead0584d35ac2ad15fef38d0507b557f351d69cf"
+  },
+  "esp32bt": {
+   "bytes": 1191360,
+   "file": "ex3-esp32bt.bin",
+   "sha256": "e157a83e0d1712315fa80fcc40e985e3d20ddf5353ec74767cf0aa6062378800"
   },
   "esp32c3": {
    "bytes": 867360,
    "file": "ex3-esp32c3.bin",
-   "sha256": "17b2b31e095c245d1264f5791585c69f357744413abf347650c525d3489aa571"
+   "sha256": "c923007e46326b068ff3431716180fa3c6b2a794ae12f2f4623ba29907bdd22b"
   },
   "esp32s3": {
    "bytes": 814240,
    "file": "ex3-esp32s3.bin",
-   "sha256": "88f8aa15d4ba2215a8825d93df70349f973b805ccdfef486d9de27a87f0c8036"
+   "sha256": "f6c839d399367270a14152e29bfd1b2950d0463f2b32f4acd5828257de17cd65"
   }
  }
 }
