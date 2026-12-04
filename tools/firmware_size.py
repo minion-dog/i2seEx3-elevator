@@ -20,7 +20,7 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 
 STATIC_RAM_BUDGET_BYTES = 118_000  # a classic ESP32 links at most about 124,580 bytes of static data
-FLASH_BUDGET_BYTES = 1_200_000  # the default app partition holds 1,310,720 bytes
+FLASH_BUDGET_BYTES = 2_900_000  # the classic ESP32's app partition holds 3,145,728 bytes (huge_app, D77)
 SIZE_LINE = re.compile(r"^(RAM|Flash):\s.*\(used (\d+) bytes from (\d+) bytes\)", re.M)
 
 

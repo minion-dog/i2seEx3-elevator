@@ -1,19 +1,20 @@
 # allocator/esp32/: the board's firmware
 
-The firmware puts the allocator's C core (`allocator/core/`) on an ESP32. It is a thin wrapper, `src/main.cpp` (at most 200 code lines), that moves bytes between the board's channels and the core. The rules live in the core; the board answers exactly as the PC stand-in (`allocator/host/standin.c`) does (decisions D9, D15, D28).
+The firmware puts the allocator's C core (`allocator/core/`) on an ESP32. It is a thin wrapper, `src/main.cpp` (at most 240 code lines), that moves bytes between the board's channels and the core. The rules live in the core; the board answers exactly as the PC stand-in (`allocator/host/standin.c`) does (decisions D9, D15, D28).
 
 ## The channels
 
 | Channel | How | When |
 |---|---|---|
-| USB serial port | 115,200 baud, the cable to the PC through the board's USB-to-serial chip (`Serial`, UART0) | always, from power-up |
+| USB serial port | 921,600 baud (D77; 115,200 until 4 Dec 2026), the cable to the PC through the board's USB-to-serial chip (`Serial`, UART0) | always, from power-up |
 | The chip's own USB port | ESP32-S3 and ESP32-C3 only (`USBSerial`, USB-Serial-JTAG): the only port of many small boards (C3 SuperMini, XIAO), the port marked "USB" on an S3 DevKitC | always, from power-up |
+| Bluetooth | classic ESP32 only: the serial port profile (`BluetoothSerial`), named `Ex3-Elevator`. Windows pairs it and gives it a COM port, which the page and `--allocator serial:COMx` open like a cable. It cannot set Wi-Fi details (D15) | always, from power-up |
 | Wi-Fi TCP server | port 3333, one client at a time, Nagle's rule off (`setNoDelay`) and the radio's modem sleep off (`WiFi.setSleep(false)`) | once the board has joined a Wi-Fi network |
 
 - The lines are the same as the stand-in's: one JSON object per line, lock-step. Every byte goes through the core's line reader, every whole line to `protocol_handle_line()`, and exactly one reply line goes back on the channel the line came from.
 - One image per chip family answers on whichever USB port the cable is in: the S3 and C3 images are built with `ARDUINO_USB_MODE=1` and without `ARDUINO_USB_CDC_ON_BOOT` (see `platformio.ini`), so `Serial` stays the UART port and the chip's own port is `USBSerial` (arduino-esp32 2.0.x, `HWCDC.h`).
 - A line longer than 16,384 bytes gets one `error` and is skipped up to its newline (the core's line reader does this, rule V8).
-- The channel that began a line owns the one line buffer until its newline. A line its channel leaves unfinished is dropped without a reply, so it never blocks the other channels: at once when its TCP client leaves or a new client replaces it, and after 2 s with no byte from that channel otherwise (a PC that died in the middle of a line, noise when a cable is plugged in, a TCP socket left half open when Wi-Fi drops). A whole 16 KB line takes 1.4 s at 115,200 baud, and its bytes come without pause.
+- The channel that began a line owns the one line buffer until its newline. A line its channel leaves unfinished is dropped without a reply, so it never blocks the other channels: at once when its TCP client leaves or a new client replaces it, and after 2 s with no byte from that channel otherwise (a PC that died in the middle of a line, noise when a cable is plugged in, a TCP socket left half open when Wi-Fi drops). A whole 16 KB line takes 0.18 s at 921,600 baud, and its bytes come without pause.
 - Modem sleep is off because with it the radio wakes only at the access point's beacons: each lock-step line could wait up to about 100 ms, the same kind of delay as Nagle's rule (D9).
 - Nothing but reply lines is written to a USB port, because the PC reads it as protocol lines. The chip's own log lines are switched off at power-up. The boot loader's start-up text cannot be avoided; the PC side skips lines that are not JSON objects until the first valid reply.
 

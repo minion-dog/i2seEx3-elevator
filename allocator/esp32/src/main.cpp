@@ -2,8 +2,9 @@
  * main.cpp: the firmware of the board: the allocator's C core on an ESP32 (decisions D9, D15, D18, D28).
  *
  * It speaks the same lines as the PC stand-in (allocator/host/standin.c) over every channel the board has:
- * the USB serial port at 115200 baud; on an ESP32-S3 or ESP32-C3 also the chip's own USB port, the only
- * port of many small boards (built with ARDUINO_USB_MODE=1, see platformio.ini); and a TCP server on port
+ * the USB serial port at 921600 baud (D77); on an ESP32-S3 or ESP32-C3 also the chip's own USB port, the only
+ * port of many small boards (built with ARDUINO_USB_MODE=1, see platformio.ini); on a classic ESP32 also
+ * Bluetooth (the serial port profile, named BT_NAME: the PC pairs it and gets a COM port, D77); and a TCP server on port
  * 3333 once Wi-Fi is joined (one client at a time: a new client replaces the old one; Nagle's rule and the
  * radio's modem sleep off, D9). Every byte goes through the core's line reader, every whole line goes to
  * protocol_handle_line(), and exactly one reply line goes back on the channel the line came from. Two
@@ -36,17 +37,23 @@
 #include "line_reader.h"
 #include "protocol.h"
 
+/* Bluetooth's serial port profile exists only on the classic ESP32 (not on the S3 or the C3) */
+#if defined(CONFIG_BT_ENABLED) && defined(CONFIG_BLUEDROID_ENABLED) && defined(CONFIG_BT_SPP_ENABLED)
+#include <BluetoothSerial.h>
+#define EX3_BLUETOOTH 1
+#endif
+
 /* ------------------------------------------------------------------------- */
 /* CONSTANTS                                                                 */
 /* ------------------------------------------------------------------------- */
 
-static const unsigned long SERIAL_BAUD = 115200;   /* bits per second on the USB serial port */
+static const unsigned long SERIAL_BAUD = 921600;   /* bits per second on the USB serial port: 8 times 115200 (D77) */
 static const size_t SERIAL_RX_BYTES = 4096;        /* each cable's receive buffer: a burst while another is served */
 static const uint16_t TCP_PORT = 3333;             /* the Wi-Fi server's port (D9) */
 static const unsigned long WIFI_WAIT_MS = 15000;   /* a `wifi` message stops waiting for the network after this, ms */
 static const int WIFI_LEAVE_CHECKS = 100;          /* a `wifi` message checks at most this often that the board left */
 static const uint32_t WIFI_CHECK_MS = 10;          /* ms between two of those checks: 1 s in all */
-static const unsigned long LINE_PAUSE_MS = 2000;   /* a channel quiet this long in a line loses it, ms (16 KB: 1.4 s) */
+static const unsigned long LINE_PAUSE_MS = 2000;   /* a channel quiet this long in a line loses it, ms (16 KB: 0.2 s) */
 static const size_t WIFI_NAME_BYTES = 32;          /* the longest Wi-Fi name (SSID) there is */
 static const size_t WIFI_PASSWORD_BYTES = 64;      /* the longest Wi-Fi password (WPA2: 63 letters or 64 hex digits) */
 static const char STORE[] = "ex3";                 /* the namespace in the board's storage */
@@ -78,6 +85,10 @@ static LineReader g_reader;                        /* the one line buffer of eve
 static char g_reply[LIMIT_REPLY_BYTES];            /* the one reply buffer of every channel (D45) */
 static WiFiServer g_server(TCP_PORT);              /* true once it listens */
 static WiFiClient g_client;                        /* the one TCP client */
+#ifdef EX3_BLUETOOTH
+static const char BT_NAME[] = "Ex3-Elevator";      /* the name the PC sees when it looks for Bluetooth devices */
+static BluetoothSerial g_bluetooth;                /* the Bluetooth channel: a Stream like the cables */
+#endif
 static Stream *g_owner = NULL;                     /* the channel whose line is in g_reader while it is busy */
 static unsigned long g_heard_ms = 0;               /* when the last byte of g_owner was read, ms since power-up */
 static unsigned long g_lines = 0;                  /* whole lines handled, every channel */
@@ -96,6 +107,16 @@ static bool same(const char *text, size_t length, const char *word)
 static bool reader_busy()
 {
     return g_reader.skipping || (!g_reader.given && g_reader.length > 0);
+}
+
+/* Returns whether a channel is a USB cable: Wi-Fi details travel over a cable only (D15). */
+static bool is_cable(Stream *channel)
+{
+    return channel != &g_client
+#ifdef EX3_BLUETOOTH
+           && channel != &g_bluetooth
+#endif
+        ;
 }
 
 /* Writes an `error` reply. words: plain words with no quote or backslash. Returns its length in bytes. */
@@ -199,7 +220,7 @@ static size_t answer(Stream *channel, LineEvent event)
     json_finish(&r);                                /* anything but a type and a body, and nothing after: the core's */
     if (envelope && r.error == NULL && same(values[0].text, values[0].length, "wifi"))
     {
-        return channel != &g_client ? on_wifi(&values[1].at) : error_reply(WORDS_CABLE_ONLY);
+        return is_cable(channel) ? on_wifi(&values[1].at) : error_reply(WORDS_CABLE_ONLY);
     }
     if (envelope && r.error == NULL && same(values[0].text, values[0].length, "board"))
     {
@@ -259,6 +280,9 @@ void setup()
     esp_log_level_set("*", ESP_LOG_NONE);
     alloc_init(&g_allocator);
     line_reader_init(&g_reader);
+#ifdef EX3_BLUETOOTH
+    g_bluetooth.begin(BT_NAME);
+#endif
     WiFi.persistent(false);
     WiFi.setSleep(false);                           /* modem sleep holds each TCP line up to a beacon interval (D9) */
     if (store.begin(STORE, true) && store.getString(WIFI_KEYS[0], name, sizeof(name)) > 0
@@ -279,6 +303,9 @@ void loop()
     serve(&Serial);
 #if ARDUINO_USB_MODE && !ARDUINO_USB_CDC_ON_BOOT
     serve(&USBSerial);
+#endif
+#ifdef EX3_BLUETOOTH
+    serve(&g_bluetooth);
 #endif
     if (!g_server && WiFi.status() == WL_CONNECTED)
     {

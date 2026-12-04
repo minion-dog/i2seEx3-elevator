@@ -99,7 +99,7 @@ IMAGE_NAME = re.compile(r"[A-Za-z0-9_.-]+\.bin")  # a plain file name from the l
 HTTP_NOT_FOUND = 404  # the site's answer for a file it does not have: nothing was published yet
 IPV4 = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}")  # the board's address as the firmware writes it
 
-BOARD_BAUD = 115200  # bits per second of the firmware's serial port
+BOARD_BAUD = 921600  # bits per second of the firmware's serial port (D77)
 OPEN_TRIES = 3  # the port can be gone for a moment while the board restarts after writing
 OPEN_PAUSE_S = 1.0  # seconds between two tries to open the port
 READ_TIMEOUT_S = 0.5  # one read of the serial port waits at most this long

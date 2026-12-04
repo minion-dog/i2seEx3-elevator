@@ -45,7 +45,7 @@ BUDGETS: tuple[Budget, ...] = (
     Budget("web/ (the race page)", ("web",), (".js", ".css"), 1700, ("web/live",)),
     Budget("web/live/ (the live page, D60, D64, D73, D76)", ("web/live",), (".js", ".css"), 5000),
     Budget("allocator/wasm/ (D60)", ("allocator/wasm",), (".c", ".h"), 300),
-    Budget("allocator/esp32/", ("allocator/esp32",), (".c", ".h", ".cpp", ".ino"), 200),
+    Budget("allocator/esp32/ (D77)", ("allocator/esp32",), (".c", ".h", ".cpp", ".ino"), 240),
     Budget("tools/", ("tools",), (".py", ".mjs"), 3400),
 )
 

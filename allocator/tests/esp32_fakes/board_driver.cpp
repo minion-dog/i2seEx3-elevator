@@ -54,7 +54,7 @@ void loop();
 
 namespace
 {
-const unsigned long PC_BAUD = 115200;               /* the one baud rate the PC side uses (sim/link.py) */
+const unsigned long PC_BAUD = 921600;               /* the one baud rate the PC side uses (sim/link.py, D77) */
 const unsigned long JOIN_MS = 1500;                 /* a network that answers is joined this long after begin(), ms */
 const unsigned long LEAVE_REPORT_MS = 50;           /* status() still says connected this long after leaving, ms */
 const uint32_t WAIT_POLL_MS = 100;                  /* waitForConnectResult() checks this often, ms (arduino-esp32) */
@@ -360,7 +360,7 @@ size_t HardwareSerial::setRxBufferSize(size_t new_size)
     return new_size;
 }
 
-/* Opens the port. baud: bits per second; the PC side uses 115200. */
+/* Opens the port. baud: bits per second; the PC side uses 921600 (D77). */
 void HardwareSerial::begin(unsigned long baud)
 {
     if (g_serial_rx_bytes == 0)
