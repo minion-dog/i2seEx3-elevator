@@ -26,6 +26,14 @@ jobs:
           mkdir site
           cp -r web/live/. site/
           touch site/.nojekyll
+      - name: Stamp every file name with this commit, so a browser never mixes an old file with a new one
+        working-directory: site
+        run: |
+          v=${GITHUB_SHA::7}
+          sed -i -E "s#(from \"\./[A-Za-z0-9_]+\.js)\"#\1?v=$v\"#g; s#(import\(\"\./[A-Za-z0-9_]+\.js)\"#\1?v=$v\"#g" *.js
+          sed -i -E "s#src=\"app\.js\"#src=\"app.js?v=$v\"#; s#href=\"style\.css\"#href=\"style.css?v=$v\"#" index.html
+          sed -i -E "s#fetch\(\"allocator\.wasm\"\)#fetch(\"allocator.wasm?v=$v\")#; s#fetch\(\"scenarios/index\.json\"\)#fetch(\"scenarios/index.json?v=$v\")#; s#fetch\(\`scenarios/\$\{name\}\.json\`\)#fetch(\`scenarios/\$\{name\}.json?v=$v\`)#" *.js
+          grep -c "?v=$v" index.html app.js
       - name: Push the folder to gh-pages, replacing what was there
         working-directory: site
         run: |
