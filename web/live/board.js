@@ -45,11 +45,19 @@ export class Board
         this.onLost = null;   // called when the board is unplugged while open
     }
 
-    /** Asks the person to pick the board's port, and opens it. baud: bits per second. */
-    async connect(baud)
+    /**
+     * Asks the person to pick the board's port, and opens it. baud: bits per second (a Bluetooth port
+     * ignores it). bluetooth: list only boards paired over Bluetooth (D77).
+     */
+    async connect(baud, bluetooth = false)
     {
         // the Bluetooth service lets a paired board show up in the list next to the cables
-        this.port = await navigator.serial.requestPort({ allowedBluetoothServiceClassIds: [SERIAL_PORT_PROFILE] });
+        const options = { allowedBluetoothServiceClassIds: [SERIAL_PORT_PROFILE] };
+        if (bluetooth)
+        {
+            options.filters = [{ bluetoothServiceClassId: SERIAL_PORT_PROFILE }];
+        }
+        this.port = await navigator.serial.requestPort(options);
         await this.port.open({ baudRate: baud });
         this.writer = this.port.writable.getWriter();
         this.reader = this.port.readable.getReader();
