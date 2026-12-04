@@ -1,24 +1,19 @@
 {
  "images": {
   "esp32": {
-   "bytes": 851552,
+   "bytes": 1613712,
    "file": "ex3-esp32.bin",
-   "sha256": "4a17944e7426e47798f8ec95ead0584d35ac2ad15fef38d0507b557f351d69cf"
-  },
-  "esp32bt": {
-   "bytes": 1191360,
-   "file": "ex3-esp32bt.bin",
-   "sha256": "e157a83e0d1712315fa80fcc40e985e3d20ddf5353ec74767cf0aa6062378800"
+   "sha256": "368facb03f5ecfb3f13dbfefaa45225d13365bfde724c1344b9b25742d524c3f"
   },
   "esp32c3": {
-   "bytes": 867360,
+   "bytes": 867392,
    "file": "ex3-esp32c3.bin",
-   "sha256": "c923007e46326b068ff3431716180fa3c6b2a794ae12f2f4623ba29907bdd22b"
+   "sha256": "2d05e27b7b2a0616e9975a92fe36360ae4d6cc737f5b1a99fdc48391e2e99f54"
   },
   "esp32s3": {
-   "bytes": 814240,
+   "bytes": 814304,
    "file": "ex3-esp32s3.bin",
-   "sha256": "f6c839d399367270a14152e29bfd1b2950d0463f2b32f4acd5828257de17cd65"
+   "sha256": "cc00aeae96fd1515d8164d5e9de2bff87d75348b1a40c8dbf324e33fc9f4cebc"
   }
  }
 }
