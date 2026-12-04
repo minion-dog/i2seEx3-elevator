@@ -349,6 +349,7 @@ function openBoard()
       <div class="row">
         <label>${T.baud}<select id="bBaud">${bauds.map((v) => `<option ${v === baud ? "selected" : ""}>${v}</option>`).join("")}</select></label>
         <button type="button" class="file" id="bConnect">${b.connected() ? T.disconnect : T.connect}</button>
+        <button type="button" class="file" id="bBt" ${b.connected() ? "hidden" : ""}>📶 ${T.connectBt}</button>
         <span id="bState">${b.connected() ? "🟢 " + T.connected : "⚪ " + T.notConnected}</span>
       </div>
       <div class="row">
@@ -367,6 +368,7 @@ function openBoard()
     const showState = () =>
     {
         $("bConnect").textContent = b.connected() ? T.disconnect : T.connect;
+        $("bBt").hidden = b.connected();
         $("bState").textContent = b.connected() ? "🟢 " + T.connected : "⚪ " + T.notConnected;
     };
     b.onLost = () =>
@@ -390,7 +392,7 @@ function openBoard()
         }
     };
     const enabled = canUseSerial();
-    for (const id of ["bConnect", "bWifi", "bInfo", "bCheck"])
+    for (const id of ["bConnect", "bBt", "bWifi", "bInfo", "bCheck"])
     {
         $(id).disabled = !enabled;
     }
@@ -406,6 +408,13 @@ function openBoard()
             save("boardBaud", v);
             await b.connect(v);
         }
+        showState();
+    }));
+    $("bBt").addEventListener("click", guard(async () =>
+    {
+        out(T.btHow);
+        await b.connect(DEFAULT_BAUD, true);
+        out("");
         showState();
     }));
     $("bWifi").addEventListener("click", guard(async () =>
