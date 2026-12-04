@@ -43,6 +43,7 @@
 #include "Arduino.h"
 #include "Preferences.h"
 #include "WiFi.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 
 void setup();   /* the wrapper's two functions, from allocator/esp32/src/main.cpp */
@@ -114,6 +115,7 @@ std::string g_tcp_in;                               /* bytes that arrived from t
 size_t g_tcp_taken = 0;                             /* how many of them the wrapper read */
 
 std::map<std::string, std::string> g_storage;       /* the board's storage: "namespace/key" -> text */
+int g_heap_asks = 0;                                /* heap_caps_malloc() calls: the wrapper may make one (D78) */
 
 /* ------------------------------------------------------------------------- */
 /* HELPERS                                                                   */
@@ -338,6 +340,22 @@ UBaseType_t uxTaskGetStackHighWaterMark(TaskHandle_t task)
         misuse("uxTaskGetStackHighWaterMark asked about another task");
     }
     return FREE_STACK_BYTES;
+}
+
+/* Gives the one block the wrapper takes at power-up (D78), and calls any second request a misuse.
+ * size: bytes. caps: the abilities asked for; byte access is needed. Returns the block, never NULL here. */
+void *heap_caps_malloc(size_t size, uint32_t caps)
+{
+    g_heap_asks++;
+    if (g_heap_asks > 1)
+    {
+        misuse("heap_caps_malloc called more than once: only the Allocator, at power-up, may take heap");
+    }
+    if ((caps & MALLOC_CAP_8BIT) == 0)
+    {
+        misuse("heap_caps_malloc without MALLOC_CAP_8BIT: the Allocator is read a byte at a time");
+    }
+    return std::calloc(1, size);
 }
 
 /* Records the log level set for every tag. tag: "*" for all. level: the level. */

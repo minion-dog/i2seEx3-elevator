@@ -36,13 +36,13 @@ Both are read with the core's strict JSON reader (keys in any order, no key twic
 - `chip` is `ESP.getChipModel()`, and on the classic ESP32 that is the package, not the family: for example `ESP32-D0WD-V3`, `ESP32-D0WDQ6`, `ESP32-D0WD`, `ESP32-D2WD`, `ESP32-PICO-D4`, `ESP32-PICO-V3-02`, or `Unknown`. The ESP32-S3 and ESP32-C3 say `ESP32-S3` and `ESP32-C3`. So never compare `chip` with a family name for equality: the family comes from the flashing tool's chip read (`tools/flash_board.py`), and `chip` is shown as it is.
 - The core's own `info` reply still says `null` for the heap, the stack and the times: the core offers no way to pass them in, and the core is not changed for the board.
 
-## Memory (decision D18)
+## Memory (decisions D18, D78)
 
-Everything large is static; nothing comes from the heap, and the loop task's 8 KB stack holds no large array.
+Everything large is static but the `Allocator`, and the loop task's 8 KB stack holds no large array. The `Allocator` is the one block the wrapper takes from the heap: once, in `setup()`, before Wi-Fi and Bluetooth take theirs, and never given back (D78). The classic ESP32's static memory cannot hold it next to Wi-Fi and Bluetooth (it overflowed by 6,632 bytes). If the block cannot be had, every line gets an `error` reply instead of a crash.
 
 | Object | Bytes (about) | Note |
 |---|---|---|
-| `Allocator` | 51,816 | the whole allocator (budget 72 KB) |
+| `Allocator` | 51,816 | the whole allocator (budget 72 KB), from the heap at power-up (D78) |
 | one `LineReader` | 16,392 | the one line buffer, shared by every channel |
 | one reply buffer | 4,096 | `LIMIT_REPLY_BYTES`, the same size as on the PC (D45) |
 | the wrapper's own | under 100 | the TCP client object, the owner of the line and when it was last heard, the line counter |
@@ -53,7 +53,7 @@ The protocol is lock-step, so one line buffer is enough: the channel that began 
 ## Build and flash
 
 - GitHub's CI builds it (`.github/workflows/firmware.yml`): PlatformIO, the Arduino framework, one image per chip family (ESP32, ESP32-S3, ESP32-C3), and checks the memory budget. Nothing is compiled on a PC (D17).
-- All three images are built for 4 MB of flash with the default partition table (app 1,310,720 bytes), so each starts on boards with 4, 8 or 16 MB. PlatformIO's S3 board is the 8 MB DevKitC-1-N8; `platformio.ini` sets it back to 4 MB, because an image whose header says 8 MB stops at start-up on a 4 MB chip. A merged image for flashing at 0x0 keeps that header (`esptool merge-bin` with `--flash-size keep` or `4MB`).
+- All three images are built for 4 MB of flash, so each starts on boards with 4, 8 or 16 MB. The S3 and C3 use the default partition table (app 1,310,720 bytes); the classic ESP32 uses `huge_app` (one app of 3,145,728 bytes, no updates over the air), because Bluetooth makes its program larger (D77). The size check allows 92% of the app partition. PlatformIO's S3 board is the 8 MB DevKitC-1-N8; `platformio.ini` sets it back to 4 MB, because an image whose header says 8 MB stops at start-up on a 4 MB chip. A merged image for flashing at 0x0 keeps that header (`esptool merge-bin` with `--flash-size keep` or `4MB`).
 - `Flash Board.bat` writes the ready image to the board, then runs the board check: every line of the stored streams (`tests/vectors/streams/`) goes to the board over the cable, and over TCP port 3333 when Wi-Fi joined; each reply is compared with the PC stand-in's (the twin's on a PC with no compiler) by the rule of check P6 and timed on the PC. `Flash Board.bat --check-only` runs the check without writing.
 - The check writes `board-report.txt` at the repo root: the date, the chip, the image's SHA-256, the core version, per channel the lines sent, "answers equal: yes/no" with the first difference, the worst reply time (PLAN M4: under 1 s) and the mean, and whether Wi-Fi joined (never the password). Maor sends that file back; only it closes sheet item 11 (D35).
 - By hand, on a machine with PlatformIO: `pio run -d allocator/esp32 -e esp32` (or `esp32s3`, `esp32c3`).

@@ -2,11 +2,11 @@
 
 No PlatformIO and no board are needed. The wrapper is built with a C++ compiler (g++, clang++, or Zig's
 "python -m ziglang c++") together with the C core (as C99, with the flags of tools/c_build.py) and the
-fakes of allocator/tests/esp32_fakes/: Arduino.h, WiFi.h, Preferences.h, esp_log.h and board_driver.cpp,
-which feeds scripted bytes into the fake serial port, the fake USB port of the chip and the fake TCP client
-and records what the wrapper writes. The replies are compared with those of the PC stand-in
-(standin --stdio) for the same lines. Most tests use the build of an ESP32-S3 or ESP32-C3, whose chip has
-its own USB port (ARDUINO_USB_MODE=1); one builds it as for the classic ESP32, which has none.
+fakes of allocator/tests/esp32_fakes/: Arduino.h, WiFi.h, Preferences.h, esp_log.h, esp_heap_caps.h and
+board_driver.cpp, which feeds scripted bytes into the fake serial port, the fake USB port of the chip and
+the fake TCP client and records what the wrapper writes. The replies are compared with those of the PC
+stand-in (standin --stdio) for the same lines. Most tests use the build of an ESP32-S3 or ESP32-C3, whose
+chip has its own USB port (ARDUINO_USB_MODE=1); one builds it as for the classic ESP32, which has none.
 What this cannot show: the real Arduino and ESP32 libraries, the chip's timing and memory. The firmware
 CI builds the real thing for three chip families; the run on a real board stays OPEN (D35).
 
@@ -824,13 +824,18 @@ def test_tc_brd_27_nothing_but_reply_lines_reaches_the_serial_port(host: HostBui
 
 
 def test_tc_brd_28_the_wrapper_keeps_its_memory_static_and_shared(host: HostBuild) -> None:
-    """TC-BRD-28: decision D18 in the source: the Allocator, one line reader and one reply buffer of
-    LIMIT_REPLY_BYTES are static, nothing comes from the heap, and the host build checks the stack frames."""
+    """TC-BRD-28: decisions D18 and D78 in the source: one line reader and one reply buffer of
+    LIMIT_REPLY_BYTES are static, the Allocator is the one block taken from the heap, once, in setup(), and
+    nothing else comes from the heap; the host build checks the stack frames."""
     source = WRAPPER.read_text(encoding="utf-8")
     code = re.sub(r"//[^\n]*", " ", re.sub(r"/\*.*?\*/", " ", source, flags=re.DOTALL))
     code = re.sub(r'"(?:[^"\\\n]|\\.)*"', '""', code)
     assert HEAP_WORDS.findall(code) == []
-    assert len(re.findall(r"^static Allocator \w+;", code, flags=re.M)) == 1
+    assert len(re.findall(r"^static Allocator \*\w+ = NULL;", code, flags=re.M)) == 1
+    takes = re.findall(r"\bheap_caps_malloc\(sizeof\(Allocator\), MALLOC_CAP_8BIT\)", code)
+    assert len(takes) == 1 and len(re.findall(r"\bheap_caps_\w+", code)) == 1
+    setup = code[code.index("void setup()") : code.index("void loop()")]
+    assert takes[0] in setup
     assert len(re.findall(r"^static LineReader \w+;", code, flags=re.M)) == 1
     assert len(re.findall(r"\bLineReader\b", code)) == 1
     assert len(re.findall(r"^static char \w+\[LIMIT_REPLY_BYTES\];", code, flags=re.M)) == 1
@@ -840,12 +845,11 @@ def test_tc_brd_28_the_wrapper_keeps_its_memory_static_and_shared(host: HostBuil
 
 
 def test_tc_brd_29_platformio_builds_the_core_for_three_chip_families() -> None:
-    """TC-BRD-29: platformio.ini has one environment per chip family (ESP32, ESP32-S3, ESP32-C3) and the
-    classic ESP32's Bluetooth image (D77), builds the core's C files next to the wrapper with the core's
-    headers, and keeps the PC's number flag (D17)."""
+    """TC-BRD-29: platformio.ini has one environment per chip family (ESP32, ESP32-S3, ESP32-C3), builds the
+    core's C files next to the wrapper with the core's headers, and keeps the PC's number flag (D17)."""
     text = PLATFORMIO_INI.read_text(encoding="utf-8")
     environments = re.findall(r"^\[env:(\w+)\]", text, flags=re.M)
-    assert environments == ["esp32", "esp32bt", "esp32s3", "esp32c3"]
+    assert environments == ["esp32", "esp32s3", "esp32c3"]
     assert "+<../../core/*.c>" in text
     assert "-I../core" in text
     assert "-ffp-contract=off" in text
