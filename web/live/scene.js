@@ -148,7 +148,7 @@ export class Scene
         }
         else if (kind === "EXITED")
         {
-            this.addPeople(trip.dst, 1);
+            this.addPeople(trip.exitFloor ?? trip.dst, 1);
         }
     }
 
@@ -1133,7 +1133,7 @@ export class Scene
         }
         for (const p of world.trips)
         {
-            if (p.exitedS !== null && p.exitedS <= t && t < p.exitedS + WALK_S)
+            if (p.exitedS !== null && p.exitedS <= t && t < p.exitedS + WALK_S && p.exitFloor === undefined)
             {
                 visible.push({ p, index: world.machines.findIndex((m) => m.model.id === p.elevatorId), mode: "away" });
             }
@@ -1197,7 +1197,7 @@ export class Scene
             {
                 const f = clamp((t - p.exitStart) / Math.max(p.exitedS - p.exitStart, 0.01));
                 x = shaft + (this.coreX - 30 - shaft) * f;
-                y = this.floorY(p.dst) - 6;
+                y = this.floorY(p.exitFloor ?? p.dst) - 6;
                 d.bubble.setAttribute("visibility", "hidden");
             }
             else

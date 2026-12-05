@@ -2,8 +2,8 @@
 // "outside effects", not of any method.
 //
 // The page takes the elevator out of normal service at once, so the allocator sends nobody new to it.
-// The people already inside ride to their floors first (nobody stays locked in a burning elevator), and
-// the fire starts once the elevator stands empty. Then, by the run's clock: it burns while the fire truck
+// It stops at the nearest floor, everyone inside gets out there and waits for another elevator (D85),
+// and the fire starts once the elevator stands empty. Then, by the run's clock: it burns while the fire truck
 // drives up and the firefighters climb the emergency stairs (D84) -> they put it out (RESCUE_S) -> a
 // mechanic comes up the same way and fixes it (FIX_S) -> back in service, and the crew walk back down.
 // Not run on its own: web/live/app.js imports it and calls updateFires once per frame.
@@ -49,7 +49,7 @@ export function startFire(world, id)
     }
     if (!world.outOfService.has(id))
     {
-        world.setService(id, false);
+        world.setService(id, false, true);
     }
     world.fires.set(id, { phase: "pending", since: world.timeS });
     world.onEvent("fire", { id, phase: "pending", time: world.timeS });

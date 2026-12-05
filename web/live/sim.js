@@ -194,6 +194,9 @@ export class ElevatorMachine
         this.released = [];
         this.departed = false;
         this.parking = false;    // on a leg with nobody to serve at its end (decision D61)
+        this.emergency = false;  // fire or breakdown: stop at the nearest floor and let everyone out (D85)
+        this.goingOut = [];      // riders stepping out at an emergency stop, not at their own floor
+        this.ejected = [];       // riders out at an emergency stop, to ask again from that floor
     }
 
     /** Returns one passenger's seconds to get in (and out). p: the passenger. */
@@ -340,6 +343,21 @@ export class ElevatorMachine
     /** Decides what a standing elevator with closed doors does. t: now, s. Throws when no stop lies ahead. */
     decide(t)
     {
+        if (this.emergency)
+        {
+            // stuck at this floor: open again while anyone is inside, otherwise stand still (D85)
+            this.dir = 0;
+            if (this.riders.length > 0)
+            {
+                this.enter(OPENING, t);
+                this.arriveS = t;
+                this.nextTime = t + this.model.doorOpen;
+                return;
+            }
+            this.enter(IDLE, t);
+            this.nextTime = Infinity;
+            return;
+        }
         const d = this.nextDir(t);
         this.dir = d;
         if (d === 0)
@@ -376,6 +394,27 @@ export class ElevatorMachine
         this.parking = true;
         this.leg = new Leg(t, this.floor, 0.0, floor, this.model.vMax, this.model.accel);
         this.nextTime = this.leg.tEnd;
+    }
+
+    /**
+     * Stops for an emergency (fire or breakdown, D85): a moving elevator stops at the nearest floor it can
+     * still brake for, opens there and lets every rider out; they ask again from that floor. t: now, s.
+     */
+    emergencyStop(t)
+    {
+        this.emergency = true;
+        if (this.phase === MOVING)
+        {
+            const leg = this.leg;
+            const [x, v] = leg.at(t);
+            const target = this.nearestBrakeFloor(x, v, leg.dir);
+            if (target !== leg.target)
+            {
+                this.closeSegment(t);
+                this.leg = new Leg(t, x, v, target, this.model.vMax, this.model.accel);
+                this.nextTime = this.leg.tEnd;
+            }
+        }
     }
 
     /** Turns a parking leg into service the moment a passenger is assigned (D61). t: now, s. */
@@ -522,7 +561,22 @@ export class ElevatorMachine
     /** Lets the next passenger through the open doors, or starts to close them (PLAN 6.2). t: now, s. */
     nextAction(t)
     {
+        this.ejected.push(...this.goingOut);
+        this.goingOut.length = 0;
         const out = this.riders.filter((p) => p.dst === this.floor);
+        if (out.length === 0 && this.emergency && this.riders.length > 0)
+        {
+            // an emergency stop: everyone gets out here, not at their own floor (D85)
+            const p = firstInOrder(this.riders);
+            take(this.riders, p);
+            this.stop.exits += 1;
+            p.exitFloor = this.floor;
+            p.exitedS = t + this.boardingTime(p);
+            this.events.push({ kind: "EXITED", trip: p, time: p.exitedS });
+            this.goingOut.push(p);
+            this.nextTime = p.exitedS;
+            return;
+        }
         if (out.length > 0)
         {
             const p = firstInOrder(out);
@@ -612,6 +666,7 @@ export class ElevatorMachine
         twin.stop = Object.assign({}, this.stop);
         twin.segmentT0 = this.segmentT0;
         twin.parking = this.parking;
+        twin.emergency = this.emergency;
         return twin;
     }
 
@@ -904,11 +959,12 @@ export class World
 
     /**
      * Takes an elevator out of service or back in, now (teacher: never send a passenger to a broken one).
-     * The riders inside still get out at their floors: nobody is shut in. Those still waiting for it ask
-     * again at once and go to another elevator; it gets no new ones and does not park while it is out (D80).
-     * id: the elevator.
+     * Those still waiting for it ask again at once and go to another elevator; it gets no new ones and does
+     * not park while it is out (D80). For a fire or a breakdown (evacuate) it stops at the nearest floor and
+     * everyone inside gets out there and asks again from that floor (D85); the emergency button keeps its
+     * stretcher inside. id: the elevator. inService: back (true) or out. evacuate: an emergency stop.
      */
-    setService(id, inService)
+    setService(id, inService, evacuate = false)
     {
         if (inService)
         {
@@ -944,6 +1000,18 @@ export class World
             machine.released.push(...machine.waiting);
             machine.waiting.length = 0;
             this.askAgain(machine, "broken");
+            if (evacuate)
+            {
+                machine.emergencyStop(this.timeS);
+                this.collect(machine);
+                const index = this.machines.indexOf(machine);
+                this.playEvents[index] = 0;
+                this.playLimits[index] = maxPlayEvents(machine.riders.length + machine.left.length);
+            }
+        }
+        else
+        {
+            this.machines.find((m) => m.model.id === id).emergency = false;
         }
     }
 
@@ -1008,6 +1076,10 @@ export class World
         machine.onEvent(this.timeS);
         this.lastEventS = this.timeS;
         this.collect(machine);
+        if (machine.ejected.length > 0)
+        {
+            this.askAgain(machine, "evacuated", machine.ejected);
+        }
         if (machine.departed)
         {
             this.report(machine);
@@ -1021,11 +1093,12 @@ export class World
 
     /**
      * Makes a new request for every passenger an elevator let go: left behind because it was full, or
-     * waiting for it when it broke (D80). machine: the elevator. why: "full" or "broken", for the page.
+     * waiting for it when it broke (D80), or let out at an emergency stop (D85, asks from that floor).
+     * machine: the elevator. why: "full", "broken" or "evacuated", for the page. list: who asks again.
      */
-    askAgain(machine, why)
+    askAgain(machine, why, list = machine.released)
     {
-        for (const old of machine.released)
+        for (const old of list)
         {
             const attempt = old.attempt + 1;
             if (old.attempt > this.rows)
@@ -1038,12 +1111,13 @@ export class World
                 newId = newId + "~";
             }
             this.takenIds.add(newId);
-            const again = new Trip(0, newId, old.firstId, old.tFirst, this.timeS, old.src, old.dst, attempt, old.draw);
+            const src = old.exitFloor ?? old.src;
+            const again = new Trip(0, newId, old.firstId, old.tFirst, this.timeS, src, old.dst, attempt, old.draw);
             again.live = old.live;
             this.retries.push(again);
             this.onEvent("left", { trip: old, again, why });
         }
-        machine.released.length = 0;
+        list.length = 0;
     }
 
     /** Asks the allocator where an elevator that just went idle should wait, and sends it there (D61). */

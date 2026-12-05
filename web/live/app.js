@@ -264,7 +264,7 @@ function onWorldEvent(kind, data)
     }
     else if (kind === "left")
     {
-        addFeed(data.trip.elevatorId, data.why === "broken" ? "feedMoved" : "feedLeft", [data.trip.firstId, data.trip.elevatorId]);
+        addFeed(data.trip.elevatorId, { broken: "feedMoved", evacuated: "feedEvacuated" }[data.why] ?? "feedLeft", [data.trip.firstId, data.trip.elevatorId]);
         if (state.picked && state.picked.firstId === data.trip.firstId)
         {
             state.picked = data.again;
@@ -594,7 +594,7 @@ function askService(id)
         hidePop();
         try
         {
-            state.world.setService(id, out);
+            state.world.setService(id, out, !out);   // a breakdown: stop at the nearest floor, all out (D85)
             if (out)
             {
                 const f = state.world.fires?.get(id);   // brought back by hand: the crew walks back down (D80, D84)
