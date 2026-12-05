@@ -130,6 +130,7 @@ export class Scene
      */
     draw(world, t)
     {
+        this.busy = false;          // set below while someone walks or the truck drives: the run may not end yet
         this.drawCabins(world, t);
         this.drawPeople(world, t);
         this.drawLights(t);
@@ -745,6 +746,7 @@ export class Scene
         {
             return;
         }
+        this.busy = this.busy || at.moving;
         g.setAttribute("transform", `translate(${at.x.toFixed(1)},${at.y.toFixed(1)}) scale(${1.15 * at.facing},1.15)`);
         animatePerson(parts, performance.now() / 1000, at.moving, false, at.facing);
     }
@@ -774,6 +776,7 @@ export class Scene
             }
             const arrive = Math.min(1, (t - r.burnAt) / TRUCK_S);
             const leave = t > back ? (t - back) / TRUCK_S : 0;
+            this.busy = this.busy || arrive < 1 || leave > 0 || t > r.doneAt;
             x = -80 + (parked + 80) * arrive - (parked + 80) * leave;
             break;
         }
@@ -1153,6 +1156,7 @@ export class Scene
                 this.people.set(p, d);
             }
             let moving = v.mode !== "wait";
+            this.busy = this.busy || v.mode === "exit" || v.mode === "away";
             let facing = v.mode === "exit" || v.mode === "away" ? -1 : 1;
             const shaft = this.shaftX(v.index);
             let x;

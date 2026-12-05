@@ -16,7 +16,7 @@ import { Board, canUseSerial, DEFAULT_BAUD, BOARD_TCP_PORT, UNPLUGGED } from "./
 import { Music, STYLES } from "./music.js";
 import { startEmergency, endEmergency } from "./emergency.js";
 import { startFire, updateFires } from "./fire.js";
-import { startShabbat, stopShabbat, updateShabbat } from "./shabbat.js";
+import { startShabbat, stopShabbat, updateShabbat, shabbatOf } from "./shabbat.js";
 
 // ---------------------------------------------------------------------------
 // CONSTANTS
@@ -107,6 +107,7 @@ async function openScenario(name)
 function startRun()
 {
     const c = state.current;
+    state.ended = false;
     state.feed = [];
     state.picked = null;
     state.allocator.log = [];       // every line sent and received, for the run log (teacher: a simulator needs a log)
@@ -199,9 +200,10 @@ function frame(now)
             showToast(`${t().error}: ${error.message}`);
             renderControls();
         }
-        if (w.finished() && state.playing)
+        if (w.finished() && state.playing && !stillBusy(w))
         {
             state.playing = false;
+            state.ended = true;
             renderControls();
             showToast(t().done, true);
         }
@@ -213,6 +215,28 @@ function frame(now)
         drawTimeline();
     }
     requestAnimationFrame(frame);
+}
+
+/**
+ * Checks whether the run must go on after its last passenger, so it never ends in the middle of something:
+ * a fire or its crew, the truck, a mechanic or a passenger still walking, a Shabbat elevator between floors.
+ * w: the run.
+ */
+function stillBusy(w)
+{
+    if ((w.fires?.size ?? 0) > 0 || (w.fireTrails?.size ?? 0) > 0 || state.scene?.busy)
+    {
+        return true;
+    }
+    for (const id of w.shabbat?.keys() ?? [])
+    {
+        const pos = shabbatOf(w, id, w.timeS)?.pos;
+        if (pos && Math.abs(pos.floor - Math.round(pos.floor)) > 1e-6)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 /** Takes one event of the world: the lights, the feed, the "why" of the newest passenger. */
@@ -367,6 +391,7 @@ function askNewPassenger(floor)
             state.world.addRequest(floor, dst);
             if (!state.world.finished())
             {
+                state.ended = false;
                 state.playing = true;
                 renderControls();
             }
@@ -1299,7 +1324,7 @@ function wireControls()
     });
     $("play").addEventListener("click", () =>
     {
-        if (state.world.finished())
+        if (state.ended)
         {
             startRun();
             return;
