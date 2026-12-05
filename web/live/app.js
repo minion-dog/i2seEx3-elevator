@@ -519,6 +519,24 @@ function openBoard()
     dlg.showModal();
 }
 
+/**
+ * Shows why an elevator cannot leave service now, in the page's words (D80). id: the elevator.
+ * error: what the simulation threw.
+ */
+function serviceRefused(id, error)
+{
+    const T = t();
+    const only = /^only:(-?\d+):(-?\d+)$/.exec(error.message);
+    if (only)
+    {
+        showToast(T.onlyOne(id, only[1], only[2]));
+    }
+    else
+    {
+        showToast(error.message === "at least one elevator must stay in service" ? T.lastOne : error.message);
+    }
+}
+
 /** Asks whether to break an elevator or bring it back. id: the elevator. */
 function askService(id)
 {
@@ -556,8 +574,7 @@ function askService(id)
         }
         catch (error)
         {
-            const only = /^only:(-?\d+):(-?\d+)$/.exec(error.message);
-            showToast(only ? T.onlyOne(id, only[1], only[2]) : (error.message === "at least one elevator must stay in service" ? T.lastOne : error.message));
+            serviceRefused(id, error);
         }
     });
     pop.querySelector("[data-fire]")?.addEventListener("click", () =>
@@ -569,7 +586,7 @@ function askService(id)
         }
         catch (error)
         {
-            showToast(error.message === "at least one elevator must stay in service" ? T.lastOne : error.message);
+            serviceRefused(id, error);
         }
     });
     pop.querySelector("[data-go]")?.addEventListener("click", () =>
@@ -596,15 +613,7 @@ function askService(id)
         }
         catch (error)
         {
-            const only = /^only:(-?\d+):(-?\d+)$/.exec(error.message);
-            if (only)
-            {
-                showToast(T.onlyOne(id, only[1], only[2]));
-            }
-            else
-            {
-                showToast(error.message === "at least one elevator must stay in service" ? T.lastOne : error.message);
-            }
+            serviceRefused(id, error);
         }
     });
     showPop();
