@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Smart Elevator · Ex3</title>
+<meta name="description" content="A live smart-elevator simulator in the browser. The allocator is the same C code that runs on the ESP32, compiled to WebAssembly.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%235cc8ff'/%3E%3Cpath d='M10 13l6-6 6 6M10 19l6 6 6-6' stroke='%2304121f' stroke-width='3' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css?v=1c9f8d1">
+</head>
+<body>
+<div class="app" id="app">
+  <header class="top">
+    <div class="brand pill"><i>⇅</i><span data-t="brand"></span></div>
+    <label class="pick pill">
+      <small data-t="scenario"></small>
+      <select id="scenario"></select>
+    </label>
+    <button class="pill ghost" id="filesBtn" type="button"><span>📂</span><span data-t="loadFiles"></span></button>
+    <label class="pick pill" title="method">
+      <span aria-hidden="true">⇄</span>
+      <select id="method" aria-label="method"></select>
+    </label>
+    <span class="sp"></span>
+    <div class="clock pill"><b id="clock">00:00</b><small id="progress"></small></div>
+    <div class="seg pill" id="speeds" role="group">
+      <button type="button" data-speed="1">×1</button>
+      <button type="button" data-speed="10">×10</button>
+      <button type="button" data-speed="100">×100</button>
+    </div>
+    <button class="play" id="play" type="button" aria-label="play"></button>
+    <button class="pill ghost round" id="restart" type="button" aria-label="restart">↺</button>
+    <div class="menuWrap">
+      <button class="pill ghost round" id="setBtn" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="settings">⚙</button>
+      <div class="menu" id="settings" role="dialog" hidden>
+        <h3 data-t="settings"></h3>
+        <div class="mrow"><span data-t="langLabel"></span>
+          <div class="seg pill" id="lang" role="group">
+            <button type="button" data-lang="he">עב</button>
+            <button type="button" data-lang="en">EN</button>
+          </div>
+        </div>
+        <label class="mrow"><span>🎵 <span data-t="musicLabel"></span></span>
+          <span class="pick pill"><select id="music" aria-label="music"></select></span></label>
+        <button class="pill ghost mbtn" id="fxBtn" type="button" title="fire, emergency, Shabbat elevator, patience bars">✨ <span></span></button>
+        <button class="pill ghost mbtn" id="boardBtn" type="button">📟 <span data-t="boardTitle"></span></button>
+        <button class="pill ghost mbtn" id="logBtn" type="button">📜 <span data-t="runLog"></span></button>
+        <button class="pill ghost mbtn" id="downloadBtn" type="button">⬇ <span data-t="download"></span></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="stage" id="stageWrap">
+    <svg id="stage" role="img" aria-label="building"></svg>
+    <div class="hint" id="hint"></div>
+    <div class="toast" id="toast" hidden></div>
+  </main>
+
+  <aside class="side">
+    <section class="card">
+      <h3><span data-t="now"></span><span id="reqCount"></span></h3>
+      <div class="stats">
+        <div class="stat"><b id="sWaiting">0</b><span data-t="waiting"></span></div>
+        <div class="stat"><b id="sRiding">0</b><span data-t="riding"></span></div>
+        <div class="stat"><b id="sTotal">–</b><span data-t="meanTotal"></span></div>
+        <div class="stat"><b id="sWait">–</b><span data-t="meanWait"></span></div>
+      </div>
+    </section>
+    <section class="card why" id="why">
+      <h3><span data-t="why"></span><span id="whyId"></span></h3>
+      <div id="whyBody"></div>
+    </section>
+    <section class="card feed">
+      <h3><span data-t="feed"></span></h3>
+      <ul id="feed"></ul>
+    </section>
+  </aside>
+
+  <footer class="bottom">
+    <div class="legend">
+      <span><i class="lw"></i><span data-t="legendWait"></span></span>
+      <span><i class="lr"></i><span data-t="legendRide"></span></span>
+      <span><i class="ld"></i><span data-t="legendDone"></span></span>
+    </div>
+    <canvas id="timeline" height="60"></canvas>
+    <div class="actions">
+      <button class="pill ghost" id="compareBtn" type="button" data-t="compare"></button>
+      <button class="pill ghost" id="shareBtn" type="button">▦ <span data-t="share"></span></button>
+    </div>
+  </footer>
+</div>
+
+<div class="pop" id="pop" hidden></div>
+
+<dialog id="dlg"></dialog>
+
+<div class="drop" id="drop" hidden><div data-t="dropHere"></div></div>
+
+<script type="module" src="app.js?v=1c9f8d1"></script>
+</body>
+</html>

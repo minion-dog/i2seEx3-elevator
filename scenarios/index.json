@@ -1,0 +1,119 @@
+[
+ {
+  "name": "byhand_4_floors",
+  "title": {
+   "he": "ארבע קומות, חישוב ביד",
+   "en": "Four floors, worked out by hand"
+  },
+  "theme": "house",
+  "requests": 3
+ },
+ {
+  "name": "check_7_floors",
+  "title": {
+   "he": "שבע קומות, בדיקה בעין",
+   "en": "Seven floors, a check by eye"
+  },
+  "theme": "school",
+  "requests": 25
+ },
+ {
+  "name": "office_afternoon",
+  "title": {
+   "he": "מגדל משרדים, סוף יום העבודה",
+   "en": "Office tower, end of the working day"
+  },
+  "theme": "office",
+  "requests": 200
+ },
+ {
+  "name": "office_lunch",
+  "title": {
+   "he": "מגדל משרדים, הפסקת צהריים",
+   "en": "Office tower, lunch break"
+  },
+  "theme": "office",
+  "requests": 200
+ },
+ {
+  "name": "office_mixed",
+  "title": {
+   "he": "מגדל משרדים, תנועה לכל הכיוונים",
+   "en": "Office tower, traffic in every direction"
+  },
+  "theme": "office",
+  "requests": 200
+ },
+ {
+  "name": "office_morning",
+  "title": {
+   "he": "מגדל משרדים, עומס בוקר",
+   "en": "Office tower, morning rush"
+  },
+  "theme": "office",
+  "requests": 200
+ },
+ {
+  "name": "tower_outage",
+  "title": {
+   "he": "מגדל של 20 קומות, מעלית אחת מושבתת",
+   "en": "20-floor tower, one elevator out of service"
+  },
+  "theme": "office",
+  "requests": 200
+ },
+ {
+  "name": "tower_overload",
+  "title": {
+   "he": "מגדל עם מעליות קטנות, עומס כבד",
+   "en": "Tower with small elevators, heavy load"
+  },
+  "theme": "office",
+  "requests": 200
+ },
+ {
+  "name": "video_4_floors",
+  "title": {
+   "he": "ארבע קומות, לסרטון: עם המעלית הקרובה אחד נשאר בחוץ",
+   "en": "Four floors, for the video: with Nearest elevator one is left behind"
+  },
+  "theme": "house",
+  "requests": 12
+ },
+ {
+  "name": "city_hospital",
+  "title": {
+   "he": "בית חולים, יום עמוס",
+   "en": "Hospital, a busy day"
+  },
+  "theme": "hospital",
+  "requests": 160
+ },
+ {
+  "name": "seaside_hotel",
+  "title": {
+   "he": "מלון, ערב",
+   "en": "Hotel, evening"
+  },
+  "theme": "hotel",
+  "requests": 140
+ },
+ {
+  "name": "stepped_tower",
+  "title": {
+   "he": "מגדל מדורג, בוקר",
+   "en": "Stepped tower, morning"
+  },
+  "theme": "office",
+  "requests": 160
+ },
+ {
+  "name": "tower_full_day",
+  "title": {
+   "he": "מגדל 20 קומות, 1,000 בקשות",
+   "en": "20-floor tower, 1,000 requests"
+  },
+  "theme": "office",
+  "requests": 1000
+ }
+]
